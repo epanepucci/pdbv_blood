@@ -332,3 +332,31 @@ test "display settings survive as text" {
     w.act(.PlainStyle)
     assert w.settings_text() == ""
 }
+
+test "a sphere that is shown follows the centre, with the same contents" {
+    let v = sample(4)
+    let sphere = OBJ_SPHERE.to_u64()
+    v.sphere_radius = 1.0
+    v.pick(0)
+    v.act(.Center)
+    assert !v.objects[sphere].visible && v.objects[sphere].shape.picks.len() == 0
+    let last = v.model.len() - 1
+    for how in [Action.SphereAtoms, .SphereResidues, .SphereSides] {
+        v.pick(last)
+        v.act(how)
+        let there = v.objects[sphere].shape.picks.clone()
+        v.pick(0)
+        assert v.objects[sphere].shape.picks == there
+        v.act(.Center)
+        assert v.objects[sphere].shape.picks != there
+        v.pick(last)
+        v.act(.Center)
+        assert v.objects[sphere].shape.picks == there
+    }
+    // Hidden, it stays as it was.
+    v.act(.Toggle(OBJ_SPHERE))
+    let before = v.objects[sphere].shape.picks.clone()
+    v.pick(0)
+    v.act(.Center)
+    assert !v.objects[sphere].visible && v.objects[sphere].shape.picks == before
+}

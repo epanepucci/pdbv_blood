@@ -113,7 +113,7 @@ pub fn View.set_knob(mut v: View, k: Knob, value: f32) {
         .Shine => v.style.shine = x,
         .Around => {
             v.sphere_radius = x
-            if v.picked > 0 && v.objects[OBJ_SPHERE.to_u64()].visible { v.build_sphere() }
+            v.move_sphere()
         }
         .Near => v.near_radius = x,
     }

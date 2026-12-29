@@ -72,6 +72,10 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 
 The settings stay when another file is opened, and both windows remember them after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Saved work doesn't record them, and `-r` and `-n` only count for one run.
 
+## The sphere
+
+A shows the atoms around the selected one, Ctrl A whole residues and Shift A side chains. While this sphere is shown, centering on another atom moves it there. F4 hides it.
+
 ## Hydrogen bonds
 
 H shows the hydrogen bonds of the selected residue with all others, with their distances. Ctrl H removes them.
