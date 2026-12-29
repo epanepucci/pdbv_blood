@@ -134,6 +134,23 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             v.text("atoms", "${v0.model.len()} atoms, ${v0.model.residues()} residues", dim)
         }
         heading(mut v, "show", "  SHOW", t)
+        let ribbon = v0.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
+        toggle(mut v, "ribbons", "Ribbons", ribbon, t, .Do(.Toggle(pdbv.app.OBJ_RIBBON)))
+        if ribbon {
+            v.row("coloring", ui.Box { pad: ui.Insets { left: 2.0, bottom: 4.0 } }) { mut v =>
+                for c in COLORINGS {
+                    let on = v0.coloring == c.0
+                    let style = ui.Style {
+                        pad: ui.Insets.xy(6.0, 4.0), radius: 6.0, font: ui.Font { size_pt: 12.0 }
+                        color: .Some(if on { t.accent } else { t.muted })
+                        bg: .Some(if on { t.accent.with_alpha(0.16) } else { ui.Color.clear() })
+                        hover_bg: .Some(t.text.with_alpha(0.09))
+                    }
+                    let label = if c.0 == .Fold { "Fold" } else { c.1 }
+                    v.button_styled(c.1, label, v.style(style), .Do(.Ribbons(c.0)))
+                }
+            }
+        }
         toggle(mut v, "o7", OBJECTS[6], v0.objects[7].visible, t, .Do(.Toggle(7)))
         for i in 0..6u64 { toggle(mut v, "o${i + 1}", OBJECTS[i], v0.objects[i + 1].visible, t, .Do(.Toggle(i.to_u32() + 1))) }
         v.spacer("s1", .Fill, .Fixed(8.0))
@@ -392,7 +409,7 @@ priv fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 
 /// The keys of the classic program, with Ctrl, Shift or neither.
 priv fn keys(mut v: ui.View<Msg>) {
-    let plain = "abcdehilnoprstuvwxyz123-=+,.[]"
+    let plain = "abcdeghilnoprstuvwxyz123-=+,.[]"
     for c in std.bytes.of_str(plain) {
         for k in 0..3u32 {
             let ctrl = k == 1

@@ -1,9 +1,15 @@
 /// The GLSL programs. The line and text shaders are the original program's.
 namespace pdbv.win
 
-/// Places triangles.
+/// Places triangles. The rows of the matrix, made one long, turn a normal towards the viewer.
 priv fn triangle_vertex() -> std.ffi.CStr {
-    c"#version 330 core\nlayout(location=0) in vec3 a_pos;\nlayout(location=1) in vec4 a_c1;\nuniform mat4 u_mvp;\nout vec4 fc1; noperspective out float fdist;\nvoid main() {\n  gl_Position = u_mvp * vec4(a_pos, 1.0);\n  fc1 = a_c1; fdist = 0.0;\n}\n"
+    c"#version 330 core\nlayout(location=0) in vec3 a_pos;\nlayout(location=1) in vec4 a_c1;\nlayout(location=2) in vec4 a_normal;\nuniform mat4 u_mvp;\nout vec4 fc1; out vec3 facing;\nvoid main() {\n  gl_Position = u_mvp * vec4(a_pos, 1.0);\n  fc1 = a_c1; facing = vec3(0.0);\n  if (a_normal.xyz != vec3(0.0)) {\n    mat3 r = transpose(mat3(u_mvp));\n    facing = vec3(dot(normalize(r[0]), a_normal.xyz), dot(normalize(r[1]), a_normal.xyz), -dot(normalize(r[2]), a_normal.xyz));\n  }\n}\n"
+}
+
+/// Lights solid surfaces from the upper left; other triangles keep their colour. Solids fade less
+/// with depth than lines do.
+priv fn solid_fragment() -> std.ffi.CStr {
+    c"#version 330 core\nin vec4 fc1; in vec3 facing;\nuniform int u_cue;\nuniform vec3 u_far;\nout vec4 o;\nvoid main() {\n  vec3 c = fc1.rgb;\n  float depth = clamp(gl_FragCoord.z, 0.0, 1.0);\n  if (dot(facing, facing) > 0.01) {\n    vec3 n = normalize(facing);\n    if (n.z < 0.0) n = -n;\n    vec3 light = normalize(vec3(-0.4, 0.6, 0.9));\n    float shine = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), 50.0);\n    c = c * (0.3 + 0.25 * n.z + 0.5 * max(dot(n, light), 0.0)) + 0.22 * shine;\n    depth = 0.85 * smoothstep(0.3, 1.0, depth);\n  }\n  if (u_cue != 0) c = mix(c, u_far, depth);\n  o = vec4(c, 1.0);\n}\n"
 }
 
 /// Places the ends of a line.

@@ -1,0 +1,122 @@
+/// Finds helices and strands from the hydrogen bonds of the main chain, after Kabsch and Sander
+/// (1983). Files don't always say where these are, so what they say is not used.
+namespace pdbv.chem
+
+@derive(Copy, Eq)
+pub enum Fold { Coil, Helix, Strand }
+
+/// The main chain of a residue.
+@derive(Copy)
+struct Peptide {
+    n: V3
+    ca: V3
+    c: V3
+    o: V3
+    /// Where the hydrogen on N is, which is not known at the start of a chain or in proline.
+    h: Option<V3>
+    whole: bool
+    /// Whether the residue before is bonded to this one.
+    joined: bool
+}
+
+/// The longest C-N distance of a peptide bond.
+const PEPTIDE_BOND: f32 = 2.5
+/// Residues whose C-alphas are farther apart can't share a hydrogen bond.
+const REACH: f32 = 9.0
+
+priv fn peptides(m: Model) -> Vec<Peptide> {
+    let zero = v3(0.0, 0.0, 0.0)
+    let out: Vec<Peptide> = Vec.filled(m.residues() + 1, Peptide { n: zero, ca: zero, c: zero, o: zero, h: .None, whole: false, joined: false })
+    for r in 1..m.residues() + 1 {
+        let .Some(n) = m.find(r, ATOM_N) else { continue }
+        let .Some(ca) = m.find(r, ATOM_CA) else { continue }
+        let .Some(c) = m.find(r, ATOM_C) else { continue }
+        let .Some(o) = m.find(r, ATOM_O) else { continue }
+        let p = Peptide { n: m.atoms[n].at, ca: m.atoms[ca].at, c: m.atoms[c].at, o: m.atoms[o].at, h: .None, whole: true, joined: false }
+        let before = out[r - 1]
+        if before.whole && before.c.dist(p.n) < PEPTIDE_BOND {
+            p.joined = true
+            // N-H points against the C=O of the residue before.
+            if m.atoms[n].resname != "PRO" { p.h = .Some(p.n.add(before.c.sub(before.o).unit())) }
+        }
+        out[r] = p
+    }
+    out
+}
+
+/// Whether the N-H of `donor` is bonded to the C=O of `acceptor`.
+priv fn bonded(donor: Peptide, acceptor: Peptide) -> bool {
+    let .Some(h) = donor.h else { return false }
+    let on = std.f32.max(acceptor.o.dist(donor.n), 0.5)
+    let ch = std.f32.max(acceptor.c.dist(h), 0.5)
+    let oh = std.f32.max(acceptor.o.dist(h), 0.5)
+    let cn = std.f32.max(acceptor.c.dist(donor.n), 0.5)
+    27.9 * (1.0 / on + 1.0 / ch - 1.0 / oh - 1.0 / cn) < -0.5
+}
+
+/// Whether the N-H of `n` is bonded to the C=O of `o`.
+priv fn has(bonds: [Vec<u64>], n: u64, o: u64) -> bool { n < bonds.len() && bonds[n].contains(o) }
+
+/// The fold of each residue. They count from 1, so the first entry is unused.
+pub fn Model.folds(m: Model) -> Vec<Fold> {
+    let p = peptides(m)
+    let count = p.len()
+    let folds: Vec<Fold> = Vec.filled(count, .Coil)
+    // For each residue, the ones whose C=O its N-H is bonded to.
+    let bonds: Vec<Vec<u64>> = Vec.from_fn(count) { _ => [] }
+    let near: Vec<(u64, u64)> = []
+    for i in 1..count {
+        if !p[i].whole { continue }
+        for j in i + 1..count {
+            let dx = p[i].ca.x - p[j].ca.x
+            if dx > REACH || dx < -REACH || !p[j].whole || p[i].ca.dist(p[j].ca) > REACH { continue }
+            if j - i >= 3 { near.push((i, j)) }
+            if bonded(p[i], p[j]) { bonds[i].push(j) }
+            if j - i >= 2 && bonded(p[j], p[i]) { bonds[j].push(i) }
+        }
+    }
+
+    // A strand has at least two bridges in a row to the same neighbour.
+    let bridges: Vec<(u64, u64, bool)> = []
+    for pair in near {
+        let i = pair.0
+        let j = pair.1
+        let inside = i > 1 && j + 1 < count && p[i].joined && p[i + 1].joined && p[j].joined && p[j + 1].joined
+        if !inside { continue }
+        if (has(bonds, j, i - 1) && has(bonds, i + 1, j)) || (has(bonds, i, j - 1) && has(bonds, j + 1, i)) { bridges.push((i, j, true)) }
+        if (has(bonds, i, j) && has(bonds, j, i)) || (has(bonds, i + 1, j - 1) && has(bonds, j + 1, i - 1)) { bridges.push((i, j, false)) }
+    }
+    // The bridges of residue `i` are next to each other in the list.
+    let start: Vec<u64> = Vec.filled(count + 1, bridges.len())
+    for k in 0..bridges.len() { if start[bridges[k].0] > k { start[bridges[k].0] = k } }
+    for a in bridges {
+        // The next bridge may skip a residue on one side, which makes a bulge.
+        for step in [(1u64, 1u64), (1, 2), (2, 1)] {
+            let i = a.0 + step.0
+            if i >= count { continue }
+            let k = start[i]
+            while k < bridges.len() && bridges[k].0 == i {
+                let b = bridges[k]
+                k += 1
+                if b.2 != a.2 { continue }
+                let follows = if a.2 { b.1 == a.1 + step.1 } else { b.1 + step.1 == a.1 }
+                if !follows { continue }
+                for r in a.0..b.0 + 1 { folds[r] = .Strand }
+                for r in std.num.min(a.1, b.1)..std.num.max(a.1, b.1) + 1 { folds[r] = .Strand }
+            }
+        }
+    }
+    // An alpha helix has at least two turns in a row. It wins over strands.
+    for i in 2..count {
+        if i + 4 < count && has(bonds, i + 3, i - 1) && has(bonds, i + 4, i) { for r in i..i + 4 { folds[r] = .Helix } }
+    }
+    // What is too short to draw is coil.
+    let r: u64 = 1
+    while r < count {
+        let end = r + 1
+        while end < count && folds[end] == folds[r] && p[end].joined { end += 1 }
+        if folds[r] == .Strand && end - r < 3 { for k in r..end { folds[k] = .Coil } }
+        r = end
+    }
+    folds
+}

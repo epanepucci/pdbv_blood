@@ -12,6 +12,7 @@ struct Args {
     h: f32 = 860.0
     headless: bool = false
     atoms: bool = false
+    ribbons: bool = false
     light: bool = false
     plots: bool = false
 }
@@ -28,6 +29,7 @@ priv fn parse(args: [str]) -> Args {
             "--height" => { a.h = (std.num.parse_i32(next) ?? 860).to_f32(); i += 1 }
             "--headless" => a.headless = true
             "--atoms" => a.atoms = true
+            "--ribbons" => a.ribbons = true
             "--light" => a.light = true
             "--plots" => a.plots = true
             "--ui" | "-f" => ()
@@ -167,6 +169,11 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env,
         }
     }
     if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
+
+    if args.ribbons {
+        view.objects[pdbv.app.OBJ_SUPPORT.to_u64()].visible = false
+        view.act(.Toggle(pdbv.app.OBJ_RIBBON))
+    }
 
     // The window comes first: it cannot open while another OpenGL context is current.
     let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1080.0, min_h_pt: 480.0 } }

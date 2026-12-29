@@ -172,23 +172,25 @@ pub fn Stored.new() -> Stored needs { C } {
     C.bind_vertex_array(s.array)
     C.bind_buffer(ARRAY_BUFFER, s.buffer)
     C.enable_attribute(0)
-    C.attribute_pointer(0, 3, FLOAT, 0, 16, 0)
+    C.attribute_pointer(0, 3, FLOAT, 0, 20, 0)
     C.enable_attribute(1)
-    C.attribute_pointer(1, 4, UNSIGNED_BYTE, 1, 16, 12)
+    C.attribute_pointer(1, 4, UNSIGNED_BYTE, 1, 20, 12)
+    C.enable_attribute(2)
+    C.attribute_pointer(2, 4, 0x1400, 1, 20, 16)
     s
 }
 
 pub fn Stored.put(mut s: Stored, mesh: pdbv.gfx.Mesh) needs { C } {
     s.runs = mesh.runs.clone()
     C.bind_buffer(ARRAY_BUFFER, s.buffer)
-    C.buffer_verts(ARRAY_BUFFER, mesh.verts.len().to_i64() * 16, mesh.verts, 0x88E4)
+    C.buffer_verts(ARRAY_BUFFER, mesh.verts.len().to_i64() * 20, mesh.verts, 0x88E4)
 }
 
 /// Sets up drawing. A window must be current. `samples` is the antialiasing, 0 for none.
 pub fn Canvas.new(samples: i32) -> Canvas needs { C, std.Unsafe } fails { BadShader } {
     let fragment = shader(0x8B30, color_fragment())
     let lines = program([shader(0x8B31, line_vertex()), shader(0x8DD9, line_geometry()), fragment])?
-    let triangles = program([shader(0x8B31, triangle_vertex()), fragment])?
+    let triangles = program([shader(0x8B31, triangle_vertex()), shader(0x8B30, solid_fragment())])?
     let letters = link([shader(0x8B31, text_vertex()), shader(0x8B30, text_fragment())])?
     let most: i32 = 0
     C.get_integer(0x8D57, mut most)

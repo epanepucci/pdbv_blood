@@ -15,6 +15,9 @@ priv fn switch(label: str, keys: str, on: bool, action: pdbv.app.Action) -> Choi
 /// The objects of the side panel, in the order of `pdbv.app.OBJ_CALPHA` and the ones after it.
 pub const OBJECTS: [str; 7] = ["C-alphas", "Backbone", "All atoms", "Sphere", "Residues", "Side chains", "Trace"]
 
+/// How ribbons can be coloured.
+pub const COLORINGS: [(pdbv.chem.Coloring, str); 4] = [(.Fold, "Structure"), (.Chain, "Chain"), (.Rainbow, "Rainbow"), (.Bfactor, "B-factor")]
+
 pub fn commands(s: State) -> Vec<Choice> {
     let v: view pdbv.app.View = s.view
     let out: Vec<Choice> = [
@@ -47,6 +50,9 @@ pub fn commands(s: State) -> Vec<Choice> {
         command("Remove the selected side chain", "Ctrl S", .RemoveSide)
     ]
     for i in 0..7 { out.push(switch("Show: ${OBJECTS[i]}", "F${i + 1}", v.objects[i + 1].visible, .Toggle(i.to_u32() + 1))) }
+    let ribbon = v.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
+    out.push(switch("Show: Ribbons", "G", ribbon, .Toggle(pdbv.app.OBJ_RIBBON)))
+    for c in COLORINGS { out.push(switch("Ribbons: color by ${c.1.lower()}", "", ribbon && v.coloring == c.0, .Ribbons(c.0))) }
     for i in 10..pdbv.app.OBJ_COUNT {
         // Objects that only a saved file can bring.
         if v.custom[i - 10].len() > 0 { out.push(switch("Show: object $i", "", v.objects[i].visible, .Toggle(i.to_u32()))) }

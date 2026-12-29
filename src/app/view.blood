@@ -10,6 +10,8 @@ pub const OBJ_SPHERE: u32 = 4
 pub const OBJ_RESIDUES: u32 = 5
 pub const OBJ_SIDES: u32 = 6
 pub const OBJ_SUPPORT: u32 = 7
+/// Toggled by G, because F8 is the text.
+pub const OBJ_RIBBON: u32 = 8
 pub const OBJ_CUSTOM: u32 = 10
 pub const OBJ_COUNT: u64 = 20
 
@@ -108,6 +110,10 @@ pub struct View {
     pub residues: Vec<u64>
     pub sides: Vec<u64>
     pub custom: Vec<Vec<Part>>
+
+    pub coloring: pdbv.chem.Coloring = .Fold
+    /// The fold of each residue, found when ribbons are first shown.
+    folds: Vec<pdbv.chem.Fold> = []
 
     /// The last four picked atoms, newest first.
     pub picks: [u64; 4]
@@ -274,6 +280,18 @@ pub fn View.build_custom(mut v: View, n: u64) {
         }
     }
     v.put(OBJ_CUSTOM + n.to_u32(), move s)
+}
+
+/// Ribbons are only made when they are wanted, because they are large.
+priv fn View.build_ribbons(mut v: View) {
+    if v.folds.len() == 0 { v.folds = v.model.folds() }
+    let s = pdbv.chem.Shape.new()
+    s.ribbons(v.model, v.folds, v.coloring)
+    if s.mesh.verts.len() == 0 {
+        v.message = "There is no protein chain to draw as a ribbon"
+        v.bell = true
+    }
+    v.put(OBJ_RIBBON, move s)
 }
 
 priv fn View.build_sphere(mut v: View) {
@@ -464,7 +482,16 @@ pub fn View.act(mut v: View, action: Action) {
             edit_ranges(mut v.zones, e, v.picked_range(0), whole)
             v.build_zones()
         }
-        .Toggle(i) => v.objects[i.to_u64()].visible = !v.objects[i.to_u64()].visible,
+        .Toggle(i) => {
+            let k = i.to_u64()
+            v.objects[k].visible = !v.objects[k].visible
+            if i == OBJ_RIBBON && v.objects[k].visible && v.objects[k].shape.mesh.verts.len() == 0 { v.build_ribbons() }
+        }
+        .Ribbons(by) => {
+            v.coloring = by
+            v.build_ribbons()
+            v.show(OBJ_RIBBON)
+        }
 
         .Width(by) => {
             let w = v.width.to_i32() + by

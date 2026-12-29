@@ -37,6 +37,13 @@ pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
     let colors = [item(pdbv.chem.COLOR_NAMES[i], .Background(i.to_u32())) for i in 0..12]
     [
         sub("Objects", objects),
+        sub("Ribbons", [
+            check("Show: G", v.objects[OBJ_RIBBON.to_u64()].visible, .Toggle(OBJ_RIBBON)),
+            check("Color by structure", v.coloring == .Fold, .Ribbons(.Fold)),
+            check("Color by chain", v.coloring == .Chain, .Ribbons(.Chain)),
+            check("Rainbow", v.coloring == .Rainbow, .Ribbons(.Rainbow)),
+            check("Color by B-factor", v.coloring == .Bfactor, .Ribbons(.Bfactor)),
+        ]),
         item("Clear ID: N", .ClearNames),
         item("Clear Measures: W", .ClearMeasures),
         item("Center Atom: C", .Center),

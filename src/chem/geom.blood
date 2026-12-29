@@ -11,6 +11,13 @@ pub struct V3 {
 pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
 
 pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.times(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+/// The vector with length 1, or `a` itself when it has no length.
+pub fn V3.unit(a: V3) -> V3 {
+    let n = a.dot(a).sqrt()
+    if n == 0.0 { a } else { a.times(1.0 / n) }
+}
 pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
 pub fn V3.mid(a: V3, b: V3) -> V3 {
     v3((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0)

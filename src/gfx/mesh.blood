@@ -9,6 +9,8 @@ pub struct Vert {
     pub z: f32
     /// `0xAABBGGRR`, which is R, G, B, A in memory.
     pub color: u32
+    /// Which way the surface faces, as signed bytes, or 0 for what is not lit.
+    pub normal: u32
 }
 
 /// Consecutive vertices drawn the same way.
@@ -55,7 +57,7 @@ priv fn Mesh.extend(mut m: Mesh, lines: bool, count: u64) {
 }
 
 priv fn vert(p: pdbv.chem.V3, rgb: u32) -> Vert {
-    Vert { x: p.x, y: p.y, z: p.z, color: rgb | 0xff000000 }
+    Vert { x: p.x, y: p.y, z: p.z, color: rgb | 0xff000000, normal: 0 }
 }
 
 pub fn Mesh.line(mut m: Mesh, a: pdbv.chem.V3, b: pdbv.chem.V3, rgb: u32) {
@@ -80,6 +82,15 @@ pub fn Mesh.triangle(mut m: Mesh, a: pdbv.chem.V3, b: pdbv.chem.V3, c: pdbv.chem
     m.verts.push(vert(a, rgb))
     m.verts.push(vert(b, rgb))
     m.verts.push(vert(c, rgb))
+}
+
+priv fn signed_byte(x: f32) -> u32 { ((x * 127.0).round().to_i32() + 256).to_u32() & 255 }
+
+/// Adds one corner of a lit triangle. `n` has length 1.
+pub fn Mesh.solid(mut m: Mesh, p: pdbv.chem.V3, n: pdbv.chem.V3, rgb: u32) {
+    m.extend(false, 1)
+    let normal = signed_byte(n.x) | (signed_byte(n.y) << 8) | (signed_byte(n.z) << 16)
+    m.verts.push(Vert { normal, ..vert(p, rgb) })
 }
 
 /// A convex polygon, filled or outlined.

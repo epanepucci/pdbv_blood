@@ -35,6 +35,12 @@ for the screen's refresh.
 Blood warns that Clang 23.1.6 can miscompile loops. Use Clang 23.1.8 or later, or name another
 one with `BLOOD_CC`.
 
+## Ribbons
+
+G shows the protein as ribbons: flat bands for helices, arrows for strands and a tube for the rest. They can be coloured by structure, chain, position in the chain (rainbow) or B-factor.
+
+The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
+
 ## The new interface
 
 `pdbv --ui FILE.pdb` runs the same program inside Blood's `ui` package. `--light` starts it in light colours.
@@ -58,7 +64,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 
 ## Source
 
-- `src/chem`: reading PDB files, atom types, geometry, bonds
+- `src/chem`: reading PDB files, atom types, geometry, bonds, helices and strands, ribbons
 - `src/plots`: Ramachandran, chi and B-factor data
 - `src/gfx`: matrices and meshes
 - `src/win`: the C functions, windows and events, OpenGL, fonts

@@ -58,6 +58,7 @@ pub enum Action {
     TextSize(u32)
     TextColor(u32)
     Toggle(u32)
+    Ribbons(pdbv.chem.Coloring)
     ToggleText
     ToggleDepth
     ToggleHelp
@@ -140,6 +141,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         '=' | '+' => .Width(1),
         'n' => .ClearNames,
         'e' => .EraseLabel,
+        'g' => .Toggle(OBJ_RIBBON),
         'c' => if ctrl { .PromptResidue } else { .Center },
         'v' => .Angle,
         'w' => .ClearMeasures,
@@ -161,7 +163,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     .Some(a)
 }
 
-pub const HELP: [str; 47] = [
+pub const HELP: [str; 48] = [
     "       D - Distance from At.1 to At.2",
     "       T - Torsion between At.1, At.2, At.3 and At.4",
     "       V - Angle between At.1, At.2 and At.3",
@@ -204,6 +206,7 @@ pub const HELP: [str; 47] = [
     "      F5 - Toggle RESIDUES Object",
     "      F6 - Toggle SIDECHAIN Object",
     "      F7 - Toggle supporting C-ALPHA",
+    "       G - Toggle RIBBONS",
     "      F8 - Toggle TEXT",
     "      F9 - Toggle Depthcue",
     "     F10 - Toggle HELP",

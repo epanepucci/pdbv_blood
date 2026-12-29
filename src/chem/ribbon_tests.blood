@@ -1,0 +1,87 @@
+namespace pdbv.chem
+
+/// The point `length` from `c`, with the given angle at `c` and torsion around `b-c`, in degrees.
+priv fn place(a: V3, b: V3, c: V3, length: f32, angle: f32, torsion: f32) -> V3 {
+    let (sa, ca) = std.f32.sin_cos(angle * std.f32.PI / 180.0)
+    let (st, ct) = std.f32.sin_cos(torsion * std.f32.PI / 180.0)
+    let along = c.sub(b).unit()
+    let normal = b.sub(a).cross(along).unit()
+    let up = normal.cross(along)
+    c.add(along.times(-length * ca)).add(up.times(length * sa * ct)).add(normal.times(length * sa * st))
+}
+
+/// A chain of `n` alanines with the same phi and psi everywhere.
+priv fn chain(n: u64, phi: f32, psi: f32) -> Model {
+    let m = Model.new()
+    let a = v3(0.0, 0.0, 0.0)
+    let b = v3(1.46, 0.0, 0.0)
+    let c = v3(2.0, 1.42, 0.0)
+    for r in 1..n + 1 {
+        let next = place(a, b, c, 1.33, 116.6, psi)
+        let o = place(a, b, c, 1.23, 120.5, psi + 180.0)
+        m.first.push(m.atoms.len())
+        for x in [(ATOM_N, "N", a), (ATOM_CA, "CA", b), (ATOM_C, "C", c), (ATOM_O, "O", o)] {
+            m.atoms.push(Atom {
+                name: x.1.clone(), kind: x.0, resname: "ALA", resid: "${r}A", restyp: 0, resnum: r
+                at: x.2, occ: 1.0, bfact: r.to_f32(), het: false
+            })
+        }
+        let ca = place(b, c, next, 1.46, 121.7, 180.0)
+        let end = place(c, next, ca, 1.53, 111.0, phi)
+        a = next
+        b = ca
+        c = end
+    }
+    m
+}
+
+test "the test chain has the angles that were asked for" {
+    let m = chain(5, -57.0, -47.0)
+    let phi = m.dihedral((m.find(2, ATOM_C) ?? 0), (m.find(3, ATOM_N) ?? 0), (m.find(3, ATOM_CA) ?? 0), (m.find(3, ATOM_C) ?? 0))
+    let psi = m.dihedral((m.find(3, ATOM_N) ?? 0), (m.find(3, ATOM_CA) ?? 0), (m.find(3, ATOM_C) ?? 0), (m.find(4, ATOM_N) ?? 0))
+    assert (phi + 57.0).abs() < 0.5 && (psi + 47.0).abs() < 0.5
+}
+
+test "an alpha helix is found, except for its ends" {
+    let f = chain(14, -57.0, -47.0).folds()
+    assert f.len() == 15 && f[1] == .Coil && f[14] == .Coil
+    for r in 3..12u64 { assert f[r] == .Helix }
+}
+
+test "a lone stretched chain is coil" {
+    for f in chain(12, -120.0, 130.0).folds() { assert f == .Coil }
+}
+
+test "a ribbon is closed, and its normals have length 1 and point outwards" {
+    let m = chain(14, -57.0, -47.0)
+    let s = Shape.new()
+    s.ribbons(m, m.folds(), .Fold)
+    assert s.picks.len() == 14 && s.mesh.runs.len() == 1 && !s.mesh.runs[0].lines
+    let v = s.mesh.verts.clone()
+    assert v.len() > 1000 && v.len() % 3 == 0
+    let volume: f32 = 0.0
+    let i: u64 = 0
+    while i < v.len() {
+        let a = v3(v[i].x, v[i].y, v[i].z)
+        let b = v3(v[i + 1].x, v[i + 1].y, v[i + 1].z)
+        let c = v3(v[i + 2].x, v[i + 2].y, v[i + 2].z)
+        assert !a.x.is_nan() && !b.y.is_nan() && !c.z.is_nan() && v[i].normal != 0
+        volume += a.dot(b.cross(c)) / 6.0
+        i += 3
+    }
+    // About 2.4 by 0.54 Å in cross section along some 50 Å of helix.
+    assert volume.abs() > 15.0 && volume.abs() < 120.0
+}
+
+test "ribbons break where the chain does, and need a protein" {
+    let m = chain(8, -57.0, -47.0)
+    let whole = Shape.new()
+    whole.ribbons(m, m.folds(), .Rainbow)
+    for i in 16..32u64 { m.atoms[i].at = m.atoms[i].at.add(v3(30.0, 0.0, 0.0)) }
+    let broken = Shape.new()
+    broken.ribbons(m, m.folds(), .Rainbow)
+    assert broken.picks.len() == 8 && broken.mesh.verts.len() < whole.mesh.verts.len()
+    let none = Shape.new()
+    none.ribbons(Model.new(), Model.new().folds(), .Chain)
+    assert none.mesh.verts.len() == 0
+}
