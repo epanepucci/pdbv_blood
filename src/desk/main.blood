@@ -12,7 +12,6 @@ struct Args {
     h: f32 = 860.0
     headless: bool = false
     atoms: bool = false
-    ribbons: bool = false
     light: bool = false
     plots: bool = false
 }
@@ -29,7 +28,6 @@ priv fn parse(args: [str]) -> Args {
             "--height" => { a.h = (std.num.parse_i32(next) ?? 860).to_f32(); i += 1 }
             "--headless" => a.headless = true
             "--atoms" => a.atoms = true
-            "--ribbons" => a.ribbons = true
             "--light" => a.light = true
             "--plots" => a.plots = true
             "--ui" | "-f" => ()
@@ -40,6 +38,15 @@ priv fn parse(args: [str]) -> Args {
     a
 }
 
+/// Shows ribbons in place of the trace, if there is a protein.
+priv fn start_with_ribbons(mut v: pdbv.app.View) {
+    let trace = pdbv.app.OBJ_SUPPORT.to_u64()
+    let ribbon = pdbv.app.OBJ_RIBBON.to_u64()
+    if v.objects[trace].shape.mesh.verts.len() == 0 { return }
+    v.act(.Toggle(pdbv.app.OBJ_RIBBON))
+    v.objects[trace].visible = !v.objects[ribbon].visible
+}
+
 /// Reads a PDB file into a new view, or says why not.
 priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } {
     let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
@@ -48,6 +55,7 @@ priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } 
     if model.len() == 0 { return .Err("There are no atoms in $path") }
     let view = pdbv.app.View.new(move model, path)
     view.start(true, true, true)
+    start_with_ribbons(mut view)
     // Drawings of an earlier file must not stay on the graphics card.
     for o in mut view.objects { o.stale = true }
     view.show_text = true
@@ -169,11 +177,6 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env,
         }
     }
     if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
-
-    if args.ribbons {
-        view.objects[pdbv.app.OBJ_SUPPORT.to_u64()].visible = false
-        view.act(.Toggle(pdbv.app.OBJ_RIBBON))
-    }
 
     // The window comes first: it cannot open while another OpenGL context is current.
     let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1080.0, min_h_pt: 480.0 } }
