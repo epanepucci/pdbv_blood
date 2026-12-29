@@ -519,9 +519,8 @@ priv fn App.pick(mut a: App, window: u64) needs { pdbv.win.C } {
     let x = px.to_f32() + 0.5
     let y = py.to_f32() + 0.5
     if a.plot_of(window) is .Some((_, plot)) {
-        let monitor = match plot { .Rama => a.view.rama.monitor, .Chi => a.view.chi.monitor, .Bfact => false }
         match a.picture(i, plot).atom_at(x, y, area) {
-            .Some(atom) => a.view.pick_from_plot(atom, monitor),
+            .Some(atom) => a.view.pick_from_plot(atom),
             .None => a.screen.bell(),
         }
     } else {

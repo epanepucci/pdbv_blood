@@ -28,7 +28,9 @@ test "a residue picked from a plot fills the window with 10 A around it" {
     let start = v.scale()
     v.drag_turn(30.0, 20.0)
     v.drag_shift(9.0, 9.0)
-    v.pick_from_plot(1, false)
+    v.pick_from_plot(1)
+    let sphere = v.objects[OBJ_SPHERE.to_u64()]
+    assert sphere.visible && sphere.stale && sphere.shape.picks.len() == 2
     assert v.picks[0] == 1 && v.center.dist(pdbv.chem.v3(1.0, 0.0, 0.0)) < 0.001
     // The residue reaches 1 A from its middle, so 11 A are at the edge.
     let c = v.matrix(0.0).apply(v.center)
@@ -36,6 +38,12 @@ test "a residue picked from a plot fills the window with 10 A around it" {
     assert (v.scale() * 11.0 - EDGE).abs() < 0.01
     v.act(.ResetCenter)
     assert (v.scale() - start).abs() < 0.001 && v.center.dist(v.home) < 0.001
+    // The next residue gets the sphere, also after it was hidden.
+    v.act(.Toggle(OBJ_SPHERE))
+    v.pick_from_plot(2)
+    let next = v.objects[OBJ_SPHERE.to_u64()]
+    assert next.visible && next.shape.picks.len() == 1 && next.shape.picks[0] == 2
+    v.act(.ResetCenter)
     // Picking in the molecule doesn't move it.
     v.pick(2)
     assert v.center.dist(v.home) < 0.001

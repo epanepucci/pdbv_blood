@@ -15,7 +15,7 @@ pub enum Plot { Rama, Chi, Bfact }
 pub enum Figure { Line, Box, Circle }
 
 @derive(Copy, Eq)
-pub enum RamaOption { Regions, Connect, Axis, Monitor }
+pub enum RamaOption { Regions, Connect, Axis }
 
 @derive(Copy, Eq)
 pub enum Curve { Residue, Side, Calpha, Backbone, Colored, Average }
@@ -95,7 +95,6 @@ pub enum Action {
     /// Shows every residue of this class with its regions, or the picked ones of all classes.
     RamaOnly(Option<pdbv.plots.RamaClass>)
     ChiOnly(u32)
-    ChiMonitor
     Curve(Curve)
     PlotFile(Plot)
 }

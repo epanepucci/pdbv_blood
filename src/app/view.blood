@@ -28,8 +28,6 @@ const EXTRA_COLOR: u32 = 0x4646f0
 /// Half the width of the visible space, in Angstrom, without the margin.
 pub const HALF: f32 = 50.0
 const EDGE: f32 = 50.5
-/// How much of the surroundings of a residue to show, in Angstrom.
-const AROUND: f32 = 10.0
 
 pub struct Object {
     pub shape: pdbv.chem.Shape
@@ -94,16 +92,12 @@ pub struct RamaPlot {
     pub only: Option<pdbv.plots.RamaClass> = .None
     pub connect: bool = false
     pub axis: bool = true
-    /// Whether picking a residue here also shows the atoms around it.
-    pub monitor: bool = false
     pub lens: Lens = Lens {}
     pub colors: u32 = 0
 }
 
 pub struct ChiPlot {
     pub rows: Vec<pdbv.plots.Chi>
-    /// Whether picking a residue here also shows the atoms around it.
-    pub monitor: bool = false
     pub lens: Lens = Lens {}
     /// Shows every residue of this type, or only the picked ones when 0.
     pub only: u32 = 0
@@ -278,8 +272,8 @@ pub fn View.scale(v: View) -> f32 {
 
 pub fn View.set_scale(mut v: View, k: f32) { v.turn = pdbv.gfx.Mat.scaling(k / v.scale()).mul(v.turn) }
 
-/// Centres on the residue of `atom` and zooms until it fills the window with what is within
-/// `AROUND` of it.
+/// Centres on the residue of `atom`, shows the atoms around it as the sphere object, and zooms until
+/// that fills the window. The sphere reaches `sphere_radius` further than the residue.
 pub fn View.focus(mut v: View, atom: u64) {
     let (from, to) = v.model.span(v.model.atoms[atom].resnum)
     if to == from { return }
@@ -289,7 +283,11 @@ pub fn View.focus(mut v: View, atom: u64) {
     v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
     let r: f32 = 0.0
     for i in from..to { r = std.f32.max(r, v.at(i).dist(v.center)) }
-    v.set_scale(EDGE / (r + AROUND))
+    let s = pdbv.chem.Shape.new()
+    s.sphere(v.model, v.center, r + v.sphere_radius)
+    v.put(OBJ_SPHERE, move s)
+    v.show(OBJ_SPHERE)
+    v.set_scale(EDGE / (r + v.sphere_radius))
 }
 
 priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
@@ -511,11 +509,10 @@ priv fn View.describe(mut v: View) {
     v.atom_line = "${a.name} ${a.resname} ${a.resid} ($place) B=${pdbv.plots.fixed(a.bfact, 6, 2)}"
 }
 
-/// Picks from a plot and moves there. With `monitor`, the atoms around it are shown too.
-pub fn View.pick_from_plot(mut v: View, atom: u64, monitor: bool) {
+/// Picks from a plot and moves there.
+pub fn View.pick_from_plot(mut v: View, atom: u64) {
     v.pick(atom)
     v.focus(atom)
-    if monitor { v.build_sphere() }
 }
 
 /// Centres on a residue by name. Returns whether there is one.
@@ -748,7 +745,6 @@ pub fn View.act(mut v: View, action: Action) {
             .Regions => v.rama.regions = !v.rama.regions,
             .Connect => v.rama.connect = !v.rama.connect,
             .Axis => v.rama.axis = !v.rama.axis,
-            .Monitor => v.rama.monitor = !v.rama.monitor,
         },
         .RamaColors(set) => v.rama.colors = set,
         .RamaOnly(class) => {
@@ -756,7 +752,6 @@ pub fn View.act(mut v: View, action: Action) {
             v.rama.grid = pdbv.plots.RamaGrid.new(class ?? .General)
         }
         .ChiOnly(kind) => v.chi.only = kind,
-        .ChiMonitor => v.chi.monitor = !v.chi.monitor,
         .Curve(c) => match c {
             .Residue => v.bfact.residue = !v.bfact.residue,
             .Side => v.bfact.side = !v.bfact.side,

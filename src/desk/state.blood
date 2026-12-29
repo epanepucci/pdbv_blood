@@ -213,12 +213,12 @@ priv fn State.pick(mut s: State, atom: u64) {
 }
 
 /// Picks from a plot, which also moves the molecule.
-priv fn State.pick_from_plot(mut s: State, atom: u64, monitor: bool) {
+priv fn State.pick_from_plot(mut s: State, atom: u64) {
     s.settle()
     let center = s.view.center
     let shift = s.view.shift
     let scale = s.view.scale()
-    s.view.pick_from_plot(atom, monitor)
+    s.view.pick_from_plot(atom)
     s.glide_from(center, shift, scale)
     s.picked()
 }
@@ -470,9 +470,8 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .PlotUp => if s.grab is .Some(g) {
             s.grab = .None
             if g.moved || g.dock >= s.docks.len() { return cmds }
-            let (plot, p, area, h) = s.plot_at(g.dock)
-            let monitor = match plot { .Rama => s.view.rama.monitor, .Chi => s.view.chi.monitor, .Bfact => false }
-            if p.atom_at(g.x, h - g.y, area) is .Some(atom) { s.pick_from_plot(atom, monitor) }
+            let (_, p, area, h) = s.plot_at(g.dock)
+            if p.atom_at(g.x, h - g.y, area) is .Some(atom) { s.pick_from_plot(atom) }
         }
         .PlotWheel(i, x, y, closer) => if i < s.docks.len() {
             let (plot, p, area, h) = s.plot_at(i)

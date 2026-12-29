@@ -62,7 +62,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 ## Plots
 
 - The wheel zooms a plot around the pointer, and dragging with the left button moves it. "Whole plot" in its menu ends the zoom. The B-factor plot zooms along the sequence only.
-- A click on a residue selects it, centers the molecule on it, and zooms until the residue and 10 Å around it fill the window. "Show atoms around" in the menu of the Ramachandran and chi plots also draws the atoms there.
+- A click on a residue selects it, centers the molecule on it, shows the atoms up to 10 Å around it (the sphere object, which F4 hides), and zooms until they fill the window. `-r` or the left and right arrow keys set another distance.
 - "Reset", or Space, shows the whole molecule again.
 
 ## Ramachandran plot
