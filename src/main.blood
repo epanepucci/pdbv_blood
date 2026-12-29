@@ -1,0 +1,66 @@
+/// The `pdbv` command.
+namespace pdbv
+
+const WELCOME: str = """
+
+    PDBV version 2.0
+    By Ezequiel Horacio Panepucci
+    Institute of Physics of Sao Carlos - University of Sao Paulo
+
+    """
+
+priv fn start() -> u8 needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let options = pdbv.app.parse_options(std.os.args()) catch { pdbv.app.BadUsage { reason } => {
+        std.sys.Stdio.eprintln("\nWARNING: $reason")
+        std.sys.Stdio.eprintln(pdbv.app.USAGE)
+        return 1
+    } }
+    for w in options.warnings { std.sys.Stdio.eprintln("\nWARNING: $w") }
+    std.sys.Stdio.write_out(WELCOME)?
+
+    let model = pdbv.chem.Model.new()
+    for file in options.files {
+        let data = std.sys.Fs.read(file) catch { _ => {
+            std.sys.Stdio.eprintln("\nERROR: Can't open file: $file")
+            return 1
+        } }
+        model.add_pdb(data)
+        std.sys.Stdio.write_out("\nINFO: Number of atoms read:  ${model.len()}\n")?
+    }
+    if model.dropped_altloc {
+        std.sys.Stdio.eprintln("\nWARNING: Conformer ID encountered. Keeping only ONE conformation.")
+    }
+    if model.len() == 0 {
+        std.sys.Stdio.eprintln("\nERROR: There are no atoms in ${options.files[0]}")
+        return 1
+    }
+
+    let view = pdbv.app.View.new(move model, options.files[0])
+    view.sphere_radius = options.sphere_radius
+    view.near_radius = options.near_radius
+    view.background = options.background
+    view.help = options.help
+    view.start(options.calpha, options.backbone, options.zone)
+    if options.center != "" && !view.center_on(options.center) {
+        std.sys.Stdio.eprintln("\nWARNING: There is no residue ${options.center}")
+    }
+
+    let samples = std.num.parse_i32(std.sys.Env.var_non_empty("PDBV_SAMPLES") ?? "4") ?? 4
+    let vsync = (std.sys.Env.var_non_empty("PDBV_VSYNC") ?? "1") != "0"
+    let app = pdbv.app.App.open(move view, samples, vsync) catch {
+        pdbv.win.NoScreen { reason } => {
+            std.sys.Stdio.eprintln("\nERROR: $reason")
+            return 1
+        }
+        pdbv.win.BadShader { log } => {
+            std.sys.Stdio.eprintln("\nERROR: cannot build the shaders: $log")
+            return 1
+        }
+    }
+    app.run()?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.Unsafe } { provide { pdbv.win.C } { start()? } }
+}

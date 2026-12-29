@@ -1,0 +1,171 @@
+/// What the plot windows show.
+namespace pdbv.app
+
+/// Text at a point of a plot. `size` 0 is the fixed-width font.
+pub struct PlotText { pub x: f32, pub y: f32, pub text: str, pub size: f32, pub color: u32 }
+
+pub struct Picture {
+    pub mesh: pdbv.gfx.Mesh
+    pub texts: Vec<PlotText>
+    /// Atoms that can be picked, and where.
+    pub picks: Vec<(u64, f32, f32)>
+    pub matrix: pdbv.gfx.Mat
+}
+
+/// Grey levels of the PROCHECK regions, in the order of `pdbv.plots.REGIONS`.
+const SHADES: [[u32; 12]; 2] = [
+    [150, 135, 120, 105, 90, 75, 60, 45, 30, 15, 0, 0],
+    [0, 30, 30, 60, 60, 90, 90, 120, 120, 150, 150, 150],
+]
+
+priv fn empty(matrix: pdbv.gfx.Mat) -> Picture {
+    Picture { mesh: pdbv.gfx.Mesh.new(), texts: [], picks: [], matrix }
+}
+
+/// The square from -180 to 180 with a tick every 30 degrees.
+priv fn frame(mut m: pdbv.gfx.Mesh) {
+    let white = pdbv.chem.rgb(pdbv.chem.WHITE)
+    m.pen(2, 0)
+    m.rect(-180.0, -180.0, 180.0, 180.0, false, white)
+    for k in 0..13 {
+        let t = k.to_f32() * 30.0 - 180.0
+        m.line2(t, -180.0, t, -185.0, white)
+        m.line2(-180.0, t, -185.0, t, white)
+    }
+}
+
+priv fn plus(mut m: pdbv.gfx.Mesh, x: f32, y: f32) {
+    let yellow = pdbv.chem.rgb(pdbv.chem.YELLOW)
+    m.line2(x - 2.0, y, x + 2.0, y, yellow)
+    m.line2(x, y - 2.0, x, y + 2.0, yellow)
+}
+
+priv fn outline(mut m: pdbv.gfx.Mesh, points: [(f32, f32)], color: u32) {
+    for i in 1..points.len() {
+        let a = points[i - 1]
+        let b = points[i]
+        if a.0 != pdbv.plots.PEN_UP && b.0 != pdbv.plots.PEN_UP { m.line2(a.0, a.1, b.0, b.1, pdbv.chem.rgb(color)) }
+    }
+}
+
+pub fn rama_picture(v: View) -> Picture {
+    let p = empty(pdbv.gfx.Mat.ortho(-220.0, 220.0, -220.0, 220.0, -1.0, 1.0))
+    let white = pdbv.chem.rgb(pdbv.chem.WHITE)
+    if v.rama.procheck {
+        let shades = SHADES[(v.rama.colors & 1).to_u64()]
+        for i in 0..36 {
+            for j in 0..36 {
+                let letter = pdbv.plots.PROCHECK[i][j..j + 1]
+                let shade = shades[pdbv.plots.REGIONS.find(letter) ?? 0]
+                let x = j.to_f32() * 10.0 - 180.0
+                let y = 170.0 - i.to_f32() * 10.0
+                p.mesh.rect(x, y, x + 10.0, y + 10.0, true, pdbv.chem.grey(shade))
+            }
+        }
+    }
+    if v.rama.theory {
+        p.mesh.pen(2, 0)
+        outline(mut p.mesh, pdbv.plots.CORE, pdbv.chem.GREEN)
+        outline(mut p.mesh, pdbv.plots.ALLOWED, pdbv.chem.RED)
+    }
+    p.mesh.pen(1, 0)
+    let last: Option<(f32, f32)> = .None
+    for r in v.rama.rows {
+        if !r.show { continue }
+        p.picks.push((r.pick, r.phi, r.psi))
+        if v.model.atoms[r.pick].restyp == pdbv.chem.RES_GLY {
+            p.mesh.ellipse(r.phi, r.psi, 2.0, 2.0, true, pdbv.chem.rgb(pdbv.chem.CYAN))
+        } else {
+            plus(mut p.mesh, r.phi, r.psi)
+        }
+        if v.rama.connect && last is .Some(from) {
+            p.mesh.line2(from.0, from.1, r.phi, r.psi, pdbv.chem.rgb(pdbv.chem.YELLOW))
+        }
+        last = .Some((r.phi, r.psi))
+    }
+    if v.rama.axis {
+        frame(mut p.mesh)
+        p.mesh.line2(0.0, -180.0, 0.0, 180.0, white)
+        p.mesh.line2(-180.0, 0.0, 180.0, 0.0, white)
+    }
+    p.texts.push(PlotText { x: -110.0, y: 185.0, text: "Ramachandran Plot", size: 14.0, color: white })
+    if v.picked > 0 {
+        let a = v.model.atoms.get_view(v.picks[0]) ?? return p
+        for r in v.rama.rows {
+            if r.resnum != a.resnum { continue }
+            let text = "${a.resname} ${a.resid}: ${pdbv.plots.fixed(r.phi, 7, 2)} ${pdbv.plots.fixed(r.psi, 7, 2)}"
+            p.texts.push(PlotText { x: -210.0, y: -210.0, text, size: 10.0, color: white })
+        }
+    }
+    p
+}
+
+pub fn chi_picture(v: View) -> Picture {
+    let p = empty(pdbv.gfx.Mat.ortho(-220.0, 220.0, -220.0, 220.0, -1.0, 1.0))
+    let white = pdbv.chem.rgb(pdbv.chem.WHITE)
+    p.mesh.pen(2, 0)
+    for c in v.chi.rows {
+        if if v.chi.only == 0 { !c.show } else { c.restyp != v.chi.only } { continue }
+        p.picks.push((c.pick, c.chi1, c.chi2))
+        plus(mut p.mesh, c.chi1, c.chi2)
+    }
+    frame(mut p.mesh)
+    for x in [-120.0f32, 0.0, 120.0] {
+        for y in [-120.0f32, 0.0, 120.0] {
+            p.mesh.line2(x - 20.0, y, x + 20.0, y, white)
+            p.mesh.line2(x, y - 20.0, x, y + 20.0, white)
+        }
+    }
+    p.texts.push(PlotText { x: -110.0, y: 190.0, text: "Chi 1 vs Chi 2 Plot", size: 14.0, color: white })
+    if v.picked > 0 {
+        let a = v.model.atoms.get_view(v.picks[0]) ?? return p
+        p.texts.push(PlotText { x: -210.0, y: -210.0, text: "${a.resname} ${a.resid}", size: 10.0, color: white })
+    }
+    p
+}
+
+priv fn curve(mut p: Picture, rows: [pdbv.plots.Bfact], color: u32, value: (pdbv.plots.Bfact) -> f32) {
+    for i in 0..rows.len() {
+        let x = rows[i].resnum.to_f32()
+        let y = value(rows[i])
+        p.picks.push((rows[i].pick, x, y))
+        if i > 0 {
+            p.mesh.line2(rows[i - 1].resnum.to_f32(), value(rows[i - 1]), x, y, pdbv.chem.rgb(color))
+        }
+    }
+}
+
+pub fn bfact_picture(v: View) -> Picture {
+    let b: view BfactPlot = v.bfact
+    let p = empty(pdbv.gfx.Mat.ortho(b.limits.0, b.limits.1, b.limits.2, b.limits.3, -1.0, 1.0))
+    let yellow = pdbv.chem.rgb(pdbv.chem.YELLOW)
+    p.mesh.pen(1, 0)
+    if b.calpha {
+        curve(mut p, b.rows, pdbv.chem.YELLOW, { r => r.calpha })
+        for r in b.rows {
+            p.texts.push(PlotText { x: r.resnum.to_f32(), y: r.calpha, text: pdbv.chem.residue_name(r.restyp), size: 0.0, color: yellow })
+        }
+    }
+    if b.backbone { curve(mut p, b.rows, pdbv.chem.MAGENTA, { r => r.backbone }) }
+    if b.side { curve(mut p, b.rows, pdbv.chem.GREEN, { r => r.side }) }
+    if b.residue { curve(mut p, b.rows, pdbv.chem.CYAN, { r => r.residue }) }
+    p.mesh.line2(0.0, 0.0, b.limits.1, 0.0, pdbv.chem.rgb(pdbv.chem.CYAN))
+    p
+}
+
+/// The atom nearest to a window pixel, within a 10 by 10 pixel box around it.
+pub fn Picture.atom_at(p: Picture, x: f32, y: f32, area: pdbv.gfx.Rect) -> Option<u64> {
+    let best: Option<u64> = .None
+    let nearest: f32 = 1000.0
+    for k in p.picks {
+        let at = area.to_pixels(p.matrix.apply(pdbv.chem.v3(k.1, k.2, 0.0)))
+        let dx = (at.x - x).abs()
+        let dy = (at.y - y).abs()
+        let d = std.f32.hypot(dx, dy)
+        if dx <= 5.0 && dy <= 5.0 && d < nearest {
+            nearest = d
+            best = .Some(k.0)
+        }
+    }
+    best
+}

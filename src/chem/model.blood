@@ -1,0 +1,203 @@
+/// The atoms read from PDB files, and how to find them again.
+namespace pdbv.chem
+
+pub struct Atom {
+    /// The atom's name without padding, such as `CA`.
+    pub name: str
+    pub kind: u32
+    pub resname: str
+    /// Residue number, insertion code and chain: `123A` is residue 123 of chain A.
+    pub resid: str
+    pub restyp: u32
+    /// Counts residues from 1 in file order, whatever the file numbers them.
+    pub resnum: u64
+    pub at: V3
+    pub occ: f32
+    pub bfact: f32
+    /// Whether the record was a HETATM.
+    pub het: bool
+}
+
+pub struct Model {
+    pub atoms: Vec<Atom>
+    /// `first[r]` is the first atom of residue `r`. Residues count from 1, so `first[0]` is unused.
+    first: Vec<u64>
+    /// Whether alternative conformations were dropped.
+    pub dropped_altloc: bool
+}
+
+pub fn Model.new() -> Model { Model { atoms: [], first: [0], dropped_altloc: false } }
+pub fn Model.len(m: Model) -> u64 { m.atoms.len() }
+pub fn Model.residues(m: Model) -> u64 { m.first.len() - 1 }
+
+/// Columns `from..to` of a line, without the spaces around them.
+priv fn columns(line: [u8], from: u64, to: u64) -> str {
+    let end = if to < line.len() { to } else { line.len() }
+    if from >= end { return "" }
+    std.text.trim(std.text.from_utf8_lossy(line[from..end]))
+}
+
+priv fn column(line: [u8], i: u64) -> u8 { if i < line.len() { line[i] } else { ' ' } }
+
+priv fn is_letter(b: u8) -> bool {
+    let c = std.text.ascii_upper(b)
+    c >= 'A' && c <= 'Z'
+}
+
+/// Numbers separated by spaces, for files that don't keep to the columns.
+priv fn loose_numbers(line: [u8], from: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let i = from
+    while i < line.len() {
+        while i < line.len() && line[i] <= ' ' { i += 1 }
+        let start = i
+        while i < line.len() && line[i] > ' ' { i += 1 }
+        if i > start {
+            let x = std.num.parse_f32_bytes(line[start..i]) catch { _ => return out }
+            out.push(x)
+        }
+    }
+    out
+}
+
+/// Adds the ATOM and HETATM records of a PDB file. Hydrogens are skipped, and only the first
+/// alternative conformation that appears is kept.
+pub fn Model.add_pdb(mut m: Model, data: [u8]) {
+    let last_resid = ""
+    let altloc: u8 = ' '
+    let at: u64 = 0
+    while at < data.len() {
+        let end = at
+        while end < data.len() && data[end] != '\n' { end += 1 }
+        let line = data[at..end]
+        at = end + 1
+        let record = columns(line, 0, 6)
+        let het = record.starts_with("HETATM")
+        if !het && !record.starts_with("ATOM") { continue }
+        if line.len() < 38 { continue }
+
+        let element = columns(line, 76, 78)
+        let lead = column(line, 12)
+        if column(line, 13) == 'H' || element == "H" || element == "D" { continue }
+        if element == "" && !het && lead == 'H' { continue }
+
+        let alt = column(line, 16)
+        if alt != ' ' {
+            if altloc == ' ' {
+                altloc = alt
+                m.dropped_altloc = true
+            }
+            if alt != altloc { continue }
+        }
+
+        let name = columns(line, 12, 16)
+        // A two-letter element starts one column earlier: `CA  ` is calcium, ` CA ` is not.
+        let metal = is_letter(lead) && is_letter(column(line, 13))
+            && (element.len() == 2 || (element == "" && column(line, 14) == ' '))
+        let kind = if metal { if element == "SE" { ATOM_SULPHUR } else { UNKNOWN } }
+            else if het { hetatm_kind(name) }
+            else { atom_kind(name) }
+
+        let resid = columns(line, 22, 27)
+        resid.push_scalar(column(line, 21).to_u32())
+        if m.atoms.len() == 0 || last_resid != resid {
+            m.first.push(m.atoms.len())
+            last_resid = resid.clone()
+        }
+
+        let x = std.num.parse_f32(columns(line, 30, 38)) catch { _ => std.f32.NAN }
+        let y = std.num.parse_f32(columns(line, 38, 46)) catch { _ => std.f32.NAN }
+        let z = std.num.parse_f32(columns(line, 46, 54)) catch { _ => std.f32.NAN }
+        let occ = std.num.parse_f32(columns(line, 54, 60)) ?? 1.0
+        let bfact = std.num.parse_f32(columns(line, 60, 66)) ?? 0.0
+        if x.is_nan() || y.is_nan() || z.is_nan() {
+            let loose = loose_numbers(line, 30)
+            if loose.len() < 3 { continue }
+            x = loose[0]
+            y = loose[1]
+            z = loose[2]
+            occ = if loose.len() > 3 { loose[3] } else { 1.0 }
+            bfact = if loose.len() > 4 { loose[4] } else { 0.0 }
+        }
+
+        let resname = columns(line, 17, 20)
+        m.atoms.push(Atom {
+            name
+            kind
+            restyp: residue_kind(resname)
+            resname
+            resid
+            resnum: m.first.len() - 1
+            at: v3(x, y, z)
+            occ
+            bfact
+            het
+        })
+    }
+}
+
+/// The mean position of all the atoms.
+pub fn Model.center(m: Model) -> V3 {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let z: f64 = 0.0
+    for a in m.atoms {
+        x += a.at.x.to_f64()
+        y += a.at.y.to_f64()
+        z += a.at.z.to_f64()
+    }
+    let n = if m.len() == 0 { 1.0 } else { m.len().to_f64() }
+    v3((x / n).to_f32(), (y / n).to_f32(), (z / n).to_f32())
+}
+
+/// The atoms of residue `r`, as a half-open range. Empty when there is no such residue.
+pub fn Model.span(m: Model, r: u64) -> (u64, u64) {
+    if r == 0 || r >= m.first.len() { return (0, 0) }
+    let end = if r + 1 < m.first.len() { m.first[r + 1] } else { m.len() }
+    (m.first[r], end)
+}
+
+/// The atom of the given kind in residue `r`.
+pub fn Model.find(m: Model, r: u64, kind: u32) -> Option<u64> {
+    let (from, to) = m.span(r)
+    for i in from..to {
+        if m.atoms[i].kind == kind { return .Some(i) }
+    }
+    .None
+}
+
+/// The last atom of the residue that atom `i` belongs to.
+pub fn Model.residue_end(m: Model, i: u64) -> u64 { m.span(m.atoms[i].resnum).1 - 1 }
+pub fn Model.residue_start(m: Model, i: u64) -> u64 { m.span(m.atoms[i].resnum).0 }
+
+pub fn Model.last_calpha(m: Model) -> Option<u64> {
+    let i = m.len()
+    while i > 0 {
+        i -= 1
+        if m.atoms[i].kind == ATOM_CA { return .Some(i) }
+    }
+    .None
+}
+
+/// Finds a residue by the name the program shows, such as `12A`, ignoring case. An exact match
+/// wins; otherwise the first name that starts with `resid` does, so `12` finds `12A`.
+pub fn Model.residue(m: Model, resid: str) -> Option<u64> {
+    let want = std.text.ascii_upper_str(resid.trim())
+    if want == "" { return .None }
+    let near: Option<u64> = .None
+    for r in 1..m.first.len() {
+        let name = std.text.ascii_upper_str(m.atoms[m.first[r]].resid.trim())
+        if name == want { return .Some(r) }
+        if near is .None && name.starts_with(want) { near = .Some(r) }
+    }
+    near
+}
+
+pub fn Model.resid(m: Model, r: u64) -> str {
+    let (from, to) = m.span(r)
+    if from == to { "?" } else { m.atoms[from].resid.clone() }
+}
+
+pub fn Model.dihedral(m: Model, a: u64, b: u64, c: u64, d: u64) -> f32 {
+    dihedral(m.atoms[a].at, m.atoms[b].at, m.atoms[c].at, m.atoms[d].at)
+}

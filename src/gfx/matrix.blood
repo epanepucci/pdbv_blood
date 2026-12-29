@@ -1,0 +1,118 @@
+/// 4x4 matrices in OpenGL's column-major order.
+namespace pdbv.gfx
+
+@derive(Copy)
+pub struct Mat { pub m: [f32; 16] }
+
+pub fn Mat.identity() -> Mat {
+    Mat { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] }
+}
+
+/// `a * b`: `b` applies first.
+pub fn Mat.mul(a: Mat, b: Mat) -> Mat {
+    let r = Mat.identity()
+    for j in 0..4 {
+        for i in 0..4 {
+            let s: f32 = 0.0
+            for k in 0..4 { s += a.m[k * 4 + i] * b.m[j * 4 + k] }
+            r.m[j * 4 + i] = s
+        }
+    }
+    r
+}
+
+pub fn Mat.translation(x: f32, y: f32, z: f32) -> Mat {
+    let r = Mat.identity()
+    r.m[12] = x
+    r.m[13] = y
+    r.m[14] = z
+    r
+}
+
+pub fn Mat.scaling(k: f32) -> Mat {
+    let r = Mat.identity()
+    r.m[0] = k
+    r.m[5] = k
+    r.m[10] = k
+    r
+}
+
+@derive(Copy)
+pub enum Axis { X, Y, Z }
+
+pub fn Mat.rotation(degrees: f32, axis: Axis) -> Mat {
+    let (s, c) = std.f32.sin_cos(degrees * std.f32.PI / 180.0)
+    let r = Mat.identity()
+    match axis {
+        .X => {
+            r.m[5] = c
+            r.m[6] = s
+            r.m[9] = -s
+            r.m[10] = c
+        }
+        .Y => {
+            r.m[0] = c
+            r.m[2] = -s
+            r.m[8] = s
+            r.m[10] = c
+        }
+        .Z => {
+            r.m[0] = c
+            r.m[1] = s
+            r.m[4] = -s
+            r.m[5] = c
+        }
+    }
+    r
+}
+
+pub fn Mat.ortho(l: f32, r: f32, b: f32, t: f32, n: f32, f: f32) -> Mat {
+    let o = Mat.identity()
+    o.m[0] = 2.0 / (r - l)
+    o.m[5] = 2.0 / (t - b)
+    o.m[10] = -2.0 / (f - n)
+    o.m[12] = -(r + l) / (r - l)
+    o.m[13] = -(t + b) / (t - b)
+    o.m[14] = -(f + n) / (f - n)
+    o
+}
+
+/// Transforms a point. Every matrix here is affine, so there is no `w` to divide by.
+pub fn Mat.apply(a: Mat, p: pdbv.chem.V3) -> pdbv.chem.V3 {
+    let m = a.m
+    pdbv.chem.v3(
+        m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
+        m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+        m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14],
+    )
+}
+
+/// A rectangle of window pixels, counted from the bottom left.
+@derive(Copy, Eq, std.Show)
+pub struct Rect { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+/// The largest square centred in a window.
+pub fn square_in(w: i32, h: i32) -> Rect {
+    if w > h { Rect { x: (w - h) / 2, y: 0, w: h, h } }
+    else { Rect { x: 0, y: (h - w) / 2, w, h: w } }
+}
+
+/// Clip coordinates to window pixels. `z` becomes the depth, 0 at the near plane and 1 at the far.
+pub fn Rect.to_pixels(r: Rect, c: pdbv.chem.V3) -> pdbv.chem.V3 {
+    pdbv.chem.v3(
+        r.x.to_f32() + (c.x * 0.5 + 0.5) * r.w.to_f32(),
+        r.y.to_f32() + (c.y * 0.5 + 0.5) * r.h.to_f32(),
+        c.z * 0.5 + 0.5,
+    )
+}
+
+/// The distance in pixels from a point to a segment.
+pub fn segment_distance(px: f32, py: f32, a: pdbv.chem.V3, b: pdbv.chem.V3) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l2 = dx * dx + dy * dy
+    let t: f32 = if l2 > 1e-12 {
+        std.f32.clamp(((px - a.x) * dx + (py - a.y) * dy) / l2, 0.0, 1.0)
+    } else { 0.0 }
+    std.f32.hypot(px - (a.x + t * dx), py - (a.y + t * dy))
+}

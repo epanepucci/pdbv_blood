@@ -1,0 +1,51 @@
+namespace pdbv.app
+
+test "accents make Latin-1 letters" {
+    assert accented('\'', 'e') == 0xe9 && accented('~', 'a') == 0xe3 && accented('~', 'O') == 0xd5
+    assert accented('\'', 'c') == 0xe7 && accented('^', 'U') == 0xdb && accented('"', 'u') == 0xfc
+    assert accented('`', 'x') == 0 && accented('~', 'e') == 0
+}
+
+test "dumps are named after the file" {
+    assert stem("/data/1abc.final.pdb") == "1abc" && stem("x") == "x" && stem("../a.pdb") == "a"
+}
+
+test "saved text is Latin-1" {
+    let b = to_latin1("São")
+    assert b.len() == 3 && b[1] == 0xe3
+    assert std.text.from_windows_1252(b) == "São"
+}
+
+test "SGI images are planar with a 512 byte header" {
+    let b = sgi_image(2, 1, [1, 2, 3, 255, 4, 5, 6, 255])
+    assert b.len() == 518 && b[0] == 1 && b[1] == 0xda && b[7] == 2 && b[9] == 1
+    assert b[512] == 1 && b[513] == 4 && b[514] == 2 && b[517] == 6
+}
+
+test "options" {
+    let o = parse_options(["-f", "a.pdb", "-bb", "-r", "12", "-n", "-1", "-b", "7", "-a", "12A"])?
+    assert o.files[0] == "a.pdb" && !o.backbone && o.calpha && o.sphere_radius == 12.0
+    assert o.near_radius == 4.0 && o.warnings.len() == 1 && o.background == 7 && o.center == "12A"
+    assert (try parse_options(["-f"])) is .Err(_)
+    assert (try parse_options(["-ca"])) is .Err(_)
+    assert (try parse_options(["-f", "a", "--wat"])) is .Err(_)
+}
+
+test "plots hold what the view shows, and can be picked" {
+    let v = sample(5)
+    let area = pdbv.gfx.square_in(480, 480)
+    assert rama_picture(v).picks.len() == 0
+    v.act(.ShowAll(.Rama, true))
+    assert rama_picture(v).picks.len() == 3
+    let r = v.rama.rows[1]
+    let p = rama_picture(v)
+    let at = area.to_pixels(p.matrix.apply(pdbv.chem.v3(r.phi, r.psi, 0.0)))
+    assert p.atom_at(at.x, at.y, area) is .Some(_)
+    v.act(.ChiOnly(8))
+    assert chi_picture(v).picks.len() == 5
+    assert v.chi.rows[0].chi2 == pdbv.plots.NO_CHI2
+    v.act(.ChiOnly(1))
+    assert chi_picture(v).picks.len() == 0
+    assert bfact_picture(v).picks.len() == 5
+    assert v.bfact.rows[0].residue == 12.5 && v.bfact.rows[0].side == 14.5
+}

@@ -1,0 +1,49 @@
+/// Vectors, distances and angles.
+namespace pdbv.chem
+
+@derive(Copy, Eq, std.Show)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.mid(a: V3, b: V3) -> V3 {
+    v3((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0)
+}
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn V3.dist(a: V3, b: V3) -> f32 {
+    let d = a.sub(b)
+    d.dot(d).sqrt()
+}
+
+const DEGREES: f32 = 57.2958
+
+/// The angle between two vectors in radians, or 0 when either has no length.
+priv fn vector_angle(a: V3, b: V3) -> f32 {
+    let n = a.dot(a) * b.dot(b)
+    if n == 0.0 { return 0.0 }
+    let c = std.f32.clamp(a.dot(b) / n.sqrt(), -1.0, 1.0)
+    std.f32.atan2((1.0 - c * c).sqrt(), c)
+}
+
+/// The torsion angle along `a-b-c-d` in degrees, -180 to 180.
+pub fn dihedral(a: V3, b: V3, c: V3, d: V3) -> f32 {
+    let axis = c.sub(b)
+    let p = a.sub(b).cross(axis)
+    let q = d.sub(b).cross(axis)
+    let angle = vector_angle(p, q) * DEGREES
+    // `p x q` points along the axis for one sign of the angle and against it for the other.
+    if vector_angle(axis, p.cross(q)) > 0.087 { -angle } else { angle }
+}
+
+/// The angle at `b` between `a` and `c` in degrees.
+pub fn angle_at(a: V3, b: V3, c: V3) -> f32 {
+    vector_angle(a.sub(b), c.sub(b)) * DEGREES
+}

@@ -1,0 +1,287 @@
+/// Drawing with OpenGL: lines, triangles and text into a window's off-screen image.
+namespace pdbv.win
+
+const ARRAY_BUFFER: u32 = 0x8892
+const FRAMEBUFFER: u32 = 0x8D40
+const READ_FRAMEBUFFER: u32 = 0x8CA8
+const DRAW_FRAMEBUFFER: u32 = 0x8CA9
+const RENDERBUFFER: u32 = 0x8D41
+const TEXTURE_2D: u32 = 0x0DE1
+const DEPTH_TEST: u32 = 0x0B71
+const SCISSOR_TEST: u32 = 0x0C11
+const BLEND: u32 = 0x0BE2
+const FLOAT: u32 = 0x1406
+const UNSIGNED_BYTE: u32 = 0x1401
+const COLOR_BIT: u32 = 0x4000
+const DEPTH_BIT: u32 = 0x100
+const NEAREST: u32 = 0x2600
+
+/// A window's image. Drawing goes to a multisampled framebuffer, which is then resolved into a
+/// plain one that can be shown and saved.
+@derive(Copy)
+pub struct Target {
+    pub w: i32
+    pub h: i32
+    drawn: u32
+    color: u32
+    depth: u32
+    resolved: u32
+    texture: u32
+}
+
+pub fn Target.none() -> Target { Target { w: 0, h: 0, drawn: 0, color: 0, depth: 0, resolved: 0, texture: 0 } }
+
+pub fn Target.free(mut t: Target) needs { C } {
+    if t.drawn == 0 { return }
+    C.delete_framebuffers(2, [t.drawn, t.resolved])
+    C.delete_renderbuffers(2, [t.color, t.depth])
+    C.delete_textures(1, [t.texture])
+    t = Target.none()
+}
+
+/// Makes the image `w` by `h` pixels.
+priv fn Target.fit(mut t: Target, w: i32, h: i32, samples: i32) needs { C } {
+    if t.drawn != 0 && t.w == w && t.h == h { return }
+    t.free()
+    t.w = w
+    t.h = h
+    C.gen_renderbuffers(1, mut t.color)
+    C.bind_renderbuffer(RENDERBUFFER, t.color)
+    C.renderbuffer_storage(RENDERBUFFER, samples, 0x8058, w, h)
+    C.gen_renderbuffers(1, mut t.depth)
+    C.bind_renderbuffer(RENDERBUFFER, t.depth)
+    C.renderbuffer_storage(RENDERBUFFER, samples, 0x81A6, w, h)
+    C.gen_framebuffers(1, mut t.drawn)
+    C.bind_framebuffer(FRAMEBUFFER, t.drawn)
+    C.attach_renderbuffer(FRAMEBUFFER, 0x8CE0, RENDERBUFFER, t.color)
+    C.attach_renderbuffer(FRAMEBUFFER, 0x8D00, RENDERBUFFER, t.depth)
+    C.gen_textures(1, mut t.texture)
+    C.bind_texture(TEXTURE_2D, t.texture)
+    C.texture_image(TEXTURE_2D, 0, 0x8058, w, h, 0, 0x1908, UNSIGNED_BYTE, .None)
+    C.texture_parameter(TEXTURE_2D, 0x2801, NEAREST.to_i32())
+    C.texture_parameter(TEXTURE_2D, 0x2800, NEAREST.to_i32())
+    C.gen_framebuffers(1, mut t.resolved)
+    C.bind_framebuffer(FRAMEBUFFER, t.resolved)
+    C.attach_texture(FRAMEBUFFER, 0x8CE0, TEXTURE_2D, t.texture, 0)
+}
+
+/// Finishes the image, so that it can be shown or read.
+pub fn Target.resolve(t: Target) needs { C } {
+    C.disable(SCISSOR_TEST)
+    C.bind_framebuffer(READ_FRAMEBUFFER, t.drawn)
+    C.bind_framebuffer(DRAW_FRAMEBUFFER, t.resolved)
+    C.blit(0, 0, t.w, t.h, 0, 0, t.w, t.h, COLOR_BIT, NEAREST)
+}
+
+/// Copies the finished image to the window that is current.
+pub fn Target.to_window(t: Target) needs { C } {
+    C.disable(SCISSOR_TEST)
+    C.bind_framebuffer(READ_FRAMEBUFFER, t.resolved)
+    C.bind_framebuffer(DRAW_FRAMEBUFFER, 0)
+    C.blit(0, 0, t.w, t.h, 0, 0, t.w, t.h, COLOR_BIT, NEAREST)
+}
+
+/// The finished image as RGBA, 8 bits each, from the bottom row up.
+pub fn Target.pixels(t: Target) -> Vec<u8> needs { C } {
+    let data: Vec<u8> = Vec.filled(t.w.to_u64() * t.h.to_u64() * 4, 0)
+    C.bind_framebuffer(READ_FRAMEBUFFER, t.resolved)
+    C.pixel_store(0x0D05, 1)
+    C.read_pixels(0, 0, t.w, t.h, 0x1908, UNSIGNED_BYTE, mut data)
+    data
+}
+
+@derive(Copy)
+struct Program { id: u32, matrix: i32, size: i32, width: i32, style: i32, cue: i32, far: i32 }
+
+/// Geometry that stays on the graphics card.
+pub struct Stored { array: u32, buffer: u32, runs: Vec<pdbv.gfx.Run> }
+
+pub struct Canvas {
+    samples: i32
+    lines: Program
+    triangles: Program
+    letters: u32
+    letters_size: i32
+    letters_color: i32
+    letters_array: u32
+    letters_buffer: u32
+    stream: Stored
+    library: u64
+    pub fonts: Vec<Font>
+}
+
+/// How to draw a mesh.
+@derive(Copy)
+pub struct Pass {
+    /// The part of the window that clip space covers.
+    pub area: pdbv.gfx.Rect
+    /// The part of the window that may change.
+    pub clip: pdbv.gfx.Rect
+    pub matrix: pdbv.gfx.Mat
+    /// The width of lines that don't set their own.
+    pub width: u32
+    /// The colour to fade to with depth, or `.None` to not fade.
+    pub fade: Option<u32>
+    /// Whether nearer things hide farther ones.
+    pub depth: bool
+}
+
+pub struct BadShader { log: str }
+
+priv fn shader(kind: u32, source: std.ffi.CStr) -> u32 needs { C } {
+    let s = C.create_shader(kind)
+    C.shader_source(s, 1, [source.as_ptr()], 0)
+    C.compile_shader(s)
+    s
+}
+
+priv fn link(shaders: [u32]) -> u32 needs { C } fails { BadShader } {
+    let p = C.create_program()
+    for s in shaders { C.attach_shader(p, s) }
+    C.link_program(p)
+    let ok: i32 = 0
+    C.program_status(p, 0x8B82, mut ok)
+    if ok == 0 {
+        let log: Vec<u8> = Vec.filled(2048, 0)
+        let n: i32 = 0
+        C.program_log(p, 2048, mut n, mut log)
+        log.truncate(n.to_u64())
+        fail BadShader { log: std.text.from_utf8_lossy(log) }
+    }
+    p
+}
+
+priv fn program(shaders: [u32]) -> Program needs { C } fails { BadShader } {
+    let id = link(shaders)?
+    Program {
+        id
+        matrix: C.uniform_location(id, c"u_mvp")
+        size: C.uniform_location(id, c"u_vpsize")
+        width: C.uniform_location(id, c"u_width")
+        style: C.uniform_location(id, c"u_stipple")
+        cue: C.uniform_location(id, c"u_cue")
+        far: C.uniform_location(id, c"u_far")
+    }
+}
+
+pub fn Stored.new() -> Stored needs { C } {
+    let s = Stored { array: 0, buffer: 0, runs: [] }
+    C.gen_vertex_arrays(1, mut s.array)
+    C.gen_buffers(1, mut s.buffer)
+    C.bind_vertex_array(s.array)
+    C.bind_buffer(ARRAY_BUFFER, s.buffer)
+    C.enable_attribute(0)
+    C.attribute_pointer(0, 3, FLOAT, 0, 16, 0)
+    C.enable_attribute(1)
+    C.attribute_pointer(1, 4, UNSIGNED_BYTE, 1, 16, 12)
+    s
+}
+
+pub fn Stored.put(mut s: Stored, mesh: pdbv.gfx.Mesh) needs { C } {
+    s.runs = mesh.runs.clone()
+    C.bind_buffer(ARRAY_BUFFER, s.buffer)
+    C.buffer_verts(ARRAY_BUFFER, mesh.verts.len().to_i64() * 16, mesh.verts, 0x88E4)
+}
+
+/// Sets up drawing. A window must be current. `samples` is the antialiasing, 0 for none.
+pub fn Canvas.new(samples: i32) -> Canvas needs { C, std.Unsafe } fails { BadShader } {
+    let fragment = shader(0x8B30, color_fragment())
+    let lines = program([shader(0x8B31, line_vertex()), shader(0x8DD9, line_geometry()), fragment])?
+    let triangles = program([shader(0x8B31, triangle_vertex()), fragment])?
+    let letters = link([shader(0x8B31, text_vertex()), shader(0x8B30, text_fragment())])?
+    let most: i32 = 0
+    C.get_integer(0x8D57, mut most)
+    let library: u64 = 0
+    C.ft_init(mut library)
+    C.fc_init()
+    let c = Canvas {
+        samples: std.num.max(0, std.num.min(samples, most))
+        lines
+        triangles
+        letters
+        letters_size: C.uniform_location(letters, c"u_fb")
+        letters_color: C.uniform_location(letters, c"u_color")
+        letters_array: 0
+        letters_buffer: 0
+        stream: Stored.new()
+        library
+        fonts: []
+    }
+    C.gen_vertex_arrays(1, mut c.letters_array)
+    C.gen_buffers(1, mut c.letters_buffer)
+    C.bind_vertex_array(c.letters_array)
+    C.bind_buffer(ARRAY_BUFFER, c.letters_buffer)
+    C.enable_attribute(0)
+    C.attribute_pointer(0, 4, FLOAT, 0, 16, 0)
+    C.blend_func(0x0302, 0x0303)
+    C.depth_func(0x0203)
+    c
+}
+
+priv fn channel(rgb: u32, shift: u32) -> f32 { ((rgb >> shift) & 255).to_f32() / 255.0 }
+
+/// Starts a new image of `w` by `h` pixels in one colour.
+pub fn Canvas.begin(c: Canvas, mut t: Target, w: i32, h: i32, background: u32) needs { C } {
+    t.fit(w, h, c.samples)
+    C.bind_framebuffer(FRAMEBUFFER, t.drawn)
+    C.disable(SCISSOR_TEST)
+    C.clear_color(channel(background, 0), channel(background, 8), channel(background, 16), 1.0)
+    C.clear(COLOR_BIT | DEPTH_BIT)
+}
+
+priv fn set_program(p: Program, pass: Pass) needs { C } {
+    C.use_program(p.id)
+    C.uniform_matrix(p.matrix, 1, 0, pass.matrix.m)
+    C.uniform_2f(p.size, pass.area.w.to_f32(), pass.area.h.to_f32())
+    if pass.fade is .Some(far) {
+        C.uniform_1i(p.cue, 1)
+        C.uniform_3f(p.far, channel(far, 0), channel(far, 8), channel(far, 16))
+    } else {
+        C.uniform_1i(p.cue, 0)
+    }
+}
+
+pub fn Canvas.draw(c: Canvas, s: Stored, pass: Pass) needs { C } {
+    C.viewport(pass.area.x, pass.area.y, pass.area.w, pass.area.h)
+    C.enable(SCISSOR_TEST)
+    C.scissor(pass.clip.x, pass.clip.y, pass.clip.w, pass.clip.h)
+    if pass.depth { C.enable(DEPTH_TEST) } else { C.disable(DEPTH_TEST) }
+    C.bind_vertex_array(s.array)
+    for r in s.runs {
+        let p = if r.lines { c.lines } else { c.triangles }
+        set_program(p, pass)
+        let style = if r.lines && r.style < 5 { pdbv.gfx.LINE_STYLES[r.style.to_u64()] } else { 0xffff }
+        C.uniform_1i(p.style, style.to_i32())
+        C.uniform_1f(p.width, (if r.width > 0 { r.width } else { pass.width }).to_f32())
+        C.draw_arrays(if r.lines { 1 } else { 4 }, r.first.to_i32(), r.count.to_i32())
+    }
+}
+
+/// Draws a mesh that is only needed once.
+pub fn Canvas.draw_once(mut c: Canvas, mesh: pdbv.gfx.Mesh, pass: Pass) needs { C } {
+    if mesh.verts.len() == 0 { return }
+    c.stream.put(mesh)
+    c.draw(c.stream, pass)
+}
+
+/// Writes text with its baseline starting at a window pixel, inside `clip`.
+pub fn Canvas.text(mut c: Canvas, t: Target, font: u64, x: f32, y: f32, s: str, rgb: u32, clip: pdbv.gfx.Rect) needs { C } {
+    let corners: Vec<f32> = []
+    c.fonts[font].layout(x, y, s, mut corners)
+    if corners.len() == 0 { return }
+    C.viewport(0, 0, t.w, t.h)
+    C.enable(SCISSOR_TEST)
+    C.scissor(clip.x, clip.y, clip.w, clip.h)
+    C.disable(DEPTH_TEST)
+    C.enable(BLEND)
+    C.use_program(c.letters)
+    C.uniform_2f(c.letters_size, t.w.to_f32(), t.h.to_f32())
+    C.uniform_3f(c.letters_color, channel(rgb, 0), channel(rgb, 8), channel(rgb, 16))
+    C.active_texture(0x84C0)
+    C.bind_texture(TEXTURE_2D, c.fonts[font].texture)
+    C.bind_vertex_array(c.letters_array)
+    C.bind_buffer(ARRAY_BUFFER, c.letters_buffer)
+    C.buffer_floats(ARRAY_BUFFER, corners.len().to_i64() * 4, corners, 0x88E0)
+    C.draw_arrays(4, 0, (corners.len() / 4).to_i32())
+    C.disable(BLEND)
+}

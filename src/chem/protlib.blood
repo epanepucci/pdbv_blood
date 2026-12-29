@@ -1,0 +1,187 @@
+/// Atom and residue tables: what a PDB name means and which colour it gets.
+namespace pdbv.chem
+
+/// Atom kinds. Each element has a range; the last kind in a range is "some atom of this
+/// element", which is what every HETATM gets.
+pub const C_FIRST: u32 = 0
+pub const ATOM_C: u32 = 1
+pub const ATOM_CA: u32 = 2
+pub const ATOM_CB: u32 = 3
+pub const ATOM_CG: u32 = 4
+pub const ATOM_CG1: u32 = 5
+pub const ATOM_CG2: u32 = 6
+pub const ATOM_CD: u32 = 7
+pub const ATOM_CD1: u32 = 8
+pub const ATOM_CD2: u32 = 9
+pub const ATOM_CARBON: u32 = 18
+pub const O_FIRST: u32 = 40
+pub const ATOM_O: u32 = 41
+pub const ATOM_OG: u32 = 42
+pub const ATOM_OG1: u32 = 43
+pub const ATOM_OD1: u32 = 44
+pub const ATOM_OD2: u32 = 45
+pub const ATOM_OXYGEN: u32 = 50
+pub const N_FIRST: u32 = 60
+pub const ATOM_ND1: u32 = 61
+pub const ATOM_ND2: u32 = 62
+pub const ATOM_N: u32 = 69
+pub const ATOM_NITROGEN: u32 = 70
+pub const S_FIRST: u32 = 80
+pub const ATOM_SG: u32 = 81
+pub const ATOM_SD: u32 = 82
+pub const ATOM_SULPHUR: u32 = 83
+pub const P_FIRST: u32 = 100
+pub const ATOM_PHOSPHOR: u32 = 104
+pub const ATOM_HYDROGEN: u32 = 131
+pub const UNKNOWN: u32 = 999
+
+/// Residue codes. 1 to 20 are the amino acids, in the order of `RESIDUE_NAMES`.
+pub const RES_GLY: u32 = 20
+pub const RES_ALA: u32 = 17
+pub const RES_H2O: u32 = 40
+
+pub const RESIDUE_NAMES: [str; 20] = [
+    "ASP", "GLU", "HIS", "ARG", "LYS", "ASN", "GLN", "SER", "THR", "TYR",
+    "PRO", "PHE", "TRP", "MET", "CYS", "ILE", "ALA", "VAL", "LEU", "GLY",
+]
+
+/// Colour indices into `PALETTE`.
+pub const BLACK: u32 = 0
+pub const RED: u32 = 1
+pub const GREEN: u32 = 2
+pub const YELLOW: u32 = 3
+pub const BLUE: u32 = 4
+pub const MAGENTA: u32 = 5
+pub const CYAN: u32 = 6
+pub const WHITE: u32 = 7
+pub const LGREEN: u32 = 9
+pub const LBLUE: u32 = 11
+
+pub const COLOR_NAMES: [str; 12] = [
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+    "orange", "lightgreen", "lightmagenta", "lightblue",
+]
+
+/// The colours as `0xBBGGRR`, which is how the vertex buffer stores them.
+const PALETTE: [u32; 12] = [
+    0x000000, 0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff,
+    0x004cff, 0x00ff00, 0xff00ff, 0xff7f7f,
+]
+
+/// The packed colour of a palette index. Anything out of range is white.
+pub fn rgb(color: u32) -> u32 {
+    if color < 12 { PALETTE[color.to_u64()] } else { 0xffffff }
+}
+
+/// A shade of grey, as a packed colour.
+pub fn grey(level: u32) -> u32 { level | (level << 8) | (level << 16) }
+
+pub fn is_carbon(t: u32) -> bool { t <= ATOM_CARBON }
+pub fn is_oxygen(t: u32) -> bool { t >= O_FIRST && t <= ATOM_OXYGEN }
+pub fn is_nitrogen(t: u32) -> bool { t >= N_FIRST && t <= ATOM_NITROGEN }
+pub fn is_sulphur(t: u32) -> bool { t >= S_FIRST && t <= ATOM_SULPHUR }
+pub fn is_phosphor(t: u32) -> bool { t >= P_FIRST && t <= ATOM_PHOSPHOR }
+
+/// The main chain's O, N and C, which a side chain leaves out.
+pub fn is_onc(t: u32) -> bool { t == ATOM_O || t == ATOM_N || t == ATOM_C }
+pub fn is_backbone(t: u32) -> bool { is_onc(t) || t == ATOM_CA }
+
+/// Whether a kind only says the element, as it does for ligands and water.
+pub fn is_generic(t: u32) -> bool {
+    t == ATOM_CARBON || t == ATOM_OXYGEN || t == ATOM_NITROGEN || t == ATOM_SULPHUR || t == ATOM_PHOSPHOR
+}
+
+pub fn is_protein(residue: u32) -> bool { residue >= 1 && residue <= RES_GLY }
+
+/// The kind of a HETATM, from the first letter of its name.
+pub fn hetatm_kind(name: str) -> u32 {
+    if name.len() == 0 { return UNKNOWN }
+    match std.text.ascii_upper(std.text.byte(name, 0)) {
+        'P' => ATOM_PHOSPHOR,
+        'C' => ATOM_CARBON,
+        'O' => ATOM_OXYGEN,
+        'N' => ATOM_NITROGEN,
+        'S' => ATOM_SULPHUR,
+        'H' => ATOM_HYDROGEN,
+        _ => UNKNOWN,
+    }
+}
+
+/// The kind of an ATOM record's atom.
+pub fn atom_kind(name: str) -> u32 {
+    match name {
+        "C" => ATOM_C,
+        "CA" => ATOM_CA,
+        "CB" => ATOM_CB,
+        "CG" => ATOM_CG,
+        "CG1" => ATOM_CG1,
+        "CG2" => ATOM_CG2,
+        "CD" => ATOM_CD,
+        "CD1" => ATOM_CD1,
+        "CD2" => ATOM_CD2,
+        "CE" => 10,
+        "CE1" => 11,
+        "CE2" => 12,
+        "CE3" => 13,
+        "CZ" => 14,
+        "CZ2" => 15,
+        "CZ3" => 16,
+        "CH2" => 17,
+        "O" => ATOM_O,
+        "OG" => ATOM_OG,
+        "OG1" => ATOM_OG1,
+        "OD1" => ATOM_OD1,
+        "OD2" => ATOM_OD2,
+        "OE1" => 46,
+        "OE2" => 47,
+        "OH" => 48,
+        "OXT" => 49,
+        "ND1" => ATOM_ND1,
+        "ND2" => ATOM_ND2,
+        "NE" => 63,
+        "NE1" => 64,
+        "NE2" => 65,
+        "NH1" => 66,
+        "NH2" => 67,
+        "NZ" => 68,
+        "N" => ATOM_N,
+        "SG" => ATOM_SG,
+        "SD" => ATOM_SD,
+        _ => hetatm_kind(name),
+    }
+}
+
+pub fn residue_kind(name: str) -> u32 {
+    for i in 0..RESIDUE_NAMES.len() {
+        if RESIDUE_NAMES[i] == name { return i.to_u32() + 1 }
+    }
+    match name {
+        "H2O" | "HOH" | "WTR" => RES_H2O,
+        _ => UNKNOWN,
+    }
+}
+
+pub fn residue_name(kind: u32) -> str {
+    if is_protein(kind) { RESIDUE_NAMES[kind.to_u64() - 1].clone() } else { "???" }
+}
+
+pub fn atom_color(t: u32) -> u32 {
+    if is_carbon(t) { WHITE }
+    else if is_nitrogen(t) { CYAN }
+    else if is_oxygen(t) { RED }
+    else if is_sulphur(t) { YELLOW }
+    else if is_phosphor(t) { MAGENTA }
+    else { GREEN }
+}
+
+/// Acidic and hydroxyl red, basic blue, amides magenta, sulphur green, the rest yellow.
+pub fn residue_color(kind: u32) -> u32 {
+    match kind {
+        1 | 2 | 8 | 9 => RED,
+        3 | 4 | 5 => BLUE,
+        6 | 7 => MAGENTA,
+        14 | 15 => GREEN,
+        10 | 11 | 12 | 13 | 16 | 17 | 18 | 19 | 20 => YELLOW,
+        _ => CYAN,
+    }
+}

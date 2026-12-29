@@ -1,0 +1,92 @@
+/// The command line.
+namespace pdbv.app
+
+pub struct Options {
+    pub files: Vec<str> = []
+    pub help: bool = false
+    pub calpha: bool = true
+    pub backbone: bool = true
+    pub zone: bool = true
+    pub sphere_radius: f32 = 10.0
+    pub near_radius: f32 = 4.0
+    pub center: str = ""
+    pub background: u32 = 0
+    pub warnings: Vec<str> = []
+}
+
+pub struct BadUsage { pub reason: str }
+
+pub const USAGE: str = """
+
+    Usage: pdbv -f pdb_file [ options ]
+
+     options : 
+    -ca :  do NOT create C-ALPHA at start-up
+    -bb :  do NOT create BACKBONE at start-up
+    -zo :  do NOT create ZONE at start-up
+    -h  :  start with the help on the screen
+    -a R : center on residue R, for example 12A
+    -r R : R is real and specifies the radius of the DYNAMIC SPHERE
+    -n N : N is real and specifies the neighbour radius
+    -b C : C is integer and specifies the background color [0-11] (default BLACK)
+
+    Press the F10 Function key to get help at the graphics screen.
+    """
+
+pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        match name {
+            "-h" => {
+                o.help = true
+                continue
+            }
+            "-ca" => {
+                o.calpha = false
+                continue
+            }
+            "-bb" => {
+                o.backbone = false
+                continue
+            }
+            "-zo" => {
+                o.zone = false
+                continue
+            }
+            "-f" | "-r" | "-n" | "-a" | "-b" => (),
+            _ => fail BadUsage { reason: "Unknown option: $name" },
+        }
+        if i >= args.len() { fail BadUsage { reason: "Missing value after $name." } }
+        let value = args[i].clone()
+        i += 1
+        match name {
+            "-f" => o.files.push(value),
+            "-a" => o.center = value,
+            "-r" => o.sphere_radius = positive(name, value)?,
+            "-n" => {
+                let r = std.num.parse_f32(value) catch { _ => fail BadUsage { reason: "$name needs a number, not $value." } }
+                if r > 5.0 { o.warnings.push("Neighbour radius greater than 5.0 !") }
+                if r <= 0.0 { o.warnings.push("Neighbour radius must be positive, setting to 4.0") }
+                o.near_radius = if r > 0.0 { r } else { 4.0 }
+            }
+            _ => {
+                let c = std.num.parse_i64(value) ?? -1
+                if c < 0 || c > 11 {
+                    o.warnings.push("Background color out of range [0-11]. Using BLACK")
+                } else {
+                    o.background = c.to_u32()
+                }
+            }
+        }
+    }
+    if o.files.len() == 0 { fail BadUsage { reason: "Missing file name. Try again." } }
+    o
+}
+
+priv fn positive(name: str, value: str) -> f32 fails { BadUsage } {
+    let x = std.num.parse_f32(value) ?? 0.0
+    if x > 0.0 { x } else { fail BadUsage { reason: "$name needs a positive number, not $value." } }
+}

@@ -1,0 +1,16 @@
+/// pdbv: a viewer for protein structures in PDB files.
+///
+/// The program is all Blood. It calls the system X11, GLX/OpenGL 3.3, FreeType and
+/// fontconfig libraries directly, so there is no C source to compile.
+Package {
+    name: "pdbv"
+    version: "2.0.0"
+    src: "src"
+    entry: "pdbv.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Stdio, .Random, .Process]
+    ffi: Ffi {
+        symbols: ["X*", "gl*", "FT_*", "Fc*"]
+        linux: Link { libs: ["X11", "GL", "freetype", "fontconfig"] }
+    }
+}

@@ -1,0 +1,172 @@
+/// Fonts, found by name with fontconfig and drawn into a texture by FreeType.
+namespace pdbv.win
+
+const FIRST: u64 = 32
+const ATLAS: u64 = 512
+
+@derive(Copy)
+struct Glyph { x: u64, y: u64, w: u64, h: u64, left: i32, top: i32, advance: f32 }
+
+pub struct Font {
+    name: str
+    size: f32
+    /// The characters of Latin-1, by code.
+    glyphs: Vec<Glyph>
+    pub ascent: f32
+    pub descent: f32
+    texture: u32
+    height: u64
+}
+
+/// The file and face index of the installed font closest to a PostScript name.
+priv fn find_font(name: str) -> Option<(Vec<u8>, i32)> needs { C, std.Unsafe } {
+    let dash = name.find("-") ?? name.len()
+    let family = match name[0..dash] {
+        "Utopia" => "serif",
+        "ZapfDingbats" => "Dingbats",
+        f => f.clone(),
+    }
+    let weight: i32 = if name.contains("Bold") { 200 } else { 80 }
+    let slant: i32 = if name.contains("Italic") { 100 } else if name.contains("Oblique") { 110 } else { 0 }
+    let wanted = C.fc_create()
+    let family_c = c_bytes(family)
+    C.fc_add_string(wanted, c"family", family_c)
+    C.fc_add_integer(wanted, c"weight", weight)
+    C.fc_add_integer(wanted, c"slant", slant)
+    C.fc_add_bool(wanted, c"scalable", 1)
+    C.fc_substitute(0, wanted, 0)
+    C.fc_defaults(wanted)
+    let result: i32 = 0
+    let found = C.fc_match(0, wanted, mut result)
+    C.fc_destroy(wanted)
+    if found == 0 { return .None }
+    let path: u64 = 0
+    let index: i32 = 0
+    let file: Vec<u8> = []
+    if C.fc_get_string(found, c"file", 0, mut path) == 0 && path != 0 {
+        let i: u64 = 0
+        loop {
+            let b: u8 = peek(path, i)
+            file.push(b)
+            if b == 0 { break }
+            i += 1
+        }
+    }
+    C.fc_get_integer(found, c"index", 0, mut index)
+    C.fc_destroy(found)
+    if file.len() < 2 { .None } else { .Some((file, index)) }
+}
+
+/// The font's place in `fonts`, loading it the first time. When there is no such font its text
+/// has no letters.
+pub fn Canvas.font(mut c: Canvas, name: str, size: f32) -> u64 needs { C, std.Unsafe } {
+    for i in 0..c.fonts.len() {
+        if c.fonts[i].size == size && c.fonts[i].name == name { return i }
+    }
+    let f = Font { name: name.clone(), size, glyphs: [], ascent: 10.0, descent: 3.0, texture: 0, height: 0 }
+    f.load(c.library)
+    c.fonts.push(f)
+    c.fonts.len() - 1
+}
+
+priv fn Font.load(mut f: Font, library: u64) needs { C, std.Unsafe } {
+    let nothing = Glyph { x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: 0.0 }
+    f.glyphs = Vec.filled(256, nothing)
+    let (path, index) = find_font(f.name) ?? return
+    let face: u64 = 0
+    if C.ft_new_face(library, path, index.to_i64(), mut face) != 0 { return }
+    let pixels = std.f32.max((f.size + 0.5).floor(), 4.0)
+    C.ft_set_pixel_sizes(face, 0, pixels.to_u32())
+    // FT_Face.size->metrics, in 64ths of a pixel.
+    let metrics: u64 = peek(face, 160)
+    let ascender: i64 = peek(metrics, 48)
+    let descender: i64 = peek(metrics, 56)
+    f.ascent = (ascender.to_f32() / 64.0).ceil()
+    f.descent = (-descender.to_f32() / 64.0).ceil()
+
+    let atlas: Vec<u8> = []
+    let x: u64 = 1
+    let y: u64 = 1
+    let row: u64 = 0
+    for code in FIRST..256 {
+        // FT_LOAD_RENDER with light hinting.
+        if C.ft_load_char(face, code, 0x10004) != 0 { continue }
+        let slot: u64 = peek(face, 152)
+        let advance: i64 = peek(slot, 128)
+        let h = peek<u32>(slot, 152).to_u64()
+        let w = peek<u32>(slot, 156).to_u64()
+        let pitch = peek<i32>(slot, 160).to_i64()
+        let data: u64 = peek(slot, 168)
+        if x + w + 1 > ATLAS {
+            x = 1
+            y += row + 1
+            row = 0
+        }
+        let g = Glyph { x, y, w, h, left: peek(slot, 192), top: peek(slot, 196), advance: advance.to_f32() / 64.0 }
+        f.glyphs[code] = g
+        if w == 0 || h == 0 || w + 2 > ATLAS { continue }
+        while atlas.len() < (y + h + 1) * ATLAS { atlas.push(0) }
+        for j in 0..h {
+            for i in 0..w {
+                atlas[(y + j) * ATLAS + x + i] = peek(data, (j.to_i64() * pitch).to_u64() + i)
+            }
+        }
+        x += w + 1
+        if h > row { row = h }
+    }
+    C.ft_done_face(face)
+    f.height = atlas.len() / ATLAS
+    if f.height == 0 { return }
+    C.gen_textures(1, mut f.texture)
+    C.bind_texture(TEXTURE_2D, f.texture)
+    C.pixel_store(0x0CF5, 1)
+    C.texture_image(TEXTURE_2D, 0, 0x8229, ATLAS.to_i32(), f.height.to_i32(), 0, 0x1903, UNSIGNED_BYTE, .Some(atlas))
+    C.texture_parameter(TEXTURE_2D, 0x2801, NEAREST.to_i32())
+    C.texture_parameter(TEXTURE_2D, 0x2800, NEAREST.to_i32())
+    C.texture_parameter(TEXTURE_2D, 0x2802, 0x812F)
+    C.texture_parameter(TEXTURE_2D, 0x2803, 0x812F)
+}
+
+/// The characters of `s`, with a question mark for those outside Latin-1.
+priv fn codes(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = std.text.scalar_at(s, i).to_u64()
+        out.push(if c < 256 { c } else { '?' })
+        i += std.text.scalar_len(s.byte(i))
+    }
+    out
+}
+
+pub fn Font.width(f: Font, s: str) -> f32 {
+    let w: f32 = 0.0
+    for c in codes(s) { w += f.glyphs[c].advance }
+    w
+}
+
+pub fn Font.line_height(f: Font) -> f32 { f.ascent + f.descent }
+
+/// Adds two triangles for each letter, as x, y and texture coordinates.
+pub fn Font.layout(f: Font, x: f32, y: f32, s: str, mut out: Vec<f32>) {
+    if f.height == 0 { return }
+    let pen = (x + 0.5).floor()
+    let base = (y + 0.5).floor()
+    for c in codes(s) {
+        let g = f.glyphs[c]
+        if g.w > 0 && g.h > 0 {
+            let x0 = pen + g.left.to_f32()
+            let y0 = base + g.top.to_f32()
+            let x1 = x0 + g.w.to_f32()
+            let y1 = y0 - g.h.to_f32()
+            let u0 = g.x.to_f32() / ATLAS.to_f32()
+            let v0 = g.y.to_f32() / f.height.to_f32()
+            let u1 = (g.x + g.w).to_f32() / ATLAS.to_f32()
+            let v1 = (g.y + g.h).to_f32() / f.height.to_f32()
+            for n in [x0, y0, u0, v0, x1, y0, u1, v0, x1, y1, u1, v1, x0, y0, u0, v0, x1, y1, u1, v1, x0, y1, u0, v1] {
+                out.push(n)
+            }
+        }
+        pen += g.advance
+    }
+}

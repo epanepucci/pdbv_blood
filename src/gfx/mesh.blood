@@ -1,0 +1,111 @@
+/// Geometry on its way to the graphics card.
+namespace pdbv.gfx
+
+/// One vertex, laid out as the vertex buffer reads it.
+@repr(C) @derive(Copy)
+pub struct Vert {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    /// `0xAABBGGRR`, which is R, G, B, A in memory.
+    pub color: u32
+}
+
+/// Consecutive vertices drawn the same way.
+@derive(Copy)
+pub struct Run {
+    pub first: u64
+    pub count: u64
+    /// Whether these are lines; otherwise triangles.
+    pub lines: bool
+    /// Line width in pixels, or 0 for the viewer's current width.
+    pub width: u32
+    /// Index into `LINE_STYLES`.
+    pub style: u32
+}
+
+/// Solid, dashed, dotted, dash-dot, and fine dots: 16 pixels each, lowest bit first.
+pub const LINE_STYLES: [u32; 5] = [0xffff, 255, 13107, 7696, 21845]
+
+pub struct Mesh {
+    pub verts: Vec<Vert>
+    pub runs: Vec<Run>
+    width: u32
+    style: u32
+}
+
+pub fn Mesh.new() -> Mesh { Mesh { verts: [], runs: [], width: 0, style: 0 } }
+
+/// Sets how the following lines are drawn.
+pub fn Mesh.pen(mut m: Mesh, width: u32, style: u32) {
+    m.width = width
+    m.style = style
+}
+
+priv fn Mesh.extend(mut m: Mesh, lines: bool, count: u64) {
+    let n = m.runs.len()
+    if n > 0 {
+        let r = m.runs[n - 1]
+        if r.lines == lines && r.width == m.width && r.style == m.style {
+            m.runs[n - 1].count += count
+            return
+        }
+    }
+    m.runs.push(Run { first: m.verts.len(), count, lines, width: m.width, style: m.style })
+}
+
+priv fn vert(p: pdbv.chem.V3, rgb: u32) -> Vert {
+    Vert { x: p.x, y: p.y, z: p.z, color: rgb | 0xff000000 }
+}
+
+pub fn Mesh.line(mut m: Mesh, a: pdbv.chem.V3, b: pdbv.chem.V3, rgb: u32) {
+    m.extend(true, 2)
+    m.verts.push(vert(a, rgb))
+    m.verts.push(vert(b, rgb))
+}
+
+pub fn Mesh.line2(mut m: Mesh, x1: f32, y1: f32, x2: f32, y2: f32, rgb: u32) {
+    m.line(pdbv.chem.v3(x1, y1, 0.0), pdbv.chem.v3(x2, y2, 0.0), rgb)
+}
+
+/// Joins the points with lines.
+pub fn Mesh.path(mut m: Mesh, points: [(f32, f32)], rgb: u32) {
+    for i in 1..points.len() {
+        m.line2(points[i - 1].0, points[i - 1].1, points[i].0, points[i].1, rgb)
+    }
+}
+
+pub fn Mesh.triangle(mut m: Mesh, a: pdbv.chem.V3, b: pdbv.chem.V3, c: pdbv.chem.V3, rgb: u32) {
+    m.extend(false, 3)
+    m.verts.push(vert(a, rgb))
+    m.verts.push(vert(b, rgb))
+    m.verts.push(vert(c, rgb))
+}
+
+/// A convex polygon, filled or outlined.
+pub fn Mesh.polygon(mut m: Mesh, points: [pdbv.chem.V3], filled: bool, rgb: u32) {
+    let n = points.len()
+    if filled {
+        for i in 1..n - 1 { m.triangle(points[0], points[i], points[i + 1], rgb) }
+    } else {
+        for i in 0..n { m.line(points[i], points[(i + 1) % n], rgb) }
+    }
+}
+
+pub fn Mesh.rect(mut m: Mesh, x1: f32, y1: f32, x2: f32, y2: f32, filled: bool, rgb: u32) {
+    let p = [
+        pdbv.chem.v3(x1, y1, 0.0), pdbv.chem.v3(x2, y1, 0.0),
+        pdbv.chem.v3(x2, y2, 0.0), pdbv.chem.v3(x1, y2, 0.0),
+    ]
+    m.polygon(p, filled, rgb)
+}
+
+/// An ellipse with radii `rx` and `ry`.
+pub fn Mesh.ellipse(mut m: Mesh, x: f32, y: f32, rx: f32, ry: f32, filled: bool, rgb: u32) {
+    let points: Vec<pdbv.chem.V3> = []
+    for i in 0..64 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / 64.0)
+        points.push(pdbv.chem.v3(x + rx * c, y + ry * s, 0.0))
+    }
+    m.polygon(points, filled, rgb)
+}

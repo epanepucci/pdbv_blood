@@ -1,0 +1,32 @@
+/// The GLSL programs. The line and text shaders are the original program's.
+namespace pdbv.win
+
+/// Places triangles.
+priv fn triangle_vertex() -> std.ffi.CStr {
+    c"#version 330 core\nlayout(location=0) in vec3 a_pos;\nlayout(location=1) in vec4 a_c1;\nuniform mat4 u_mvp;\nout vec4 fc1; noperspective out float fdist;\nvoid main() {\n  gl_Position = u_mvp * vec4(a_pos, 1.0);\n  fc1 = a_c1; fdist = 0.0;\n}\n"
+}
+
+/// Places the ends of a line.
+priv fn line_vertex() -> std.ffi.CStr {
+    c"#version 330 core\nlayout(location=0) in vec3 a_pos;\nlayout(location=1) in vec4 a_c1;\nuniform mat4 u_mvp;\nout vec4 vc1;\nvoid main() { gl_Position = u_mvp * vec4(a_pos, 1.0); vc1 = a_c1; }\n"
+}
+
+/// Widens each line into a rectangle on the screen.
+priv fn line_geometry() -> std.ffi.CStr {
+    c"#version 330 core\nlayout(lines) in;\nlayout(triangle_strip, max_vertices = 4) out;\nin vec4 vc1[];\nuniform vec2 u_vpsize;\nuniform float u_width;\nout vec4 fc1; noperspective out float fdist;\nvoid emitv(vec4 p, vec2 off, int i, float d) {\n  gl_Position = p + vec4(off * 2.0 / u_vpsize * p.w, 0.0, 0.0);\n  fc1 = vc1[i]; fdist = d; EmitVertex();\n}\nvoid main() {\n  vec4 p0 = gl_in[0].gl_Position, p1 = gl_in[1].gl_Position;\n  if (p0.w <= 0.0 || p1.w <= 0.0) return;\n  vec2 s0 = p0.xy / p0.w * 0.5 * u_vpsize, s1 = p1.xy / p1.w * 0.5 * u_vpsize;\n  vec2 d = s1 - s0; float len = length(d);\n  vec2 dir = len > 1e-5 ? d / len : vec2(1.0, 0.0);\n  float hw = max(u_width, 1.0) * 0.5;\n  vec2 e = dir * hw, n = vec2(-dir.y, dir.x) * hw;\n  emitv(p0, -e + n, 0, -hw);\n  emitv(p0, -e - n, 0, -hw);\n  emitv(p1,  e + n, 1, len + hw);\n  emitv(p1,  e - n, 1, len + hw);\n  EndPrimitive();\n}\n"
+}
+
+/// Applies the line style and fades towards the background with depth.
+priv fn color_fragment() -> std.ffi.CStr {
+    c"#version 330 core\nin vec4 fc1; noperspective in float fdist;\nuniform int u_stipple;\nuniform int u_cue;\nuniform vec3 u_far;\nout vec4 o;\nvoid main() {\n  if (u_stipple != 0xFFFF) {\n    int bit = int(floor(fdist)) & 15;\n    if (((u_stipple >> bit) & 1) == 0) discard;\n  }\n  vec3 c = fc1.rgb;\n  if (u_cue != 0) c = mix(fc1.rgb, u_far, clamp(gl_FragCoord.z, 0.0, 1.0));\n  o = vec4(c, 1.0);\n}\n"
+}
+
+/// Places the corners of a letter.
+priv fn text_vertex() -> std.ffi.CStr {
+    c"#version 330 core\nlayout(location=0) in vec4 a_v;\nuniform vec2 u_fb;\nout vec2 uv;\nvoid main() { gl_Position = vec4(a_v.xy / u_fb * 2.0 - 1.0, 0.0, 1.0); uv = a_v.zw; }\n"
+}
+
+/// Colours a letter from the font's texture.
+priv fn text_fragment() -> std.ffi.CStr {
+    c"#version 330 core\nin vec2 uv;\nuniform sampler2D u_tex;\nuniform vec3 u_color;\nout vec4 o;\nvoid main() { o = vec4(u_color, texture(u_tex, uv).r); }\n"
+}

@@ -1,0 +1,846 @@
+/// The state of the viewer, and what each action does to it. Nothing here touches a window or a
+/// file, so all of it can be tested.
+namespace pdbv.app
+
+/// The objects, by the function key that toggles them. 10 to 19 are the custom objects.
+pub const OBJ_CALPHA: u32 = 1
+pub const OBJ_BACKBONE: u32 = 2
+pub const OBJ_ZONE: u32 = 3
+pub const OBJ_SPHERE: u32 = 4
+pub const OBJ_RESIDUES: u32 = 5
+pub const OBJ_SIDES: u32 = 6
+pub const OBJ_SUPPORT: u32 = 7
+pub const OBJ_CUSTOM: u32 = 10
+pub const OBJ_COUNT: u64 = 20
+
+/// Half the width of the visible space, in Angstrom, without the margin.
+pub const HALF: f32 = 50.0
+const EDGE: f32 = 50.5
+
+pub struct Object {
+    pub shape: pdbv.chem.Shape
+    pub visible: bool
+    /// Whether the graphics card still has an older shape.
+    pub stale: bool
+}
+
+/// Atoms `from..=to`. `color` is a colour for a trace; for zones, 0 colours by atom and
+/// anything else by residue.
+@derive(Copy)
+pub struct Range { pub from: u64, pub to: u64, pub color: u32 }
+
+/// A range of a custom object, which also has a line width and style.
+@derive(Copy)
+pub struct Part { pub range: Range, pub kind: u32, pub width: u32, pub style: u32 }
+
+@derive(Copy)
+pub struct Join { pub a: u64, pub b: u64, pub color: u32, pub style: u32, pub width: u32 }
+
+/// A line, box or circle in window pixels, counted from the bottom left.
+@derive(Copy)
+pub struct Drawing {
+    pub x1: i32
+    pub y1: i32
+    pub x2: i32
+    pub y2: i32
+    pub color: u32
+    pub width: u32
+    pub style: u32
+    pub figure: u32
+    pub filled: bool
+}
+
+/// Text the user placed on the window.
+pub struct Note { pub x: i32, pub y: i32, pub color: u32, pub text: str, pub size: f32, pub font: str }
+
+/// What an undo takes back. The numbers are the ones in saved files.
+pub const UNDO_DISTANCE: u32 = 0
+pub const UNDO_TORSION: u32 = 1
+pub const UNDO_LINE: u32 = 2
+pub const UNDO_TEXT: u32 = 5
+pub const UNDO_DRAWING: u32 = 6
+pub const UNDO_ANGLE: u32 = 7
+
+@derive(Copy)
+pub struct Memory {
+    pub used: bool
+    pub center: pdbv.chem.V3
+    pub shift: pdbv.chem.V3
+    pub turn: pdbv.gfx.Mat
+}
+
+/// A piece of text at a point of the model.
+pub struct Label { pub at: pdbv.chem.V3, pub text: str, pub color: u32 }
+
+pub struct RamaPlot {
+    pub rows: Vec<pdbv.plots.Rama>
+    pub procheck: bool = true
+    pub theory: bool = true
+    pub connect: bool = false
+    pub axis: bool = true
+    pub monitor: bool = false
+    pub colors: u32 = 0
+}
+
+pub struct ChiPlot {
+    pub rows: Vec<pdbv.plots.Chi>
+    pub monitor: bool = false
+    /// Shows every residue of this type, or only the picked ones when 0.
+    pub only: u32 = 0
+}
+
+pub struct BfactPlot {
+    pub rows: Vec<pdbv.plots.Bfact>
+    pub limits: (f32, f32, f32, f32)
+    pub residue: bool = true
+    pub side: bool = false
+    pub calpha: bool = false
+    pub backbone: bool = false
+}
+
+pub struct View {
+    pub model: pdbv.chem.Model
+    pub file: str
+    pub objects: Vec<Object>
+    pub calphas: Vec<Range>
+    pub backbones: Vec<Range>
+    pub zones: Vec<Range>
+    pub residues: Vec<u64>
+    pub sides: Vec<u64>
+    pub custom: Vec<Vec<Part>>
+
+    /// The last four picked atoms, newest first.
+    pub picks: [u64; 4]
+    pub picked: u64
+    pub names: Vec<u64>
+    pub distances: Vec<(u64, u64)>
+    pub near: Vec<(u64, u64)>
+    pub torsions: Vec<(u64, u64, u64, u64)>
+    pub angles: Vec<(u64, u64, u64)>
+    pub joins: Vec<Join>
+    pub drawings: Vec<Drawing>
+    pub notes: Vec<Note>
+    pub undo: Vec<u32>
+    pub memories: Vec<Memory>
+
+    pub center: pdbv.chem.V3
+    pub home: pdbv.chem.V3
+    pub shift: pdbv.chem.V3
+    pub turn: pdbv.gfx.Mat
+    pub near_plane: f32 = -50.0
+    pub far_plane: f32 = 50.0
+    pub axis: Turn = .Both
+
+    pub stereo: bool = false
+    pub stereo_gap: f32 = 20.0
+    pub stereo_angle: f32 = 5.0
+    pub depth_cue: bool = false
+    pub background: u32 = 0
+    pub width: u32 = 2
+    pub help: bool = false
+    pub show_text: bool = false
+    pub show_cursor: bool = false
+    /// The note that Tab selected.
+    pub note: u64 = 0
+    /// Whether the next right click moves and restyles the selected note.
+    pub editing: bool = false
+
+    pub near_radius: f32 = 4.0
+    pub sphere_radius: f32 = 10.0
+    /// Whether every second pick measures a distance.
+    pub auto_distance: bool = false
+    auto_picks: u64 = 0
+
+    pub scan: Vec<u64>
+    scan_at: u64 = 0
+
+    pub message: str = ""
+    pub atom_line: str = ""
+    /// Set when an action couldn't be done, for the caller to ring the bell and clear.
+    pub bell: bool = false
+    pub image: u64 = 0
+    pub dump: u64 = 0
+
+    pub rama: RamaPlot
+    pub chi: ChiPlot
+    pub bfact: BfactPlot
+}
+
+pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
+    let zero = pdbv.chem.v3(0.0, 0.0, 0.0)
+    let home = model.center()
+    let bfact = pdbv.plots.all_bfact(model)
+    let limits = pdbv.plots.bfact_limits(bfact, model)
+    View {
+        rama: RamaPlot { rows: pdbv.plots.all_rama(model) }
+        chi: ChiPlot { rows: pdbv.plots.all_chi(model) }
+        bfact: BfactPlot { rows: bfact, limits }
+        model
+        file: file.clone()
+        objects: Vec.from_fn(OBJ_COUNT) { _ => Object { shape: pdbv.chem.Shape.new(), visible: false, stale: false } }
+        calphas: []
+        backbones: []
+        zones: []
+        residues: []
+        sides: []
+        custom: Vec.from_fn(10) { _ => [] }
+        picks: [0, 0, 0, 0]
+        picked: 0
+        names: []
+        distances: []
+        near: []
+        torsions: []
+        angles: []
+        joins: []
+        drawings: []
+        notes: []
+        undo: []
+        memories: Vec.filled(10, Memory { used: false, center: zero, shift: zero, turn: pdbv.gfx.Mat.identity() })
+        center: home
+        home
+        shift: zero
+        turn: pdbv.gfx.Mat.identity()
+        scan: []
+    }
+}
+
+/// Builds the objects the program starts with. Only the supporting trace is visible.
+pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
+    let last = v.model.last_calpha() ?? v.model.len() - 1
+    let end = v.model.residue_end(last)
+    let support = pdbv.chem.Shape.new()
+    support.calpha(v.model, 0, last, pdbv.chem.LBLUE)
+    v.put(OBJ_SUPPORT, move support)
+    // Without a protein there is no trace to see, so show the atoms.
+    let traced = v.model.last_calpha() is .Some(_)
+    v.objects[OBJ_SUPPORT.to_u64()].visible = traced
+    v.objects[OBJ_ZONE.to_u64()].visible = !traced
+    if calpha { v.calphas.push(Range { from: 0, to: last, color: pdbv.chem.LGREEN }) }
+    if backbone { v.backbones.push(Range { from: 0, to: end, color: 0 }) }
+    if zone { v.zones.push(Range { from: 0, to: end, color: 0 }) }
+    v.build_calphas()
+    v.build_backbones()
+    v.build_zones()
+}
+
+priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
+    let i = index.to_u64()
+    v.objects[i].shape = shape
+    v.objects[i].stale = true
+}
+
+priv fn View.show(mut v: View, index: u32) { v.objects[index.to_u64()].visible = true }
+
+pub fn View.build_calphas(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    for r in v.calphas { s.calpha(v.model, r.from, r.to, r.color) }
+    v.put(OBJ_CALPHA, move s)
+}
+
+pub fn View.build_backbones(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    for r in v.backbones { s.backbone(v.model, r.from, r.to) }
+    v.put(OBJ_BACKBONE, move s)
+}
+
+pub fn View.build_zones(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    for r in v.zones { s.zone(v.model, r.from, r.to, r.color != 0) }
+    v.put(OBJ_ZONE, move s)
+}
+
+pub fn View.build_residues(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    s.residues(v.model, v.residues, false)
+    v.put(OBJ_RESIDUES, move s)
+}
+
+pub fn View.build_sides(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    s.residues(v.model, v.sides, true)
+    v.put(OBJ_SIDES, move s)
+}
+
+pub fn View.build_custom(mut v: View, n: u64) {
+    let s = pdbv.chem.Shape.new()
+    for p in v.custom[n] {
+        s.mesh.pen(p.width, p.style)
+        let r = p.range
+        match p.kind {
+            OBJ_CALPHA => s.calpha(v.model, r.from, r.to, r.color),
+            OBJ_BACKBONE => s.backbone(v.model, r.from, r.to),
+            OBJ_ZONE => s.zone(v.model, r.from, r.to, r.color != 0),
+            _ => (),
+        }
+    }
+    v.put(OBJ_CUSTOM + n.to_u32(), move s)
+}
+
+priv fn View.build_sphere(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    s.sphere(v.model, v.at(v.picks[0]), v.sphere_radius)
+    v.put(OBJ_SPHERE, move s)
+    v.show(OBJ_SPHERE)
+}
+
+priv fn View.build_sphere_of(mut v: View, side_chains: bool) {
+    let list = v.model.residues_near(v.at(v.picks[0]), v.sphere_radius)
+    let s = pdbv.chem.Shape.new()
+    s.residues(v.model, list, side_chains)
+    v.put(OBJ_SPHERE, move s)
+    v.show(OBJ_SPHERE)
+}
+
+pub fn View.at(v: View, atom: u64) -> pdbv.chem.V3 { v.model.atoms[atom].at }
+
+/// Model space to clip space. `eye` is 0 for one image, -1 for the left eye and 1 for the right.
+pub fn View.matrix(v: View, eye: f32) -> pdbv.gfx.Mat {
+    let m = pdbv.gfx.Mat.ortho(-EDGE, EDGE, -EDGE, EDGE, v.near_plane, v.far_plane)
+    if eye != 0.0 {
+        m = m.mul(pdbv.gfx.Mat.translation(eye * v.stereo_gap, 0.0, 0.0))
+        // The stereo angle is in tenths of a degree, as IRIS GL measured angles.
+        m = m.mul(pdbv.gfx.Mat.rotation(eye * v.stereo_angle / 10.0, .Y))
+    }
+    m = m.mul(pdbv.gfx.Mat.translation(v.shift.x, v.shift.y, v.shift.z)).mul(v.turn)
+    m.mul(pdbv.gfx.Mat.translation(-v.center.x, -v.center.y, -v.center.z))
+}
+
+/// Clip space for text and drawings that stay put on the window.
+pub fn View.flat_matrix(v: View) -> pdbv.gfx.Mat {
+    pdbv.gfx.Mat.ortho(-EDGE, EDGE, -EDGE, EDGE, v.near_plane, v.far_plane)
+}
+
+/// The visible atom nearest to a window position, within a 10 by 10 pixel box around it.
+pub fn View.atom_at(v: View, x: f32, y: f32, area: pdbv.gfx.Rect) -> Option<u64> {
+    let eye: f32 = if !v.stereo { 0.0 } else if x < area.x.to_f32() + area.w.to_f32() / 2.0 { -1.0 } else { 1.0 }
+    let m = v.matrix(eye)
+    let best: Option<u64> = .None
+    let nearest: f32 = 1000.0
+    for o in v.objects {
+        if !o.visible { continue }
+        for i in o.shape.picks {
+            let c = m.apply(v.at(i))
+            if c.z < -1.0 || c.z > 1.0 { continue }
+            let p = area.to_pixels(c)
+            let dx = (p.x - x).abs()
+            let dy = (p.y - y).abs()
+            if dx > 5.0 || dy > 5.0 { continue }
+            let d = std.f32.hypot(dx, dy)
+            if d < nearest {
+                nearest = d
+                best = .Some(i)
+            }
+        }
+    }
+    best
+}
+
+/// Makes `atom` At.1 and labels it.
+pub fn View.pick(mut v: View, atom: u64) {
+    v.names.push(atom)
+    v.picks = [atom, v.picks[0], v.picks[1], v.picks[2]]
+    v.picked += 1
+    v.auto_picks += 1
+    if v.auto_distance && v.auto_picks == 2 {
+        v.act(.Distance)
+        v.auto_picks = 0
+    }
+    let a = v.model.atoms.get_view(atom) ?? return
+    for p in mut v.rama.rows { if p.resnum == a.resnum { p.show = true } }
+    for p in mut v.chi.rows { if p.resnum == a.resnum { p.show = true } }
+    v.describe()
+}
+
+/// Shows At.1's details in the top line.
+priv fn View.describe(mut v: View) {
+    let a = v.model.atoms.get_view(v.picks[0]) ?? return
+    let place = "${pdbv.plots.fixed(a.at.x, 8, 3)}${pdbv.plots.fixed(a.at.y, 8, 3)}${pdbv.plots.fixed(a.at.z, 8, 3)}"
+    v.atom_line = "${a.name} ${a.resname} ${a.resid} ($place) B=${pdbv.plots.fixed(a.bfact, 6, 2)}"
+}
+
+/// Picks from a plot. With `monitor`, the main window also moves there.
+pub fn View.pick_from_plot(mut v: View, atom: u64, monitor: bool) {
+    v.pick(atom)
+    if monitor {
+        v.act(.Center)
+        v.build_sphere()
+    }
+}
+
+/// Centres on a residue by name. Returns whether there is one.
+pub fn View.center_on(mut v: View, resid: str) -> bool {
+    let r = v.model.residue(resid) ?? return false
+    let atom = v.model.find(r, pdbv.chem.ATOM_CA) ?? v.model.span(r).0
+    v.picks[0] = atom
+    v.picked = std.num.max(v.picked, 1)
+    v.describe()
+    v.act(.Center)
+    true
+}
+
+priv fn View.first_picks(mut v: View, count: u64) -> bool {
+    if v.picked >= count { return true }
+    v.message = if count == 1 { "Pick an atom first" } else { "Pick $count atoms first" }
+    v.bell = true
+    false
+}
+
+/// The range between At.1 and At.2, in whole residues.
+priv fn View.picked_range(v: View, color: u32) -> Range {
+    let a = std.num.min(v.picks[0], v.picks[1])
+    let b = std.num.max(v.picks[0], v.picks[1])
+    Range { from: v.model.residue_start(a), to: v.model.residue_end(b), color }
+}
+
+priv fn edit_ranges(mut list: Vec<Range>, edit: Edit, picked: Range, all: Range) {
+    match edit {
+        .All => {
+            list.clear()
+            list.push(all)
+        }
+        .Add => list.push(picked),
+        .Undo => if list.len() > 0 { list.truncate(list.len() - 1) },
+        .Erase => list.clear(),
+    }
+}
+
+/// Does what `action` says, as far as it only concerns the view. Actions that need files or
+/// windows are left to the caller and do nothing here.
+pub fn View.act(mut v: View, action: Action) {
+    let a1 = v.picks[0]
+    let a2 = v.picks[1]
+    let a3 = v.picks[2]
+    let a4 = v.picks[3]
+    let zero = pdbv.chem.v3(0.0, 0.0, 0.0)
+    let whole = Range { from: 0, to: v.model.len() - 1, color: 0 }
+    match action {
+        .ResetCenter => {
+            v.center = v.home
+            v.shift = zero
+        }
+        .Center => {
+            v.center = v.at(a1)
+            v.shift = zero
+        }
+        .Rotate(axis) => v.axis = axis,
+
+        .SphereAtoms => if v.first_picks(1) { v.build_sphere() },
+        .SphereSides => if v.first_picks(1) { v.build_sphere_of(true) },
+        .SphereResidues => if v.first_picks(1) { v.build_sphere_of(false) },
+        .AddResidue => if v.first_picks(1) {
+            let r = v.model.atoms[a1].resnum
+            if !v.residues.contains(r) { v.residues.push(r) }
+            v.build_residues()
+            v.show(OBJ_RESIDUES)
+        },
+        .RemoveResidue => if v.first_picks(1) {
+            let r = v.model.atoms[a1].resnum
+            v.residues.retain { x => x != r }
+            v.build_residues()
+            v.show(OBJ_RESIDUES)
+        },
+        .AddSide => if v.first_picks(1) {
+            let r = v.model.atoms[a1].resnum
+            if !v.sides.contains(r) { v.sides.push(r) }
+            v.build_sides()
+            v.show(OBJ_SIDES)
+        },
+        .RemoveSide => if v.first_picks(1) {
+            let r = v.model.atoms[a1].resnum
+            v.sides.retain { x => x != r }
+            v.build_sides()
+            v.show(OBJ_SIDES)
+        },
+        .Calphas(e) => {
+            let all = Range { color: pdbv.chem.LGREEN, ..whole }
+            edit_ranges(mut v.calphas, e, v.picked_range(pdbv.chem.LBLUE), all)
+            v.build_calphas()
+        }
+        .Backbones(e) => {
+            edit_ranges(mut v.backbones, e, v.picked_range(0), whole)
+            v.build_backbones()
+        }
+        .Zones(e) => {
+            edit_ranges(mut v.zones, e, v.picked_range(0), whole)
+            v.build_zones()
+        }
+        .Toggle(i) => v.objects[i.to_u64()].visible = !v.objects[i.to_u64()].visible,
+
+        .Width(by) => {
+            let w = v.width.to_i32() + by
+            if w >= 1 { v.width = w.to_u32() }
+            v.message = "Linewidth set to ${v.width}"
+        }
+        .ClearNames => v.names.clear(),
+        .EraseLabel => v.names.retain { x => x != a1 },
+        .ClearMeasures => {
+            v.distances.clear()
+            v.near.clear()
+            v.joins.clear()
+            v.torsions.clear()
+            v.angles.clear()
+        }
+        .Distance => if v.first_picks(2) {
+            v.distances.push((a1, a2))
+            v.undo.push(UNDO_DISTANCE)
+        },
+        .AutoDistance => {
+            v.auto_distance = !v.auto_distance
+            v.auto_picks = 0
+        }
+        .Line => if v.first_picks(2) {
+            v.joins.push(Join { a: a1, b: a2, color: pdbv.chem.LGREEN, style: 0, width: 2 })
+            v.undo.push(UNDO_LINE)
+        },
+        .Torsion => if v.first_picks(4) {
+            v.torsions.push((a1, a2, a3, a4))
+            v.undo.push(UNDO_TORSION)
+        },
+        .Angle => if v.first_picks(3) {
+            v.angles.push((a1, a2, a3))
+            v.undo.push(UNDO_ANGLE)
+        },
+        .PhiPsi => v.phi_psi(),
+        .Neighbours => v.neighbours(),
+        .HBonds => v.hbonds(),
+        .ClearNeighbours => v.near.clear(),
+        .Undo => v.take_back(),
+
+        .NextText => {
+            v.show_text = true
+            v.show_cursor = true
+            v.note = if v.note + 1 >= v.notes.len() { 0 } else { v.note + 1 }
+        }
+        .EditText => if v.notes.len() > 0 {
+            v.editing = true
+            v.show_text = true
+            v.show_cursor = false
+            v.message = "Press RIGHTMOUSE to move the selected text"
+        },
+        .DeleteText => if v.note < v.notes.len() {
+            let _ = try v.notes.remove(v.note)
+            v.note = 0
+        },
+        .TextFont(i) => if v.note < v.notes.len() { v.notes[v.note].font = FONTS[i.to_u64()].clone() },
+        .TextSize(i) => if v.note < v.notes.len() { v.notes[v.note].size = SIZES[i.to_u64()] },
+        .TextColor(i) => if v.note < v.notes.len() { v.notes[v.note].color = i },
+        .ToggleText => v.show_text = !v.show_text,
+
+        .ToggleDepth => v.depth_cue = !v.depth_cue,
+        .ToggleHelp => v.help = !v.help,
+        .ToggleStereo => v.stereo = !v.stereo,
+        .Background(c) => v.background = c,
+        .StereoGap(by) => {
+            v.stereo_gap += by
+            v.tell_stereo()
+        }
+        .StereoAngle(by) => {
+            v.stereo_angle += by
+            v.tell_stereo()
+        }
+        .NeighbourRadius(by) => {
+            v.near_radius = std.f32.clamp(v.near_radius + by, 1.0, 5.0)
+            v.message = "Nayb Radius: ${pdbv.plots.fixed(v.near_radius, 3, 1)}"
+        }
+        .SphereRadius(by) => {
+            v.sphere_radius = std.f32.clamp(v.sphere_radius + by, 5.0, 20.0)
+            v.message = "Sphere Radius: ${pdbv.plots.fixed(v.sphere_radius, 3, 1)}"
+            v.build_sphere()
+        }
+
+        .Scan => {
+            let kind = v.model.atoms[a1].restyp
+            v.scan = [i for i in 0..v.model.len()
+                if v.model.atoms[i].restyp == kind && v.model.atoms[i].kind == pdbv.chem.ATOM_CA]
+            v.scan_at = 0
+            for i in v.scan { v.names.push(i) }
+            v.message = "${v.scan.len()} ${v.model.atoms[a1].resname} residues; step with , and ."
+        }
+        .ScanStep(by) => v.scan_step(by),
+        .SaveView(i) => {
+            v.memories[i.to_u64()] = Memory { used: true, center: v.center, shift: v.shift, turn: v.turn }
+            v.message = "View saved in memory $i"
+        }
+        .RestoreView(i) => {
+            let m = v.memories[i.to_u64()]
+            if m.used {
+                v.center = m.center
+                v.shift = m.shift
+                v.turn = m.turn
+            } else {
+                v.message = "Memory $i not saved yet"
+                v.bell = true
+            }
+        }
+
+        .ShowAll(p, on) => match p {
+            .Rama => for r in mut v.rama.rows { r.show = on },
+            .Chi => for r in mut v.chi.rows { r.show = on },
+            .Bfact => (),
+        },
+        .Rama(option) => match option {
+            .Procheck => v.rama.procheck = !v.rama.procheck,
+            .Theory => v.rama.theory = !v.rama.theory,
+            .Connect => v.rama.connect = !v.rama.connect,
+            .Axis => v.rama.axis = !v.rama.axis,
+            .Monitor => v.rama.monitor = !v.rama.monitor,
+        },
+        .RamaColors(set) => v.rama.colors = set,
+        .ChiOnly(kind) => v.chi.only = kind,
+        .ChiMonitor => v.chi.monitor = !v.chi.monitor,
+        .Curve(c) => match c {
+            .Residue => v.bfact.residue = !v.bfact.residue,
+            .Side => v.bfact.side = !v.bfact.side,
+            .Calpha => v.bfact.calpha = !v.bfact.calpha,
+            .Backbone => v.bfact.backbone = !v.bfact.backbone,
+        },
+        _ => (),
+    }
+}
+
+/// The fonts of the text menu, by their PostScript names.
+pub const FONTS: [str; 18] = [
+    "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic",
+    "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
+    "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+    "Utopia-Regular", "Utopia-Bold", "Utopia-Italic", "Utopia-BoldItalic",
+    "Symbol", "ZapfDingbats",
+]
+pub const SIZES: [f32; 8] = [10.0, 14.0, 20.0, 24.0, 32.0, 48.0, 64.0, 72.0]
+
+priv fn View.tell_stereo(mut v: View) {
+    let gap = pdbv.plots.fixed(2.0 * v.stereo_gap, 0, 1)
+    let angle = pdbv.plots.fixed(2.0 * v.stereo_angle, 0, 1)
+    v.message = "Stereo parameters: Separation = $gap Angle = $angle"
+}
+
+priv fn View.phi_psi(mut v: View) {
+    let r = v.model.atoms[v.picks[0]].resnum
+    if r < 2 { return }
+    let .Some(c0) = v.model.find(r - 1, pdbv.chem.ATOM_C) else { return }
+    let .Some(n) = v.model.find(r, pdbv.chem.ATOM_N) else { return }
+    let .Some(ca) = v.model.find(r, pdbv.chem.ATOM_CA) else { return }
+    let .Some(c) = v.model.find(r, pdbv.chem.ATOM_C) else { return }
+    let .Some(n1) = v.model.find(r + 1, pdbv.chem.ATOM_N) else { return }
+    v.torsions.push((c0, n, ca, c))
+    v.torsions.push((n, ca, c, n1))
+}
+
+/// Atoms near At.1, leaving out its own residue and the bonds to the next ones.
+priv fn View.neighbours(mut v: View) {
+    let a1 = v.picks[0]
+    let r1 = v.model.atoms[a1].resnum
+    v.near.clear()
+    for i in 0..v.model.len() {
+        let r2 = v.model.atoms[i].resnum
+        if r1 == r2 || r1 == r2 + 1 || (r1 + 1 == r2 && pdbv.chem.is_backbone(v.model.atoms[i].kind)) { continue }
+        if v.at(a1).dist(v.at(i)) < v.near_radius { v.near.push((a1, i)) }
+    }
+    v.message = "Nayb Radius: ${pdbv.plots.fixed(v.near_radius, 3, 1)}"
+}
+
+priv fn polar(kind: u32) -> bool { pdbv.chem.is_oxygen(kind) || pdbv.chem.is_nitrogen(kind) }
+
+priv fn View.hbonds(mut v: View) {
+    let a1 = v.picks[0]
+    if !polar(v.model.atoms[a1].kind) {
+        v.message = "Pick an oxygen or a nitrogen first"
+        v.bell = true
+        return
+    }
+    v.near.clear()
+    for i in 0..v.model.len() {
+        if v.model.atoms[i].resnum == v.model.atoms[a1].resnum || !polar(v.model.atoms[i].kind) { continue }
+        let d = v.at(a1).dist(v.at(i))
+        if d > 2.3 && d < 3.3 { v.near.push((a1, i)) }
+    }
+    v.message = "Possible hydrogen bonds detected from 2.3 - 3.3 A"
+}
+
+/// Undoes the newest thing that is still there.
+priv fn View.take_back(mut v: View) {
+    while v.undo.len() > 0 {
+        let kind = v.undo[v.undo.len() - 1]
+        v.undo.truncate(v.undo.len() - 1)
+        let done = match kind {
+            UNDO_DISTANCE => drop_last(mut v.distances),
+            UNDO_TORSION => drop_last(mut v.torsions),
+            UNDO_LINE => drop_last(mut v.joins),
+            UNDO_TEXT => drop_last(mut v.notes),
+            UNDO_DRAWING => drop_last(mut v.drawings),
+            UNDO_ANGLE => drop_last(mut v.angles),
+            _ => false,
+        }
+        if done { return }
+    }
+}
+
+priv fn drop_last<T>(mut list: Vec<T>) -> bool {
+    let n = list.len()
+    if n == 0 { return false }
+    list.truncate(n - 1)
+    true
+}
+
+priv fn View.scan_step(mut v: View, by: i32) {
+    let n = v.scan.len()
+    if n == 0 {
+        v.message = "Choose \"Scan Protein, New residue\" first"
+        v.bell = true
+        return
+    }
+    v.scan_at = if by > 0 { (v.scan_at + 1) % n } else { (v.scan_at + n - 1) % n }
+    let old = v.picks[0]
+    v.picks[0] = v.scan[v.scan_at]
+    v.act(.Center)
+    v.build_sphere()
+    v.message = "Residue ${v.model.atoms[v.picks[0]].resid}"
+    v.picks[0] = old
+}
+
+/// Turns the model by a mouse movement in pixels.
+pub fn View.drag_turn(mut v: View, dx: f32, dy: f32) {
+    let rx = -dy * 0.4
+    let ry = dx * 0.4
+    let mean = (rx + ry) / 2.0
+    let turn = match v.axis {
+        .X => pdbv.gfx.Mat.rotation(mean, .X),
+        .Y => pdbv.gfx.Mat.rotation(mean, .Y),
+        .Z => pdbv.gfx.Mat.rotation(mean, .Z),
+        .Both => pdbv.gfx.Mat.rotation(rx, .X).mul(pdbv.gfx.Mat.rotation(ry, .Y)),
+    }
+    v.turn = turn.mul(v.turn)
+    v.message = match v.axis {
+        .X => "X rotation",
+        .Y => "Y rotation",
+        .Z => "Z rotation",
+        .Both => "XY rotation",
+    }
+}
+
+pub fn View.drag_scale(mut v: View, dx: f32, window_width: i32) {
+    let factor = std.f32.max(1.0 + dx / (window_width.to_f32() * 0.65), 0.05)
+    v.turn = pdbv.gfx.Mat.scaling(factor).mul(v.turn)
+    v.message = "Scaling"
+}
+
+pub fn View.drag_shift(mut v: View, dx: f32, dy: f32) {
+    v.shift.x += dx * 0.1
+    v.shift.y += dy * 0.1
+    v.message = "XY translation"
+}
+
+pub fn View.drag_depth(mut v: View, dx: f32) {
+    v.shift.z += dx * 0.1
+    v.message = "Z translation"
+}
+
+/// Makes the visible slab thicker or thinner.
+pub fn View.drag_slab(mut v: View, dx: f32) {
+    if dx == 0.0 { return }
+    let step: f32 = if v.far_plane - v.near_plane < 25.0 { 0.25 } else { 0.5 }
+    if dx > 0.0 {
+        if v.far_plane > 10000.0 { return }
+        v.near_plane -= step
+        v.far_plane += step
+    } else {
+        if v.far_plane < 5.0 {
+            v.message = "Slab box too THIN"
+            return
+        }
+        v.near_plane += step
+        v.far_plane -= step
+    }
+    v.message = "Slabing ${pdbv.plots.fixed(v.near_plane, 7, 2)} to ${pdbv.plots.fixed(v.far_plane, 7, 2)}"
+}
+
+/// The lines and labels of names, distances, neighbours, torsions, angles and user lines.
+pub fn View.measures(v: View) -> (pdbv.gfx.Mesh, Vec<Label>) {
+    let mesh = pdbv.gfx.Mesh.new()
+    let labels: Vec<Label> = []
+    let green = pdbv.chem.rgb(pdbv.chem.GREEN)
+    let magenta = pdbv.chem.rgb(pdbv.chem.MAGENTA)
+    let cyan = pdbv.chem.rgb(pdbv.chem.CYAN)
+
+    for i in v.names {
+        let a = v.model.atoms.get_view(i) ?? continue
+        let what: view str = if a.kind == pdbv.chem.ATOM_CA { a.resname } else { a.name }
+        labels.push(Label { at: a.at, text: "$what ${a.resid}", color: pdbv.chem.rgb(pdbv.chem.WHITE) })
+    }
+    mesh.pen(0, 1)
+    for d in v.distances {
+        mesh.line(v.at(d.0), v.at(d.1), green)
+        labels.push(v.distance_label(d.0, d.1, green))
+    }
+    mesh.pen(0, 2)
+    for d in v.near {
+        mesh.line(v.at(d.0), v.at(d.1), magenta)
+        labels.push(v.distance_label(d.0, d.1, magenta))
+    }
+    for t in v.torsions {
+        mesh.line(v.at(t.0), v.at(t.1), green)
+        mesh.line(v.at(t.1), v.at(t.2), green)
+        mesh.line(v.at(t.2), v.at(t.3), green)
+        let text = " ${pdbv.plots.fixed(v.model.dihedral(t.0, t.1, t.2, t.3), 0, 2)}"
+        labels.push(Label { at: v.at(t.1).mid(v.at(t.2)), text, color: green })
+    }
+    for t in v.angles {
+        mesh.line(v.at(t.0), v.at(t.1), cyan)
+        mesh.line(v.at(t.1), v.at(t.2), cyan)
+        let angle = pdbv.chem.angle_at(v.at(t.0), v.at(t.1), v.at(t.2))
+        labels.push(Label { at: v.at(t.1), text: " ${pdbv.plots.fixed(angle, 0, 2)}", color: cyan })
+    }
+    for j in v.joins {
+        mesh.pen(j.width, j.style)
+        mesh.line(v.at(j.a), v.at(j.b), pdbv.chem.rgb(j.color))
+    }
+    (mesh, labels)
+}
+
+priv fn View.distance_label(v: View, a: u64, b: u64, color: u32) -> Label {
+    let d = v.at(a).dist(v.at(b))
+    Label { at: v.at(a).mid(v.at(b)), text: " ${pdbv.plots.fixed(d, 0, 2)}", color }
+}
+
+/// The rotation matrix, as the Return key prints it.
+pub fn View.matrix_report(v: View) -> str {
+    let m = v.turn.m
+    let out = "Rotation matrix Transposed: x1 y1 z1 x2 y2 z2 x3 y3 z3\n"
+    for row in 0..3 {
+        out.push("${pdbv.plots.fixed(m[row], 5, 2)} ${pdbv.plots.fixed(m[4 + row], 5, 2)} ${pdbv.plots.fixed(m[8 + row], 5, 2)}\n")
+    }
+    let x = pdbv.chem.v3(m[0], m[1], m[2])
+    let y = pdbv.chem.v3(m[4], m[5], m[6])
+    let z = pdbv.chem.v3(m[8], m[9], m[10])
+    out.push("Determinante = ${pdbv.plots.fixed(x.dot(y.cross(z)), 0, 6)}\n")
+    out
+}
+
+priv fn atom_record(serial: u64, a: pdbv.chem.Atom) -> str {
+    let place = "${pdbv.plots.fixed(a.at.x, 8, 3)}${pdbv.plots.fixed(a.at.y, 8, 3)}${pdbv.plots.fixed(a.at.z, 8, 3)}"
+    let name = pdbv.plots.left(a.name, 3)
+    let number = pdbv.plots.right("${a.resnum}", 4)
+    let rest = "${pdbv.plots.fixed(a.occ, 6, 2)}${pdbv.plots.fixed(a.bfact, 6, 2)}"
+    "ATOM  ${pdbv.plots.right("$serial", 5)}  $name ${pdbv.plots.right(a.resname, 3)}  $number    $place$rest\n"
+}
+
+/// PDB records of the residues in the sphere around At.1.
+pub fn View.sphere_records(v: View) -> str {
+    let out = std.text.Builder.new()
+    for r in v.model.residues_near(v.at(v.picks[0]), v.sphere_radius) {
+        let (from, to) = v.model.span(r)
+        for i in from..to { out.push_str(atom_record(1, v.model.atoms[i])) }
+    }
+    out.finish()
+}
+
+/// PDB records of the residues from At.1 to At.2.
+pub fn View.range_records(v: View) -> str {
+    let r = v.picked_range(0)
+    let a = v.model.atoms.get_view(r.from) ?? return ""
+    let b = v.model.atoms.get_view(r.to) ?? return ""
+    let out = std.text.Builder.new()
+    out.push_str("REMARK Residues from ${a.resname} ${a.resid} to ${b.resname} ${b.resid} from file ${v.file} \n")
+    for i in r.from..r.to + 1 { out.push_str(atom_record(i - r.from + 1, v.model.atoms[i])) }
+    out.finish()
+}

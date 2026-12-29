@@ -1,0 +1,193 @@
+/// Pop-up menus with submenus, in windows of their own.
+namespace pdbv.app
+
+const ROW: i32 = 22
+const BORDER: i32 = 2
+const PAD: i32 = 8
+const CHECK: i32 = 20
+const ARROW: i32 = 18
+
+@derive(Copy)
+struct Level {
+    window: u64
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+    /// The entry under the pointer, whose submenu is the next level.
+    at: Option<u64>
+}
+
+/// The entries of the menu reached by following `path` through the submenus.
+priv fn entries(root: [Item], path: [u64]) -> Vec<Item> {
+    if path.len() == 0 { return root.to_vec() }
+    entries(root[path[0]].sub, path[1..path.len()])
+}
+
+priv fn path_of(levels: [Level], depth: u64) -> Vec<u64> { [levels[i].at ?? 0 for i in 0..depth] }
+
+/// Which level and entry is at a screen position. The entry is `.None` on a menu's border.
+priv fn hit(levels: [Level], x: i32, y: i32) -> Option<(u64, Option<u64>)> {
+    let k = levels.len()
+    while k > 0 {
+        k -= 1
+        let l: view Level = levels[k]
+        if x >= l.x && x < l.x + l.w && y >= l.y && y < l.y + l.h {
+            let row = (y - l.y - BORDER) / ROW
+            let inside = y - l.y >= BORDER && y - l.y < l.h - BORDER
+            return .Some((k, if inside { .Some(row.to_u64()) } else { .None }))
+        }
+    }
+    .None
+}
+
+/// Shows a menu at the pointer and returns what the user chose. Like the original's menus, it
+/// works both by holding the button down and by clicking.
+pub fn App.menu(mut a: App, items: [Item]) -> Option<Action> needs { pdbv.win.C, std.Unsafe, std.sys.Clock } {
+    let first: i32 = if items[0].title { 1 } else { 0 }
+    let start_x = a.mouse_x
+    let start_y = a.mouse_y
+    let levels: Vec<Level> = []
+    a.open_level(mut levels, items, start_x - CHECK - PAD, start_y - BORDER - first * ROW - ROW / 2)
+    a.screen.grab(levels[0].window)
+    a.hover(mut levels, items)
+    let opened = std.sys.Clock.now()
+    let moved = false
+    let choice: Option<Action> = .None
+    loop {
+        match a.screen.next() {
+            .Motion { at } => {
+                a.mouse_x = at.x
+                a.mouse_y = at.y
+                if (at.x - start_x).abs() > 3 || (at.y - start_y).abs() > 3 { moved = true }
+                if !a.screen.pending() { a.hover(mut levels, items) }
+            }
+            .Press { at, .. } => if hit(levels, at.x, at.y) is .None { break },
+            .Release { at, .. } => {
+                a.mouse_x = at.x
+                a.mouse_y = at.y
+                a.hover(mut levels, items)
+                match hit(levels, at.x, at.y) {
+                    .Some((k, .Some(row))) => {
+                        let list = entries(items, path_of(levels, k))
+                        if row < list.len() && !list[row].title && list[row].sub.len() == 0 {
+                            choice = list[row].action
+                            break
+                        }
+                    }
+                    .Some(_) => (),
+                    .None => if moved || std.sys.Clock.now() - opened > 400000000 { break },
+                }
+            }
+            .Key { sym, .. } => if sym == KEY_ESCAPE { break },
+            .Expose { window } => {
+                for k in 0..levels.len() { if levels[k].window == window { a.draw_level(levels, items, k) } }
+                if a.screen.find(window) is .Some(i) { a.screen.windows[i].dirty = true }
+            }
+            .Resize { window } => if a.screen.find(window) is .Some(i) { a.screen.windows[i].dirty = true },
+            .Close { window } => {
+                if window == a.main { a.quit = true }
+                break
+            }
+            .Other => (),
+        }
+    }
+    a.screen.release()
+    a.close_levels(mut levels, 0)
+    choice
+}
+
+priv fn App.open_level(mut a: App, mut levels: Vec<Level>, root: [Item], x: i32, y: i32) needs { pdbv.win.C, std.Unsafe } {
+    let list = entries(root, path_of(levels, levels.len()))
+    let font = a.canvas.font("sans", SMALL)
+    let widest: f32 = 60.0
+    for i in list { widest = std.f32.max(widest, a.canvas.fonts[font].width(i.label)) }
+    let w = BORDER * 2 + PAD * 2 + CHECK + (widest + 0.5).to_i32() + ARROW
+    let h = BORDER * 2 + ROW * list.len().to_i32()
+    let left = std.num.max(0, std.num.min(x, a.screen.w - w))
+    let top = std.num.max(0, std.num.min(y, a.screen.h - h))
+    let window = a.screen.add(.Menu, "", left, top, w, h)
+    levels.push(Level { window, x: left, y: top, w, h, at: .None })
+    a.draw_level(levels, root, levels.len() - 1)
+}
+
+priv fn App.close_levels(mut a: App, mut levels: Vec<Level>, from: u64) needs { pdbv.win.C, std.Unsafe } {
+    while levels.len() > from {
+        a.screen.remove(levels[levels.len() - 1].window)
+        levels.truncate(levels.len() - 1)
+    }
+}
+
+/// Highlights the entry under the pointer and opens its submenu.
+priv fn App.hover(mut a: App, mut levels: Vec<Level>, root: [Item]) needs { pdbv.win.C, std.Unsafe } {
+    let last = levels.len() - 1
+    let (k, at) = hit(levels, a.mouse_x, a.mouse_y) ?? {
+        if levels[last].at is .Some(_) {
+            levels[last].at = .None
+            a.draw_level(levels, root, last)
+        }
+        return
+    }
+    if levels[k].at == at { return }
+    a.close_levels(mut levels, k + 1)
+    levels[k].at = at
+    a.draw_level(levels, root, k)
+    let row = at ?? return
+    let list = entries(root, path_of(levels, k))
+    if row < list.len() && list[row].sub.len() > 0 {
+        a.open_level(mut levels, root, levels[k].x + levels[k].w - 3, levels[k].y + row.to_i32() * ROW)
+    }
+}
+
+priv fn App.draw_level(mut a: App, levels: [Level], root: [Item], k: u64) needs { pdbv.win.C, std.Unsafe } {
+    let i = a.screen.find(levels[k].window) ?? return
+    let list = entries(root, path_of(levels, k))
+    let w = levels[k].w
+    let h = levels[k].h
+    let font = a.canvas.font("sans", SMALL)
+    let white = pdbv.chem.rgb(pdbv.chem.WHITE)
+    a.canvas.begin(mut a.screen.windows[i].target, w, h, pdbv.chem.grey(236))
+    let target = a.screen.windows[i].target
+    let area = pdbv.gfx.Rect { x: 0, y: 0, w, h }
+    let right = w.to_f32()
+    let mesh = pdbv.gfx.Mesh.new()
+    mesh.pen(1, 0)
+    for n in 0..list.len() {
+        let top = (h - BORDER - n.to_i32() * ROW).to_f32()
+        let bottom = top - ROW.to_f32()
+        let middle = bottom + ROW.to_f32() / 2.0
+        let lit = levels[k].at == .Some(n)
+        if list[n].title { mesh.rect(2.0, bottom, right - 2.0, top, true, 0x6e5046) }
+        else if lit { mesh.rect(2.0, bottom, right - 2.0, top, true, 0xa46534) }
+        let ink = if lit || list[n].title { white } else { pdbv.chem.grey(20) }
+        let x = (BORDER + PAD + 5).to_f32()
+        if !(list[n].mark is .None) { mesh.rect(x - 5.0, middle - 5.0, x + 5.0, middle + 5.0, false, ink) }
+        if list[n].mark is .On {
+            mesh.pen(2, 0)
+            mesh.line2(x - 3.0, middle, x - 1.0, middle - 3.0, ink)
+            mesh.line2(x - 1.0, middle - 3.0, x + 4.0, middle + 4.0, ink)
+            mesh.pen(1, 0)
+        }
+        if list[n].sub.len() > 0 {
+            let tip = (w - BORDER - PAD).to_f32()
+            mesh.triangle(
+                pdbv.chem.v3(tip - 6.0, middle - 4.0, 0.0), pdbv.chem.v3(tip, middle, 0.0),
+                pdbv.chem.v3(tip - 6.0, middle + 4.0, 0.0), ink,
+            )
+        }
+    }
+    mesh.rect(0.0, 0.0, right - 1.0, h.to_f32() - 1.0, false, pdbv.chem.grey(110))
+    let matrix = pdbv.gfx.Mat.ortho(-0.5, right - 0.5, -0.5, h.to_f32() - 0.5, -1.0, 1.0)
+    a.canvas.draw_once(mesh, pdbv.win.Pass { area, clip: area, matrix, width: 1, fade: .None, depth: false })
+    let ascent = a.canvas.fonts[font].ascent
+    let descent = a.canvas.fonts[font].descent
+    for n in 0..list.len() {
+        let bottom = (h - BORDER - (n.to_i32() + 1) * ROW).to_f32()
+        let base = bottom + (ROW.to_f32() - ascent - descent) / 2.0 + descent
+        let ink = if levels[k].at == .Some(n) || list[n].title { white } else { pdbv.chem.grey(20) }
+        let x = if list[n].title { (right - a.canvas.fonts[font].width(list[n].label)) / 2.0 } else { (BORDER + PAD + CHECK).to_f32() }
+        a.canvas.text(target, font, x, base, list[n].label, ink, area)
+    }
+    target.resolve()
+    a.screen.present(i)
+}

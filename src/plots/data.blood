@@ -1,0 +1,194 @@
+/// The numbers behind the three plots: phi/psi, chi1/chi2 and B-factors.
+namespace pdbv.plots
+
+/// A point of the Ramachandran plot.
+@derive(Copy)
+pub struct Rama {
+    /// The residue's C-alpha.
+    pub pick: u64
+    pub resnum: u64
+    pub show: bool
+    pub phi: f32
+    pub psi: f32
+}
+
+/// The longest C-N distance that still counts as a peptide bond.
+const PEPTIDE: f32 = 2.0
+
+/// Phi and psi of every residue that is bonded to a neighbour on both sides.
+pub fn all_rama(m: pdbv.chem.Model) -> Vec<Rama> {
+    let out: Vec<Rama> = []
+    for r in 2..m.residues() {
+        let (from, _) = m.span(r)
+        if !pdbv.chem.is_protein(m.atoms[from].restyp) { continue }
+        let .Some(c0) = m.find(r - 1, pdbv.chem.ATOM_C) else { continue }
+        let .Some(n) = m.find(r, pdbv.chem.ATOM_N) else { continue }
+        let .Some(ca) = m.find(r, pdbv.chem.ATOM_CA) else { continue }
+        let .Some(c) = m.find(r, pdbv.chem.ATOM_C) else { continue }
+        let .Some(n1) = m.find(r + 1, pdbv.chem.ATOM_N) else { continue }
+        if m.atoms[c0].at.dist(m.atoms[n].at) > PEPTIDE { continue }
+        if m.atoms[c].at.dist(m.atoms[n1].at) > PEPTIDE { continue }
+        out.push(Rama {
+            pick: ca
+            resnum: r
+            show: false
+            phi: m.dihedral(c0, n, ca, c)
+            psi: m.dihedral(n, ca, c, n1)
+        })
+    }
+    out
+}
+
+/// A point of the chi plot.
+@derive(Copy)
+pub struct Chi {
+    pub pick: u64
+    pub resnum: u64
+    pub restyp: u32
+    pub show: bool
+    pub chi1: f32
+    /// 185, just outside the plot's frame, when the side chain is too short to have a chi2.
+    pub chi2: f32
+}
+
+pub const NO_CHI2: f32 = 185.0
+
+priv fn is_gamma(t: u32) -> bool {
+    (t >= pdbv.chem.ATOM_CG && t <= pdbv.chem.ATOM_CG2) || t == pdbv.chem.ATOM_OG
+        || t == pdbv.chem.ATOM_OG1 || t == pdbv.chem.ATOM_SG
+}
+
+priv fn is_delta(t: u32) -> bool {
+    (t >= pdbv.chem.ATOM_CD && t <= pdbv.chem.ATOM_CD2) || t == pdbv.chem.ATOM_OD1
+        || t == pdbv.chem.ATOM_OD2 || t == pdbv.chem.ATOM_ND1 || t == pdbv.chem.ATOM_ND2
+        || t == pdbv.chem.ATOM_SD
+}
+
+/// Chi1 and chi2 of every side chain. Where the chain forks, the smaller angle is used.
+pub fn all_chi(m: pdbv.chem.Model) -> Vec<Chi> {
+    let out: Vec<Chi> = []
+    for r in 1..m.residues() + 1 {
+        let (from, to) = m.span(r)
+        let restyp = m.atoms[from].restyp
+        if !pdbv.chem.is_protein(restyp) || restyp == pdbv.chem.RES_GLY || restyp == pdbv.chem.RES_ALA { continue }
+        let .Some(n) = m.find(r, pdbv.chem.ATOM_N) else { continue }
+        let .Some(ca) = m.find(r, pdbv.chem.ATOM_CA) else { continue }
+        let .Some(cb) = m.find(r, pdbv.chem.ATOM_CB) else { continue }
+        let gamma: Option<u64> = .None
+        let chi1: f32 = 0.0
+        for i in from..to {
+            if !is_gamma(m.atoms[i].kind) { continue }
+            let d = m.dihedral(n, ca, cb, i)
+            if gamma is .None || d.abs() < chi1.abs() {
+                gamma = .Some(i)
+                chi1 = d
+            }
+        }
+        let .Some(g) = gamma else { continue }
+        let chi2 = NO_CHI2
+        for i in from..to {
+            if !is_delta(m.atoms[i].kind) { continue }
+            let d = m.dihedral(ca, cb, g, i)
+            if chi2 == NO_CHI2 || d.abs() < chi2.abs() { chi2 = d }
+        }
+        out.push(Chi { pick: ca, resnum: r, restyp, show: false, chi1, chi2 })
+    }
+    out
+}
+
+pub fn chi_report(m: pdbv.chem.Model, chi: [Chi]) -> str {
+    let out = std.text.Builder.from_str("Res/Num    Chi-1  Chi-2\n")
+    for c in chi {
+        out.push_str(" ${left(pdbv.chem.residue_name(c.restyp), 4)} ${left(m.resid(c.resnum), 4)}")
+        out.push_str(" ${fixed(c.chi1, 7, 2)} ${fixed(c.chi2, 7, 2)}\n")
+    }
+    out.finish()
+}
+
+/// Mean B-factors of one residue.
+@derive(Copy)
+pub struct Bfact {
+    pub pick: u64
+    pub resnum: u64
+    pub restyp: u32
+    pub residue: f32
+    /// -1 when there are no side chain atoms.
+    pub side: f32
+    pub calpha: f32
+    pub backbone: f32
+}
+
+pub fn all_bfact(m: pdbv.chem.Model) -> Vec<Bfact> {
+    let out: Vec<Bfact> = []
+    for r in 1..m.residues() + 1 {
+        let (from, to) = m.span(r)
+        let restyp = m.atoms[from].restyp
+        if !pdbv.chem.is_protein(restyp) { continue }
+        let main: f32 = 0.0
+        let mains: u64 = 0
+        let side: f32 = 0.0
+        let all: f32 = 0.0
+        for i in from..to {
+            all += m.atoms[i].bfact
+            if pdbv.chem.is_backbone(m.atoms[i].kind) {
+                main += m.atoms[i].bfact
+                mains += 1
+            } else {
+                side += m.atoms[i].bfact
+            }
+        }
+        let sides = to - from - mains
+        let ca = m.find(r, pdbv.chem.ATOM_CA) ?? from
+        out.push(Bfact {
+            pick: ca
+            resnum: r
+            restyp
+            residue: all / (to - from).to_f32()
+            side: if sides == 0 || restyp == pdbv.chem.RES_GLY { -1.0 } else { side / sides.to_f32() }
+            calpha: m.atoms[ca].bfact
+            backbone: if mains == 0 { m.atoms[ca].bfact } else { main / mains.to_f32() }
+        })
+    }
+    out
+}
+
+/// The B-factor plot's limits: left, right, bottom, top.
+pub fn bfact_limits(rows: [Bfact], m: pdbv.chem.Model) -> (f32, f32, f32, f32) {
+    let lo: f32 = 1000.0
+    let hi: f32 = -1000.0
+    for a in m.atoms {
+        if a.het { continue }
+        lo = std.f32.min(lo, a.bfact)
+        hi = std.f32.max(hi, a.bfact)
+    }
+    if rows.len() == 0 || lo > hi { return (-10.0, 100.0, -5.0, 100.0) }
+    let bottom = (lo - 5.1).round_ties_even()
+    let top = (hi * 1.2).round_ties_even()
+    let last = rows[rows.len() - 1].resnum.to_f32()
+    (-10.0, (last * 1.2).round_ties_even(), bottom, if top > bottom { top } else { bottom + 1.0 })
+}
+
+pub fn bfact_report(rows: [Bfact]) -> str {
+    let out = std.text.Builder.from_str("res    c-alpha backbone sidechai  residue  res_type\n")
+    for b in rows {
+        out.push_str(right("${b.resnum}", 5))
+        for x in [b.calpha, b.backbone, b.side, b.residue] { out.push_str(" ${fixed(x, 8, 2)}") }
+        out.push_str("${right(pdbv.chem.residue_name(b.restyp), 10)}\n")
+    }
+    out.finish()
+}
+
+/// `s` padded on the right to `width`, like C's `%-5s`.
+pub fn left(s: str, width: u64) -> str {
+    if s.len() >= width { s.clone() } else { "$s${" ".repeat(width - s.len())}" }
+}
+
+/// `s` padded on the left to `width`, like C's `%5s`.
+pub fn right(s: str, width: u64) -> str {
+    if s.len() >= width { s.clone() } else { "${" ".repeat(width - s.len())}$s" }
+}
+
+/// `x` with a fixed number of decimals, like C's `%8.3f`.
+pub fn fixed(x: f32, width: u64, decimals: u64) -> str {
+    right(std.text.fmt_f64_fixed_ties_even(x.to_f64(), decimals), width)
+}

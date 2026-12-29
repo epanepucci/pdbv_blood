@@ -1,0 +1,305 @@
+/// The `<file>_pdbv` format that "Save" writes and "Load" reads. It is the original program's
+/// format, so either version can read the other's files.
+namespace pdbv.app
+
+const FOOTER: str = """
+
+    # Object parameters:
+
+    	first: first residue of range. Ex.1: 12. Ex.2: 12H ->CASE SENSITIVE
+    	last: last residue of range. 
+    	color: color, aplies to C-alpha only
+    	type: 1=C alpha, 2=Backbone and 3=Zone
+    	thick: thickness of lines
+    	style: style of lines: 0=solid, 1=dashed, 2=dotted, 3=undefined
+
+    Numbers MUST start below the first character of each heading
+    """
+
+priv fn count_line(title: str, n: u64) -> str {
+    "${pdbv.plots.left("# $title", 25)}|      ${pdbv.plots.left("$n", 6)}\n"
+}
+
+/// Numbers padded on the right to `width` each.
+priv fn row(numbers: [i64], width: u64) -> str {
+    let out = ""
+    for n in numbers { out.push(pdbv.plots.left("$n", width)) }
+    out.push("\n")
+    out
+}
+
+priv fn range_line(m: pdbv.chem.Model, r: Range) -> str {
+    let from = pdbv.plots.left(m.atoms[r.from].resid, 6)
+    let to = pdbv.plots.left(m.atoms[r.to].resid, 6)
+    "$from$to${pdbv.plots.left("${r.color}", 6)}"
+}
+
+priv fn vector_line(p: pdbv.chem.V3, what: str) -> str {
+    "${pdbv.plots.fixed(p.x, 5, 3)} ${pdbv.plots.fixed(p.y, 5, 3)} ${pdbv.plots.fixed(p.z, 5, 3)} # $what\n"
+}
+
+pub fn View.save_work(v: View) -> str {
+    let out = std.text.Builder.new()
+    let m: view pdbv.chem.Model = v.model
+    out.push_str(count_line("Number of SideChains:", v.sides.len()))
+    for r in v.sides { out.push_str("${pdbv.plots.left(m.resid(r), 6)}\n") }
+    out.push_str(count_line("Number of Residues:", v.residues.len()))
+    for r in v.residues { out.push_str("${pdbv.plots.left(m.resid(r), 6)}\n") }
+    out.push_str(count_line("Number of Names:", v.names.len()))
+    for i in v.names { out.push_str(row([i.to_i64()], 5)) }
+    out.push_str(count_line("Number of Distances:", v.distances.len()))
+    for d in v.distances { out.push_str("${pdbv.plots.left("${d.0}", 5)} ${pdbv.plots.left("${d.1}", 5)}\n") }
+    out.push_str(count_line("Number of Dihedrals:", v.torsions.len()))
+    for t in v.torsions { out.push_str("${t.0} ${t.1} ${t.2} ${t.3}\n") }
+    out.push_str(count_line("Number of Lines:", v.joins.len()))
+    out.push_str("# a1   a2     cor    style  thick  \n")
+    for j in v.joins {
+        out.push_str(row([j.a.to_i64(), j.b.to_i64(), j.color.to_i64(), j.style.to_i64(), j.width.to_i64()], 7))
+    }
+    out.push_str(count_line("Number of 2d Shapes:", v.drawings.len()))
+    out.push_str("# x1   y1     x2     y2     cor    thick  style  shape  fill\n")
+    for d in v.drawings {
+        let filled: i64 = if d.filled { 1 } else { 0 }
+        out.push_str(row([
+            d.x1.to_i64(), d.y1.to_i64(), d.x2.to_i64(), d.y2.to_i64(), d.color.to_i64(),
+            d.width.to_i64(), d.style.to_i64(), d.figure.to_i64(), filled,
+        ], 7))
+    }
+    out.push_str(count_line("Number of texts:", v.notes.len()))
+    for n in v.notes {
+        out.push_str(row([n.x.to_i64(), n.y.to_i64()], 6))
+        out.push_str(row([n.color.to_i64()], 5))
+        out.push_str("${n.text}\n${pdbv.plots.fixed(n.size, 0, 6)}\n${n.font}\n")
+    }
+    out.push_str(count_line("Number of C-alphas:", v.calphas.len()))
+    for r in v.calphas { out.push_str("${range_line(m, r)}\n") }
+    out.push_str(count_line("Number of Backbones:", v.backbones.len()))
+    for r in v.backbones { out.push_str("${range_line(m, r)}\n") }
+    out.push_str(count_line("Number of Zones:", v.zones.len()))
+    for r in v.zones { out.push_str("${range_line(m, r)}\n") }
+    out.push_str(count_line("Number of Undos:", v.undo.len()))
+    for u in v.undo { out.push_str(row([u.to_i64()], 5)) }
+    for i in 0..10 {
+        out.push_str(count_line("Object $i:", v.custom[i].len()))
+        out.push_str("first last  color type  thick style\n")
+        for p in v.custom[i] {
+            out.push_str(range_line(m, p.range))
+            out.push_str(row([p.kind.to_i64(), p.width.to_i64(), p.style.to_i64()], 6))
+        }
+    }
+    out.push_str("# DO NOT EDIT THIS SECTION UNLESS YOU ARE SURE\n# ABOUT WHAT YOU ARE DOING!!\n")
+    for k in v.memories {
+        out.push_str(if k.used { "1" } else { "0" })
+        out.push_str(" # 0=NOT USED 1=USED\n")
+        out.push_str(vector_line(k.center, "cx, cy, cz"))
+        out.push_str(vector_line(k.shift, "tx, ty, tz"))
+        for i in 0..4 {
+            let c = [pdbv.plots.fixed(k.turn.m[4 * i + j], 9, 6) for j in 0..4]
+            out.push_str("${c[0]} ${c[1]} ${c[2]} ${c[3]}\n")
+        }
+    }
+    out.push_str(FOOTER)
+    out.finish()
+}
+
+/// Reads a saved file line by line. Past the end, every line is empty.
+struct Lines { text: str, at: u64 }
+
+priv fn Lines.next(mut s: Lines) -> str {
+    let end = s.text.find_from("\n", s.at) ?? s.text.len()
+    let line = s.text[s.at..end].clone()
+    s.at = std.num.min(end + 1, s.text.len())
+    line
+}
+
+/// The word that starts at or after column `at`.
+priv fn word(line: str, at: u64) -> str {
+    let i = std.num.min(at, line.len())
+    while i < line.len() && line.byte(i) <= ' ' { i += 1 }
+    let start = i
+    while i < line.len() && line.byte(i) > ' ' { i += 1 }
+    line[start..i].clone()
+}
+
+priv fn words(line: str) -> Vec<str> { [w.clone() for w in line.split(" ") if w.trim() != ""] }
+
+priv fn int_at(w: [str], i: u64) -> i64 {
+    if i < w.len() { std.num.parse_i64(w[i].trim()) ?? 0 } else { 0 }
+}
+
+priv fn float_at(w: [str], i: u64) -> f32 {
+    if i < w.len() { std.num.parse_f32(w[i].trim()) ?? 0.0 } else { 0.0 }
+}
+
+/// The number at the end of a section's heading.
+priv fn Lines.count(mut s: Lines) -> u64 {
+    let n = std.num.parse_i64(word(s.next(), 26)) ?? 0
+    if n > 0 { n.to_u64() } else { 0 }
+}
+
+/// An index that is only accepted when the model has that atom.
+priv fn atom_index(m: pdbv.chem.Model, i: i64) -> Option<u64> {
+    if i >= 0 && i.to_u64() < m.len() { .Some(i.to_u64()) } else { .None }
+}
+
+/// A range given by two residue names. Traces end at a C-alpha, everything else at the last atom.
+priv fn read_range(m: pdbv.chem.Model, line: str) -> Option<Range> {
+    let a = m.residue(word(line, 0))?
+    let b = m.residue(word(line, 6))?
+    let color = (std.num.parse_i64(word(line, 12)) ?? 0).to_u32()
+    let from = std.num.min(a, b)
+    let to = std.num.max(a, b)
+    .Some(Range { from: m.span(from).0, to: m.span(to).1 - 1, color })
+}
+
+priv fn Lines.ranges(mut s: Lines, m: pdbv.chem.Model) -> Vec<Range> {
+    let out: Vec<Range> = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        if read_range(m, s.next()) is .Some(r) { out.push(r) }
+    }
+    out
+}
+
+/// Restores saved work. Returns whether `text` was a saved file; if not, nothing changes.
+/// Entries that name atoms or residues the model doesn't have are left out.
+pub fn View.load_work(mut v: View, text: str) -> bool {
+    if !text.starts_with("# Number of SideChains") { return false }
+    let s = Lines { text: text.clone(), at: 0 }
+    v.sides = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        if v.model.residue(word(s.next(), 0)) is .Some(r) { v.sides.push(r) }
+    }
+    v.residues = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        if v.model.residue(word(s.next(), 0)) is .Some(r) { v.residues.push(r) }
+    }
+    v.names = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        if atom_index(v.model, int_at(words(s.next()), 0)) is .Some(i) { v.names.push(i) }
+    }
+    v.distances = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        let w = words(s.next())
+        let .Some(a) = atom_index(v.model, int_at(w, 0)) else { continue }
+        let .Some(b) = atom_index(v.model, int_at(w, 1)) else { continue }
+        v.distances.push((a, b))
+    }
+    v.torsions = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        let w = words(s.next())
+        let .Some(a) = atom_index(v.model, int_at(w, 0)) else { continue }
+        let .Some(b) = atom_index(v.model, int_at(w, 1)) else { continue }
+        let .Some(c) = atom_index(v.model, int_at(w, 2)) else { continue }
+        let .Some(d) = atom_index(v.model, int_at(w, 3)) else { continue }
+        v.torsions.push((a, b, c, d))
+    }
+    let joins = s.count()
+    s.next()
+    v.joins = []
+    for _ in 0..joins {
+        if s.at >= s.text.len() { break }
+        let w = words(s.next())
+        let .Some(a) = atom_index(v.model, int_at(w, 0)) else { continue }
+        let .Some(b) = atom_index(v.model, int_at(w, 1)) else { continue }
+        v.joins.push(Join {
+            a, b, color: int_at(w, 2).to_u32(), style: int_at(w, 3).to_u32(), width: int_at(w, 4).to_u32(),
+        })
+    }
+    let drawings = s.count()
+    s.next()
+    v.drawings = []
+    for _ in 0..drawings {
+        if s.at >= s.text.len() { break }
+        let w = words(s.next())
+        v.drawings.push(Drawing {
+            x1: int_at(w, 0).to_i32(), y1: int_at(w, 1).to_i32(),
+            x2: int_at(w, 2).to_i32(), y2: int_at(w, 3).to_i32(),
+            color: int_at(w, 4).to_u32(), width: int_at(w, 5).to_u32(), style: int_at(w, 6).to_u32(),
+            figure: int_at(w, 7).to_u32(), filled: int_at(w, 8) != 0,
+        })
+    }
+    v.notes = []
+    v.note = 0
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        let place = words(s.next())
+        let color = int_at(words(s.next()), 0).to_u32()
+        let content = s.next()
+        let size = float_at(words(s.next()), 0)
+        let font = s.next()
+        v.notes.push(Note {
+            x: int_at(place, 0).to_i32(), y: int_at(place, 1).to_i32(), color, text: content,
+            size: std.f32.clamp(size, 4.0, 200.0), font: font.trim(),
+        })
+    }
+    v.calphas = s.ranges(v.model)
+    v.backbones = s.ranges(v.model)
+    v.zones = s.ranges(v.model)
+    v.undo = []
+    for _ in 0..s.count() {
+        if s.at >= s.text.len() { break }
+        v.undo.push(int_at(words(s.next()), 0).to_u32())
+    }
+    for i in 0..10 {
+        let n = s.count()
+        s.next()
+        v.custom[i] = []
+        for _ in 0..n {
+            if s.at >= s.text.len() { break }
+            let line = s.next()
+            let .Some(range) = read_range(v.model, line) else { continue }
+            v.custom[i].push(Part {
+                range,
+                kind: (std.num.parse_i64(word(line, 18)) ?? 0).to_u32(),
+                width: (std.num.parse_i64(word(line, 24)) ?? 0).to_u32(),
+                style: (std.num.parse_i64(word(line, 30)) ?? 0).to_u32(),
+            })
+        }
+    }
+    s.next()
+    s.next()
+    for i in 0..10 {
+        if s.at >= s.text.len() { break }
+        let used = int_at(words(s.next()), 0) == 1
+        let c = words(s.next())
+        let t = words(s.next())
+        let turn = pdbv.gfx.Mat.identity()
+        for j in 0..4 {
+            let w = words(s.next())
+            for k in 0..4 { turn.m[4 * j + k] = float_at(w, k) }
+        }
+        v.memories[i] = Memory {
+            used,
+            center: pdbv.chem.v3(float_at(c, 0), float_at(c, 1), float_at(c, 2)),
+            shift: pdbv.chem.v3(float_at(t, 0), float_at(t, 1), float_at(t, 2)),
+            turn,
+        }
+    }
+    v.near.clear()
+    v.angles.clear()
+    v.build_sides()
+    v.build_residues()
+    v.build_calphas()
+    v.build_backbones()
+    v.build_zones()
+    for i in 0..10 { v.build_custom(i) }
+    true
+}
+
+/// Saved files are Latin-1, as the original program wrote them.
+pub fn to_latin1(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let c = std.text.scalar_at(text, i)
+        out.push(if c < 256 { c.to_u8() } else { '?' })
+        i += std.text.scalar_len(text.byte(i))
+    }
+    out
+}

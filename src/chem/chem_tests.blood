@@ -1,0 +1,121 @@
+namespace pdbv.chem
+
+const PEPTIDE: str = """
+    HEADER    TEST
+    ATOM      1  N   SER A   1      11.104   6.134  -6.504  1.00 10.00           N
+    ATOM      2  CA  SER A   1      11.639   6.071  -5.147  1.00 11.00           C
+    ATOM      3  C   SER A   1      12.500   7.300  -4.850  1.00 12.00           C
+    ATOM      4  O   SER A   1      12.100   8.420  -5.150  1.00 13.00           O
+    ATOM      5  CB ASER A   1      12.480   4.810  -4.950  0.50 14.00           C
+    ATOM      6  CB BSER A   1      12.990   4.310  -4.150  0.50 14.00           C
+    ATOM      7 HG11 SER A   1      12.480   4.810  -4.950  0.50 14.00           H
+    ATOM      8  N   GLY A  2A      13.680   7.070  -4.250  1.00 15.00           N
+    ATOM      9  CA  GLY A  2A      14.600   8.170  -3.900  1.00110.38           C
+    HETATM   10 ZN    ZN A 101      20.000  20.000  20.000  1.00 20.00          ZN
+    HETATM   11  O   HOH B 201      30.000  20.000  20.000  1.00 20.00           O
+    END
+    """
+
+priv fn sample() -> Model {
+    let m = Model.new()
+    m.add_pdb(std.bytes.of_str(PEPTIDE))
+    m
+}
+
+priv fn near(a: f32, b: f32, tolerance: f32) -> bool { (a - b).abs() < tolerance }
+
+test "reads atoms, skipping hydrogens and the second conformation" {
+    let m = sample()
+    assert m.len() == 9
+    assert m.residues() == 4
+    assert m.dropped_altloc
+    assert m.atoms[4].name == "CB" && m.atoms[4].at.x == 12.48
+    assert m.atoms[5].resid == "2AA" && m.atoms[5].resnum == 2
+    assert m.atoms[6].kind == ATOM_CA && m.atoms[6].bfact == 110.38
+    assert m.atoms[8].resid == "201B" && m.atoms[8].restyp == RES_H2O
+}
+
+test "a metal is not mistaken for nitrogen" {
+    let m = sample()
+    assert m.atoms[7].name == "ZN" && m.atoms[7].kind == UNKNOWN && m.atoms[7].het
+}
+
+test "the last record counts once, with or without a final newline" {
+    let m = Model.new()
+    m.add_pdb(b"ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00  5.00")
+    assert m.len() == 1
+    assert m.center() == v3(1.0, 2.0, 3.0)
+}
+
+test "coordinates off their columns are still read" {
+    let m = Model.new()
+    m.add_pdb(b"ATOM      1  CA  ALA A   1    1.5 -2.5 3.5 1.0 7.0\n")
+    assert m.len() == 1
+    assert m.atoms[0].at == v3(1.5, -2.5, 3.5) && m.atoms[0].bfact == 7.0
+}
+
+test "finds residues by name" {
+    let m = sample()
+    assert m.residue("1a") == .Some(1)
+    assert m.residue("101") == .Some(3)
+    assert m.residue("2AA") == .Some(2)
+    assert m.residue("7") is .None
+    assert m.residue(" ") is .None
+    assert m.last_calpha() == .Some(6)
+    assert m.residue_end(0) == 4 && m.residue_start(6) == 5
+}
+
+test "torsion angles keep their sign" {
+    let a = v3(1.0, 0.0, 0.0)
+    let b = v3(0.0, 0.0, 0.0)
+    let c = v3(0.0, 0.0, 1.0)
+    assert near(dihedral(a, b, c, v3(1.0, 0.0, 1.0)), 0.0, 0.01)
+    assert near(dihedral(a, b, c, v3(0.0, 1.0, 1.0)), 90.0, 0.01)
+    assert near(dihedral(a, b, c, v3(0.0, -1.0, 1.0)), -90.0, 0.01)
+    assert near(dihedral(a, b, c, v3(-1.0, 0.0, 1.0)).abs(), 180.0, 0.01)
+    assert near(angle_at(a, b, c), 90.0, 0.01)
+}
+
+test "bonds split where the colours change" {
+    let m = sample()
+    let s = Shape.new()
+    s.backbone(m, 0, 4)
+    // N-CA in two halves, CA-C in one line, C-O in two halves.
+    assert s.mesh.verts.len() == 10
+    assert s.picks.len() == 4
+    assert s.mesh.runs.len() == 1
+}
+
+test "unbonded hetero atoms become crosses" {
+    let m = sample()
+    let s = Shape.new()
+    s.zone(m, 7, 8, false)
+    assert s.mesh.verts.len() == 12
+    assert s.picks.len() == 2
+}
+
+test "the trace breaks at gaps" {
+    let m = Model.new()
+    m.add_pdb(b"ATOM      1  CA  ALA A   1       0.000   0.000   0.000\nATOM      2  CA  ALA A   2       3.800   0.000   0.000\nATOM      3  CA  ALA A   9      13.800   0.000   0.000\n")
+    let s = Shape.new()
+    s.calpha(m, 0, 2, LGREEN)
+    assert s.mesh.verts.len() == 2
+    assert s.picks.len() == 3
+}
+
+test "a sphere holds only what is near" {
+    let m = sample()
+    let s = Shape.new()
+    s.sphere(m, m.atoms[7].at, 5.0)
+    assert s.picks.len() == 1 && s.picks[0] == 7
+    assert m.residues_near(m.atoms[0].at, 5.0).len() == 2
+}
+
+test "side chains leave out the main chain" {
+    let m = sample()
+    let s = Shape.new()
+    s.residues(m, [1], true)
+    // CA-CB only.
+    assert s.mesh.verts.len() == 2
+    assert s.picks.len() == 2
+}

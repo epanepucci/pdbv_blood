@@ -1,0 +1,212 @@
+/// Everything the user can ask for. Keys and menu entries both turn into these.
+namespace pdbv.app
+
+@derive(Copy, Eq)
+pub enum Turn { X, Y, Z, Both }
+
+/// What a range menu (C-alphas, backbones or zones) does.
+@derive(Copy, Eq)
+pub enum Edit { All, Add, Undo, Erase }
+
+@derive(Copy, Eq)
+pub enum Plot { Rama, Chi, Bfact }
+
+@derive(Copy, Eq)
+pub enum Figure { Line, Box, Circle }
+
+@derive(Copy, Eq)
+pub enum RamaOption { Procheck, Theory, Connect, Axis, Monitor }
+
+@derive(Copy, Eq)
+pub enum Curve { Residue, Side, Calpha, Backbone }
+
+@derive(Copy, Eq)
+pub enum Action {
+    Quit
+    ResetCenter
+    PrintMatrix
+    Rotate(Turn)
+    SphereAtoms
+    SphereSides
+    SphereResidues
+    AddResidue
+    RemoveResidue
+    AddSide
+    RemoveSide
+    Width(i32)
+    ClearNames
+    EraseLabel
+    Center
+    PromptResidue
+    Angle
+    ClearMeasures
+    Undo
+    Distance
+    AutoDistance
+    Line
+    Draw(Figure, bool)
+    Torsion
+    Neighbours
+    ClearNeighbours
+    HBonds
+    PhiPsi
+    NextText
+    InsertText
+    EditText
+    DeleteText
+    TextFont(u32)
+    TextSize(u32)
+    TextColor(u32)
+    Toggle(u32)
+    ToggleText
+    ToggleDepth
+    ToggleHelp
+    FullScreen
+    ToggleStereo
+    StereoGap(f32)
+    StereoAngle(f32)
+    NeighbourRadius(f32)
+    SphereRadius(f32)
+    Scan
+    ScanStep(i32)
+    SaveView(u32)
+    RestoreView(u32)
+    Background(u32)
+    Calphas(Edit)
+    Backbones(Edit)
+    Zones(Edit)
+    DumpSphere
+    DumpRange
+    Save
+    Load
+    SaveImage
+    TogglePlot(Plot)
+    ShowAll(Plot, bool)
+    Rama(RamaOption)
+    RamaColors(u32)
+    ChiOnly(u32)
+    ChiMonitor
+    Curve(Curve)
+    PlotFile(Plot)
+}
+
+/// The keys that aren't letters or digits, as X11 numbers them.
+pub const KEY_TAB: u64 = 0xff09
+pub const KEY_RETURN: u64 = 0xff0d
+pub const KEY_ESCAPE: u64 = 0xff1b
+pub const KEY_LEFT: u64 = 0xff51
+pub const KEY_UP: u64 = 0xff52
+pub const KEY_RIGHT: u64 = 0xff53
+pub const KEY_DOWN: u64 = 0xff54
+/// Keypad 0; the other digits follow it.
+pub const KEY_PAD0: u64 = 0xffb0
+/// F1; the other function keys follow it.
+pub const KEY_F1: u64 = 0xffbe
+
+/// What a key does in the main program.
+pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
+    if key >= KEY_PAD0 && key < KEY_PAD0 + 10 {
+        let n = (key - KEY_PAD0).to_u32()
+        return .Some(if ctrl { .SaveView(n) } else if shift { .RestoreView(n) } else { .Toggle(n + 10) })
+    }
+    if key >= KEY_F1 && key < KEY_F1 + 12 {
+        let n = (key - KEY_F1).to_u32() + 1
+        return .Some(match n {
+            8 => .ToggleText,
+            9 => .ToggleDepth,
+            10 => .ToggleHelp,
+            11 => .FullScreen,
+            12 => .ToggleStereo,
+            _ => .Toggle(n),
+        })
+    }
+    let a: Action = match key {
+        KEY_ESCAPE => .Quit,
+        KEY_RETURN => .PrintMatrix,
+        KEY_TAB => .NextText,
+        KEY_UP => if ctrl { .StereoGap(0.25) } else { .NeighbourRadius(0.2) },
+        KEY_DOWN => if ctrl { .StereoGap(-0.25) } else { .NeighbourRadius(-0.2) },
+        KEY_RIGHT => if ctrl { .StereoAngle(0.5) } else { .SphereRadius(1.0) },
+        KEY_LEFT => if ctrl { .StereoAngle(-0.5) } else { .SphereRadius(-1.0) },
+        ' ' => .ResetCenter,
+        'x' => .Rotate(.X),
+        'y' => .Rotate(.Y),
+        'z' => .Rotate(.Z),
+        'b' => .Rotate(.Both),
+        'a' => if ctrl { .SphereResidues } else if shift { .SphereSides } else { .SphereAtoms },
+        'r' => if ctrl { .RemoveResidue } else { .AddResidue },
+        's' => if ctrl { .RemoveSide } else { .AddSide },
+        '-' => .Width(-1),
+        '=' | '+' => .Width(1),
+        'n' => .ClearNames,
+        'e' => .EraseLabel,
+        'c' => if ctrl { .PromptResidue } else { .Center },
+        'v' => .Angle,
+        'w' => .ClearMeasures,
+        'u' => .Undo,
+        'd' => .Distance,
+        'l' => .Line,
+        '1' => .Draw(.Line, false),
+        '2' => .Draw(.Box, ctrl),
+        '3' => .Draw(.Circle, ctrl),
+        't' => .Torsion,
+        'o' => if ctrl { .ClearNeighbours } else { .Neighbours },
+        'h' => if ctrl { .ClearNeighbours } else { .HBonds },
+        'p' => .PhiPsi,
+        'i' => if ctrl { .EditText } else { .InsertText },
+        ',' | '[' => .ScanStep(-1),
+        '.' | ']' => .ScanStep(1),
+        _ => return .None,
+    }
+    .Some(a)
+}
+
+pub const HELP: [str; 47] = [
+    "       D - Distance from At.1 to At.2",
+    "       T - Torsion between At.1, At.2, At.3 and At.4",
+    "       V - Angle between At.1, At.2 and At.3",
+    "       P - Phi/psi",
+    "       O - Neighbours",
+    "       H - Possible hydrogen bonds",
+    "       W - Clear Distances, Torsions, Lines, Neighbours",
+    "       N - No Id",
+    "       U - UNDO !!!",
+    "       E - Erase Label",
+    "       L - Draw Line",
+    "       A - Make Dynamic Sphere (atoms)",
+    "<ctrl A> - Make Dynamic Sphere (residues)",
+    "<shft A> - Make Dynamic Sphere (sidechains)",
+    "       R - Add Residue to F5",
+    "<ctrl R> - Remove Residue from F5",
+    "       S - Add SideChain to F6",
+    "<ctrl S> - Remove SideChain from F6",
+    "       + - Thicker Lines",
+    "       - - Thinner Lines",
+    "       X - Rotation on X axis",
+    "       Y - Rotation on Y axis",
+    "       Z - Rotation on Z axis",
+    "       B - Rotation on XY axis",
+    "       I - Insert new TEXT",
+    "<ctrl I> - Edit SELECTED TEXT",
+    "   <TAB> - Change SELECTED TEXT",
+    "       1 - Insert LINE",
+    "       2 - Insert RECTANGLE",
+    "<ctrl  2>- Insert filled RECTANGLE",
+    "       3 - Insert CIRCLE",
+    "<ctrl  3>- Insert filled CIRCLE",
+    "       C - Center in At.1",
+    "<ctrl C> - Center in residue (wait for prompt)",
+    "   SPACE - Center on the whole molecule",
+    "      F1 - Toggle C-ALPHA Object",
+    "      F2 - Toggle BACKBONE Object",
+    "      F3 - Toggle ZONES Object",
+    "      F4 - Toggle SPHERE Object",
+    "      F5 - Toggle RESIDUES Object",
+    "      F6 - Toggle SIDECHAIN Object",
+    "      F7 - Toggle supporting C-ALPHA",
+    "      F8 - Toggle TEXT",
+    "      F9 - Toggle Depthcue",
+    "     F10 - Toggle HELP",
+    "     F11 - Toggle FULLSCREEN",
+    "     F12 - Toggle STEREO",
+]

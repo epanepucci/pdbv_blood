@@ -1,0 +1,139 @@
+/// Turns ranges of atoms into the lines that draw them, and lists the atoms a click can pick.
+namespace pdbv.chem
+
+/// How far ahead in the file to look for an atom's bonds.
+const WINDOW: u64 = 50
+const RESIDUE_WINDOW: u64 = 100
+const BOND: f32 = 2.04
+const BACKBONE_BOND: f32 = 1.7
+const CALPHA_BOND: f32 = 4.5
+
+/// A drawable part of the model.
+pub struct Shape {
+    pub mesh: pdbv.gfx.Mesh
+    /// Atoms that can be picked while the shape is visible.
+    pub picks: Vec<u64>
+}
+
+pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [] } }
+
+/// A line between two atoms. When their colours differ, each gets the half next to it.
+priv fn draw_bond(mut s: Shape, a: V3, ca: u32, b: V3, cb: u32) {
+    if ca == cb {
+        s.mesh.line(a, b, rgb(ca))
+    } else {
+        let mid = a.mid(b)
+        s.mesh.line(a, mid, rgb(ca))
+        s.mesh.line(mid, b, rgb(cb))
+    }
+}
+
+priv fn draw_cross(mut s: Shape, p: V3, color: u32) {
+    let c = rgb(color)
+    s.mesh.line(v3(p.x - 0.25, p.y, p.z), v3(p.x + 0.25, p.y, p.z), c)
+    s.mesh.line(v3(p.x, p.y - 0.25, p.z), v3(p.x, p.y + 0.25, p.z), c)
+    s.mesh.line(v3(p.x, p.y, p.z - 0.25), v3(p.x, p.y, p.z + 0.25), c)
+}
+
+/// The C-alpha trace of atoms `from..=to`. It breaks where neighbours are too far apart.
+pub fn Shape.calpha(mut s: Shape, m: Model, from: u64, to: u64, color: u32) {
+    let prev: Option<u64> = .None
+    for i in from..std.num.min(to + 1, m.len()) {
+        if m.atoms[i].kind != ATOM_CA { continue }
+        s.picks.push(i)
+        if prev is .Some(p) {
+            if m.atoms[p].at.dist(m.atoms[i].at) < CALPHA_BOND {
+                s.mesh.line(m.atoms[p].at, m.atoms[i].at, rgb(color))
+            }
+        }
+        prev = .Some(i)
+    }
+}
+
+/// The N, CA, C and O atoms of `from..=to`.
+pub fn Shape.backbone(mut s: Shape, m: Model, from: u64, to: u64) {
+    let end = std.num.min(to + 1, m.len())
+    for i in from..end {
+        let a = m.atoms.get_view(i) ?? break
+        if !is_backbone(a.kind) { continue }
+        s.picks.push(i)
+        for j in i + 1..std.num.min(i + WINDOW, end) {
+            let b = m.atoms.get_view(j) ?? break
+            if is_backbone(b.kind) && a.at.dist(b.at) < BACKBONE_BOND {
+                draw_bond(mut s, a.at, atom_color(a.kind), b.at, atom_color(b.kind))
+            }
+        }
+    }
+}
+
+/// Every atom that `keep` accepts in `from..=to`, with crosses for the ones that bond to nothing.
+priv fn draw_atoms(mut s: Shape, m: Model, from: u64, to: u64, by_residue: bool, keep: (u64) -> bool) {
+    let end = std.num.min(to + 1, m.len())
+    if from >= end { return }
+    let bonded: Vec<bool> = Vec.filled(end - from, false)
+    for i in from..end {
+        if !keep(i) { continue }
+        s.picks.push(i)
+        let a = m.atoms[i].at
+        let ca = if by_residue { residue_color(m.atoms[i].restyp) } else { atom_color(m.atoms[i].kind) }
+        for j in i + 1..std.num.min(i + WINDOW, end) {
+            let b = m.atoms[j].at
+            // Most pairs fail on the first coordinate, which keeps big structures quick.
+            if (a.x - b.x).abs() >= BOND || a.dist(b) >= BOND || !keep(j) { continue }
+            let cb = if by_residue { residue_color(m.atoms[j].restyp) } else { atom_color(m.atoms[j].kind) }
+            draw_bond(mut s, a, ca, b, cb)
+            bonded[i - from] = true
+            bonded[j - from] = true
+        }
+        if !bonded[i - from] && (m.atoms[i].het || is_generic(m.atoms[i].kind)) {
+            draw_cross(mut s, a, ca)
+        }
+    }
+}
+
+/// All the atoms of `from..=to`, coloured by atom or by residue.
+pub fn Shape.zone(mut s: Shape, m: Model, from: u64, to: u64, by_residue: bool) {
+    draw_atoms(mut s, m, from, to, by_residue, { _ => true })
+}
+
+/// The atoms within `radius` of `center`.
+pub fn Shape.sphere(mut s: Shape, m: Model, center: V3, radius: f32) {
+    if m.len() == 0 { return }
+    draw_atoms(mut s, m, 0, m.len() - 1, false, { i => m.atoms[i].at.dist(center) <= radius })
+}
+
+/// Whole residues, or only their side chains.
+pub fn Shape.residues(mut s: Shape, m: Model, list: [u64], side_chains: bool) {
+    let window = if side_chains { WINDOW } else { RESIDUE_WINDOW }
+    for r in list {
+        let (from, to) = m.span(r)
+        let end = std.num.min(from + window, m.len())
+        for i in from..to {
+            let a = m.atoms[i].at
+            let ka = m.atoms[i].kind
+            if side_chains && is_onc(ka) { continue }
+            s.picks.push(i)
+            let alone = true
+            for j in i + 1..end {
+                let kb = m.atoms[j].kind
+                if side_chains && is_onc(kb) { continue }
+                let b = m.atoms[j].at
+                if a.dist(b) < BOND {
+                    draw_bond(mut s, a, atom_color(ka), b, atom_color(kb))
+                    alone = false
+                }
+            }
+            if alone && to - from == 1 { draw_cross(mut s, a, atom_color(ka)) }
+        }
+    }
+}
+
+/// The residues with an atom within `radius` of `center`, in file order.
+pub fn Model.residues_near(m: Model, center: V3, radius: f32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for a in m.atoms {
+        if a.at.dist(center) > radius { continue }
+        if out.len() == 0 || out[out.len() - 1] != a.resnum { out.push(a.resnum) }
+    }
+    out
+}

@@ -1,0 +1,136 @@
+/// What the pop-up menus offer. They are built from the view each time one opens, so the marks
+/// are always right.
+namespace pdbv.app
+
+@derive(Copy)
+pub enum Mark { None, Off, On }
+
+pub struct Item {
+    pub label: str
+    pub action: Option<Action> = .None
+    pub sub: Vec<Item> = []
+    pub mark: Mark = .None
+    pub title: bool = false
+}
+
+priv fn item(label: str, action: Action) -> Item { Item { label: label.clone(), action: .Some(action) } }
+
+priv fn check(label: str, on: bool, action: Action) -> Item {
+    Item { label: label.clone(), action: .Some(action), mark: if on { .On } else { .Off } }
+}
+
+priv fn sub(label: str, move items: Vec<Item>) -> Item { Item { label: label.clone(), sub: items } }
+
+priv fn range_menu(title: str, act: (Edit) -> Action) -> Vec<Item> {
+    [
+        Item { label: title.clone(), title: true },
+        item("All Molecule", act(.All)),
+        item("Add At.1 to At.2", act(.Add)),
+        item("Undo", act(.Undo)),
+        item("Erase All", act(.Erase)),
+    ]
+}
+
+pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
+    let names = ["C-alpha", "BackBone", "Zone", "Sphere", "Residue", "SideChain", "Support C-alpha"]
+    let objects = [check("F${i + 1} : ${names[i]}", v.objects[i + 1].visible, .Toggle(i.to_u32() + 1)) for i in 0..7]
+    let colors = [item(pdbv.chem.COLOR_NAMES[i], .Background(i.to_u32())) for i in 0..12]
+    [
+        sub("Objects", objects),
+        item("Clear ID: N", .ClearNames),
+        item("Clear Measures: W", .ClearMeasures),
+        item("Center Atom: C", .Center),
+        check("Auto Distance", v.auto_distance, .AutoDistance),
+        item("Neighbours: O", .Neighbours),
+        item("Torsion: T", .Torsion),
+        check("Ramachandran", open.contains(.Rama), .TogglePlot(.Rama)),
+        check("Stereo: F12", v.stereo, .ToggleStereo),
+        item("FullScreen: F11", .FullScreen),
+        sub("Spheres", [
+            item("Atoms: A", .SphereAtoms),
+            item("SideChains: shift-A", .SphereSides),
+            item("Residues: ctrl-A", .SphereResidues),
+        ]),
+        sub("SideChain", [item("Add: S", .AddSide), item("Remove: ctrl-S", .RemoveSide)]),
+        sub("Residue", [item("Add: R", .AddResidue), item("Remove: ctrl-R", .RemoveResidue)]),
+        sub("C-alphas", range_menu("C-ALPHAS", { e => .Calphas(e) })),
+        sub("Backbones", range_menu("BACKBONES", { e => .Backbones(e) })),
+        sub("Zones", range_menu("ZONES", { e => .Zones(e) })),
+        sub("Rotations", [
+            check("X  Rotation", v.axis == .X, .Rotate(.X)),
+            check("Y  Rotation", v.axis == .Y, .Rotate(.Y)),
+            check("Z  Rotation", v.axis == .Z, .Rotate(.Z)),
+            check("XY Rotation", v.axis == .Both, .Rotate(.Both)),
+        ]),
+        sub("Text", [item("Insert: I", .InsertText), item("Edit: ctrl-I", .EditText), item("Delete", .DeleteText)]),
+        sub("Background", colors),
+        item("Save in ${v.file}_pdbv", .Save),
+        item("Load from ${v.file}_pdbv", .Load),
+        item("Save Image in pdbv_${v.image}.rgb", .SaveImage),
+        check("Depthcue: F9", v.depth_cue, .ToggleDepth),
+        sub("Miscellaneous", [
+            item("Dump Res in Sphere", .DumpSphere),
+            item("Dump Range At.1 to At.2", .DumpRange),
+        ]),
+        item("THE END", .Quit),
+        check("Chi1 Chi2", open.contains(.Chi), .TogglePlot(.Chi)),
+        check("B-factor", open.contains(.Bfact), .TogglePlot(.Bfact)),
+        sub("Scan Protein", [
+            item("New residue", .Scan),
+            item("Next: .", .ScanStep(1)),
+            item("Previous: ,", .ScanStep(-1)),
+        ]),
+    ]
+}
+
+pub fn text_menu() -> Vec<Item> {
+    let names = [
+        "Times", "Times Bold", "Times Italic", "Times Bold Italic",
+        "Courier", "Courier Bold", "Courier Italic", "Courier Bold Italic",
+        "Helvetica", "Helvetica Bold", "Helvetica Italic", "Helvetica Bold Italic",
+        "Utopia", "Utopia Bold", "Utopia Italic", "Utopia Bold Italic",
+        "Symbol", "ZapfDingbats",
+    ]
+    [
+        sub("Font", [item(names[i], .TextFont(i.to_u32())) for i in 0..18]),
+        sub("Size", [item(pdbv.plots.fixed(SIZES[i], 0, 1), .TextSize(i.to_u32())) for i in 0..8]),
+        sub("Color", [item(pdbv.chem.COLOR_NAMES[i], .TextColor(i.to_u32())) for i in 0..12]),
+    ]
+}
+
+pub fn plot_menu(v: View, plot: Plot) -> Vec<Item> {
+    match plot {
+        .Rama => [
+            item("All molecule", .ShowAll(.Rama, true)),
+            item("Clear", .ShowAll(.Rama, false)),
+            check("Procheck", v.rama.procheck, .Rama(.Procheck)),
+            check("Theoretical", v.rama.theory, .Rama(.Theory)),
+            check("Connect", v.rama.connect, .Rama(.Connect)),
+            check("Color 1", v.rama.colors == 0, .RamaColors(0)),
+            check("Color 2", v.rama.colors == 1, .RamaColors(1)),
+            check("Axis", v.rama.axis, .Rama(.Axis)),
+            check("Monitor", v.rama.monitor, .Rama(.Monitor)),
+            item("Dismiss", .TogglePlot(.Rama)),
+        ],
+        .Chi => {
+            let only = [check(pdbv.chem.RESIDUE_NAMES[i], v.chi.only == i.to_u32() + 1, .ChiOnly(i.to_u32() + 1)) for i in 0..20]
+            only.push(check("Everybody", v.chi.only == 0, .ChiOnly(0)))
+            [
+                item("Clear", .ShowAll(.Chi, false)),
+                item("All molecule", .ShowAll(.Chi, true)),
+                sub("Only", only),
+                check("Monitor", v.chi.monitor, .ChiMonitor),
+                item("To File", .PlotFile(.Chi)),
+                item("Dismiss", .TogglePlot(.Chi)),
+            ]
+        }
+        .Bfact => [
+            check("Residue", v.bfact.residue, .Curve(.Residue)),
+            check("SideChain", v.bfact.side, .Curve(.Side)),
+            check("C alphas", v.bfact.calpha, .Curve(.Calpha)),
+            check("Backbone", v.bfact.backbone, .Curve(.Backbone)),
+            item("To file", .PlotFile(.Bfact)),
+            item("Dismiss", .TogglePlot(.Bfact)),
+        ],
+    }
+}

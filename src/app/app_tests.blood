@@ -1,0 +1,202 @@
+namespace pdbv.app
+
+/// A short helix-like chain, `n` residues long, with real bond lengths along the main chain.
+priv fn chain(n: u64) -> str {
+    let out = std.text.Builder.new()
+    let serial: u64 = 1
+    for r in 0..n {
+        let names = ["N", "CA", "C", "O", "CB", "OG"]
+        let dx: [f32; 6] = [0.0, 1.2, 2.4, 2.4, 1.2, 1.2]
+        let dy: [f32; 6] = [0.0, 0.7, 0.0, -1.2, 2.2, 3.0]
+        let dz: [f32; 6] = [0.0, 0.0, 0.1, 0.2, 0.3, 1.4]
+        for i in 0..6 {
+            let x = pdbv.plots.fixed(r.to_f32() * 3.6 + dx[i], 8, 3)
+            let y = pdbv.plots.fixed(dy[i], 8, 3)
+            let z = pdbv.plots.fixed(dz[i] * (1.0 + r.to_f32()), 8, 3)
+            let number = pdbv.plots.right("${r + 1}", 4)
+            out.push_str("ATOM  ${pdbv.plots.right("$serial", 5)}  ${pdbv.plots.left(names[i], 3)} SER A$number    $x$y$z  1.00 ${10 + i}.00\n")
+            serial += 1
+        }
+    }
+    out.finish()
+}
+
+priv fn sample(residues: u64) -> View {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(chain(residues)))
+    let v = View.new(move m, "test.pdb")
+    v.start(true, true, true)
+    v
+}
+
+const WINDOW: pdbv.gfx.Rect = pdbv.gfx.Rect { x: 0, y: 0, w: 800, h: 800 }
+
+test "only the supporting trace shows at the start" {
+    let v = sample(4)
+    for i in 0..OBJ_COUNT { assert v.objects[i].visible == (i == OBJ_SUPPORT.to_u64()) }
+    assert v.objects[1].shape.mesh.verts.len() == 6
+}
+
+test "a click picks the nearest visible atom" {
+    let v = sample(4)
+    let p = WINDOW.to_pixels(v.matrix(0.0).apply(v.at(7)))
+    assert v.atom_at(p.x + 2.0, p.y - 2.0, WINDOW) == .Some(7)
+    assert v.atom_at(p.x + 60.0, p.y + 200.0, WINDOW) is .None
+    // The trace has no nitrogens, so one can't be picked until the zone shows.
+    let n = WINDOW.to_pixels(v.matrix(0.0).apply(v.at(6)))
+    assert v.atom_at(n.x, n.y, WINDOW) != .Some(6)
+    v.act(.Toggle(OBJ_ZONE))
+    assert v.atom_at(n.x, n.y, WINDOW) == .Some(6)
+}
+
+test "atoms outside the slab can't be picked" {
+    let v = sample(4)
+    let p = WINDOW.to_pixels(v.matrix(0.0).apply(v.at(7)))
+    v.drag_depth(700.0)
+    assert v.atom_at(p.x, p.y, WINDOW) is .None
+}
+
+test "picks shift down and are labelled" {
+    let v = sample(4)
+    for i in [1u64, 7, 13, 19] { v.pick(i) }
+    assert v.picks[0] == 19 && v.picks[3] == 1
+    assert v.names.len() == 4
+    let (_, labels) = v.measures()
+    assert labels[0].text == "SER 1A"
+    v.act(.EraseLabel)
+    assert v.names.len() == 3
+}
+
+test "measuring needs enough picks" {
+    let v = sample(4)
+    v.pick(1)
+    v.act(.Torsion)
+    assert v.torsions.len() == 0 && v.bell
+    for i in [7u64, 13, 19] { v.pick(i) }
+    v.act(.Torsion)
+    v.act(.Angle)
+    v.act(.Distance)
+    let (mesh, labels) = v.measures()
+    assert labels.len() == 7
+    assert mesh.verts.len() == 12
+    assert labels[4].text == " 3.60"
+}
+
+test "undo takes back the newest thing that is left" {
+    let v = sample(4)
+    for i in [1u64, 7, 13, 19] { v.pick(i) }
+    v.act(.Distance)
+    v.act(.Line)
+    v.act(.Undo)
+    assert v.joins.len() == 0 && v.distances.len() == 1
+    v.act(.ClearMeasures)
+    v.act(.Undo)
+    v.act(.Undo)
+    assert v.undo.len() == 0
+}
+
+test "automatic distances join every second pick" {
+    let v = sample(4)
+    v.act(.AutoDistance)
+    for i in [1u64, 7, 13, 19] { v.pick(i) }
+    assert v.distances.len() == 2
+}
+
+test "phi and psi use the neighbouring residues" {
+    let v = sample(4)
+    v.pick(8)
+    v.act(.PhiPsi)
+    assert v.torsions.len() == 2
+    assert v.torsions[0].0 == 2 && v.torsions[1].3 == 12
+    v.pick(0)
+    v.act(.PhiPsi)
+    assert v.torsions.len() == 2
+}
+
+test "ranges cover whole residues" {
+    let v = sample(4)
+    v.pick(7)
+    v.pick(13)
+    v.act(.Zones(.Erase))
+    v.act(.Zones(.Add))
+    assert v.zones[0].from == 6 && v.zones[0].to == 17
+    assert v.objects[OBJ_ZONE.to_u64()].shape.picks.len() == 12
+    v.act(.Zones(.Undo))
+    v.act(.Zones(.Undo))
+    assert v.zones.len() == 0
+}
+
+test "stepping through residues wraps around" {
+    let v = sample(3)
+    v.act(.ScanStep(1))
+    assert v.bell
+    v.act(.Scan)
+    v.act(.ScanStep(-1))
+    assert v.center == v.at(13)
+    v.act(.ScanStep(1))
+    assert v.center == v.at(1)
+    assert v.picks[0] == 0
+}
+
+test "the slab stops at its limits" {
+    let v = sample(2)
+    for _ in 0..1000 { v.drag_slab(-1.0) }
+    assert v.far_plane >= 4.5 && v.near_plane < v.far_plane
+    v.drag_slab(1.0)
+    assert v.message.starts_with("Slabing")
+}
+
+test "saved work comes back" {
+    let v = sample(4)
+    for i in [1u64, 7, 13, 19] { v.pick(i) }
+    v.act(.Distance)
+    v.act(.Torsion)
+    v.act(.Line)
+    v.act(.AddResidue)
+    v.act(.AddSide)
+    v.drawings.push(Drawing { x1: 1, y1: 2, x2: -3, y2: 4, color: 7, width: 2, style: 0, figure: 1, filled: true })
+    v.notes.push(Note { x: 10, y: 20, color: 7, text: "São  Carlos", size: 14.0, font: "Times-Roman" })
+    v.drag_turn(30.0, 10.0)
+    v.act(.SaveView(3))
+    v.custom[2].push(Part { range: Range { from: 0, to: 23, color: 1 }, kind: 1, width: 4, style: 2 })
+    let text = v.save_work()
+
+    let w = sample(4)
+    assert w.load_work(text)
+    assert w.names.len() == 4 && w.distances[0] == (19, 13) && w.torsions[0] == (19, 13, 7, 1)
+    assert w.joins[0].color == pdbv.chem.LGREEN
+    assert w.residues[0] == 4 && w.sides[0] == 4
+    assert w.drawings[0].x2 == -3 && w.drawings[0].filled
+    assert w.notes[0].text == "São  Carlos" && w.notes[0].font == "Times-Roman"
+    assert w.memories[3].used && (w.memories[3].turn.m[0] - v.turn.m[0]).abs() < 0.0001
+    assert w.objects[12].shape.mesh.runs[0].width == 4
+    assert w.save_work() == text
+}
+
+test "a damaged file leaves out what it can't use" {
+    let v = sample(2)
+    assert !v.load_work("ATOM")
+    assert v.calphas.len() == 1
+    let text = "# Number of SideChains:  |      1     \n99Z\n# Number of Residues:    |      0\n# Number of Names:       |      2\n5000\n3\n# Number of Distances:   |      900000000\n1 2\n"
+    assert v.load_work(text)
+    assert v.sides.len() == 0 && v.names.len() == 1 && v.distances.len() == 1
+}
+
+test "keys and modifiers" {
+    assert key_action('a', false, false) == .Some(.SphereAtoms)
+    assert key_action('a', true, false) == .Some(.SphereResidues)
+    assert key_action(KEY_PAD0 + 3, false, false) == .Some(.Toggle(13))
+    assert key_action(KEY_PAD0 + 3, true, false) == .Some(.SaveView(3))
+    assert key_action(KEY_F1 + 11, false, false) == .Some(.ToggleStereo)
+    assert key_action('q', false, false) is .None
+}
+
+test "dumped ranges are PDB files again" {
+    let v = sample(4)
+    v.pick(1)
+    v.pick(13)
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(v.range_records()))
+    assert m.len() == 18
+    assert m.atoms[0].at == v.at(0) && m.atoms[17].name == "OG"
+}
