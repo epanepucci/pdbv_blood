@@ -1,0 +1,479 @@
+/// What the new interface remembers, and what each thing the user does changes.
+namespace pdbv.desk
+
+pub enum Msg {
+    Do(pdbv.app.Action)
+    Theme
+    /// How much of the slab slider is filled.
+    Slab(f32)
+    /// The mouse over the molecule, in points from its top left.
+    Down(ui.Button, f32, f32)
+    Move(f32, f32, bool, bool)
+    Up
+    Leave
+    Wheel(f32, bool)
+    /// A click on an open plot.
+    PlotClick(u64, ui.Button, f32, f32)
+    /// Moves the sequence by some residues.
+    Slide(i64)
+    Residue(u64)
+    Commands
+    Files
+    Folder(str)
+    Open(str)
+    Query(str)
+    Step(i64)
+    Enter
+    Choose(u64)
+    MenuInto(u64)
+    Dismiss
+}
+
+@derive(Copy, Eq)
+pub enum Modal { None, Commands, Files, Text }
+
+/// A menu at a point of the window.
+pub struct Menu { pub x: f32, pub y: f32, pub title: str, pub items: Vec<pdbv.app.Item> }
+
+pub struct Dock { pub plot: pdbv.app.Plot, pub image: ui.ImageId, pub w: f32, pub h: f32 }
+
+/// A part of the molecule's image, `h` points high.
+@derive(Copy)
+pub struct Band { pub image: ui.ImageId, pub h: f32 }
+
+@derive(Copy)
+struct Held { button: ui.Button, x: f32, y: f32, moved: bool }
+
+/// A move of the centre that takes a moment.
+@derive(Copy)
+struct Glide { from: pdbv.chem.V3, from_shift: pdbv.chem.V3, to: pdbv.chem.V3, to_shift: pdbv.chem.V3, start: u64 }
+
+/// Work that needs files, done after the messages.
+pub enum Task { Act(pdbv.app.Action), List(str), Open(str) }
+
+const GLIDE_NS: u64 = 260_000_000
+const TOAST_NS: u64 = 4_000_000_000
+
+pub struct State {
+    pub view: pdbv.app.View
+    pub dark: bool = true
+    /// The molecule, in bands from the top.
+    pub bands: Vec<Band> = []
+    pub docks: Vec<Dock> = []
+    /// Images of plots that were closed, to be released.
+    pub closed: Vec<ui.ImageId> = []
+    held: Option<Held> = .None
+    /// The atom under the pointer, and where the pointer is.
+    pub hover: Option<u64> = .None
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    /// The figure that the left button draws, and whether it is being drawn.
+    pub sketch: Option<(u32, bool)> = .None
+    drawing: bool = false
+    pub modal: Modal = .None
+    pub query: str = ""
+    pub found: Vec<Choice> = []
+    pub choice: u64 = 0
+    pub folder: str = ""
+    /// The names in the folder, and whether each is a folder.
+    pub files: Vec<(str, bool)> = []
+    pub menu: Option<Menu> = .None
+    pub toast: str = ""
+    pub toast_bad: bool = false
+    toast_until: u64 = 0
+    /// The first residue of the sequence that is shown, and how many are.
+    pub first: u64 = 1
+    pub cells: u64 = 60
+    glide: Option<Glide> = .None
+    /// How much zoom is still to come, as a logarithm.
+    zoom_left: f32 = 0.0
+    /// What has to be drawn again.
+    pub stale: bool = true
+    pub plots_stale: bool = true
+    /// The size of the molecule's part of the window and where it is, in points.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub todo: Vec<Task> = []
+}
+
+pub fn State.new(move view: pdbv.app.View) -> State { State { view } }
+
+pub fn State.has_plot(s: State, plot: pdbv.app.Plot) -> bool {
+    for d in s.docks { if d.plot == plot { return true } }
+    false
+}
+
+pub fn State.notify(mut s: State, text: str, bad: bool) {
+    s.toast = text.clone()
+    s.toast_bad = bad
+    s.toast_until = std.perf.now_ns() + TOAST_NS
+}
+
+/// Shows the view's message, if it left one.
+pub fn State.tell(mut s: State) {
+    if s.view.message != "" {
+        let text = s.view.message.clone()
+        s.notify(text, s.view.bell)
+    }
+    s.view.message = ""
+    s.view.bell = false
+}
+
+/// Turns a jump of the centre since `center` and `shift` into a glide.
+priv fn State.glide_from(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3) {
+    let to = s.view.center
+    let to_shift = s.view.shift
+    if center.dist(to) < 0.001 && shift.dist(to_shift) < 0.001 { return }
+    s.glide = .Some(Glide { from: center, from_shift: shift, to, to_shift, start: std.perf.now_ns() })
+    s.view.center = center
+    s.view.shift = shift
+}
+
+/// Ends a glide at its goal, so that what comes next starts from there.
+pub fn State.settle(mut s: State) {
+    if s.glide is .Some(g) {
+        s.view.center = g.to
+        s.view.shift = g.to_shift
+        s.glide = .None
+    }
+}
+
+priv fn between(a: pdbv.chem.V3, b: pdbv.chem.V3, t: f32) -> pdbv.chem.V3 {
+    pdbv.chem.v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+}
+
+/// Moves what is moving by itself. Returns whether anything still is.
+pub fn State.tick(mut s: State, now: u64) -> bool {
+    if s.toast != "" && now >= s.toast_until {
+        s.toast = ""
+        s.stale = true
+    }
+    if s.glide is .Some(g) {
+        let t = std.f32.min((now - std.num.min(g.start, now)).to_f32() / GLIDE_NS.to_f32(), 1.0)
+        if t >= 1.0 { s.settle() } else {
+            let eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+            s.view.center = between(g.from, g.to, eased)
+            s.view.shift = between(g.from_shift, g.to_shift, eased)
+        }
+        s.stale = true
+    }
+    if s.zoom_left != 0.0 {
+        let part = if s.zoom_left.abs() < 0.004 { s.zoom_left } else { s.zoom_left * 0.35 }
+        s.zoom_left -= part
+        s.view.turn = pdbv.gfx.Mat.scaling(std.f32.exp(part)).mul(s.view.turn)
+        s.stale = true
+    }
+    s.glide is .Some(_) || s.zoom_left != 0.0
+}
+
+/// Brings the residue of At.1 into the part of the sequence that is shown.
+priv fn State.follow(mut s: State) {
+    let r = s.view.model.atoms[s.view.picks[0]].resnum
+    if r < s.first || r >= s.first + s.cells { s.slide_to(r.to_i64() - (s.cells / 2).to_i64()) }
+}
+
+priv fn State.slide_to(mut s: State, first: i64) {
+    let last = std.num.max(s.view.model.residues().to_i64() - s.cells.to_i64() + 1, 1)
+    s.first = std.num.max(std.num.min(first, last), 1).to_u64()
+}
+
+priv fn State.pick(mut s: State, atom: u64, monitor: bool) {
+    s.settle()
+    let center = s.view.center
+    let shift = s.view.shift
+    s.view.pick_from_plot(atom, monitor)
+    s.glide_from(center, shift)
+    s.follow()
+    s.tell()
+    s.stale = true
+    s.plots_stale = true
+}
+
+/// Does what an action says. Those that need files wait in `todo`.
+pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) {
+    match action {
+        .Quit => cmds.quit(),
+        .FullScreen => cmds.fullscreen(),
+        .ToggleHelp | .PromptResidue => s.open_modal(.Commands, mut cmds),
+        .InsertText => s.open_modal(.Text, mut cmds),
+        .Draw(figure, filled) => {
+            let kind: u32 = match figure {
+                .Line => 0,
+                .Box => 1,
+                .Circle => 2,
+            }
+            s.sketch = .Some((kind, filled))
+            s.notify("Drag with the left button to draw. Esc cancels.", false)
+        }
+        .TogglePlot(plot) => {
+            if s.has_plot(plot) {
+                for d in s.docks { if d.plot == plot { s.closed.push(d.image) } }
+                s.docks.retain { d => d.plot != plot }
+            } else {
+                s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 })
+            }
+            s.plots_stale = true
+        }
+        .Save | .Load | .SaveImage | .PrintMatrix | .DumpSphere | .DumpRange | .PlotFile(_) => {
+            s.settle()
+            s.todo.push(.Act(action))
+        }
+        _ => {
+            s.settle()
+            let center = s.view.center
+            let shift = s.view.shift
+            s.view.act(action)
+            s.glide_from(center, shift)
+            if action == .EditText && s.view.editing {
+                s.view.message = "The text follows the pointer. Click to leave it there."
+            }
+            s.tell()
+            s.stale = true
+            s.plots_stale = true
+        }
+    }
+}
+
+priv fn State.open_modal(mut s: State, modal: Modal, mut cmds: ui.Cmds<Msg>) {
+    s.modal = modal
+    s.menu = .None
+    s.query = ""
+    s.choice = 0
+    s.refresh()
+    cmds.focus(FIELD())
+}
+
+/// Looks up what was typed again.
+pub fn State.refresh(mut s: State) {
+    s.found = match s.modal {
+        .Commands => search(s, s.query),
+        .Files => search_files(s, s.query),
+        _ => [],
+    }
+    s.choice = std.num.min(s.choice, std.num.max(s.found.len(), 1) - 1)
+}
+
+/// The atom at a point of the molecule's part of the window.
+priv fn State.atom_at(s: State, x: f32, y: f32) -> Option<u64> {
+    s.view.atom_at(x, s.h - y, pdbv.gfx.square_in(s.w.to_i32(), s.h.to_i32()))
+}
+
+pub fn describe(v: pdbv.app.View, atom: u64) -> str {
+    let a = v.model.atoms.get_view(atom) ?? return ""
+    "${a.name}  ${a.resname} ${a.resid}"
+}
+
+priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
+    s.x = x
+    s.y = y
+    // Notes and figures count from the bottom left.
+    let px = x.to_i32()
+    let py = (s.h - y).to_i32()
+    if s.view.editing && s.view.note < s.view.notes.len() {
+        s.view.notes[s.view.note].x = px
+        s.view.notes[s.view.note].y = py
+        s.stale = true
+        return
+    }
+    if s.drawing && s.view.drawings.len() > 0 {
+        let last = s.view.drawings.len() - 1
+        s.view.drawings[last].x2 = px
+        s.view.drawings[last].y2 = py
+        s.stale = true
+        return
+    }
+    let .Some(d) = s.held else {
+        let atom = s.atom_at(x, y)
+        if atom != s.hover { s.stale = true }
+        s.hover = atom
+        return
+    }
+    let dx = x - d.x
+    let dy = d.y - y
+    if !d.moved && dx.abs() < 5.0 && dy.abs() < 5.0 { return }
+    s.held = .Some(Held { x, y, moved: true, ..d })
+    s.hover = .None
+    match d.button {
+        .Right => {
+            s.settle()
+            if shift { s.view.drag_shift(dx, dy) } else { s.view.drag_turn(dx, dy) }
+        }
+        .Middle => if ctrl { s.view.drag_depth(dx) },
+        .Left => (),
+    }
+    s.view.message = ""
+    s.stale = true
+}
+
+priv fn State.press(mut s: State, button: ui.Button, x: f32, y: f32) {
+    s.x = x
+    s.y = y
+    if s.held is .Some(_) { return }
+    if s.view.editing {
+        s.view.editing = false
+        s.toast = ""
+        s.stale = true
+        return
+    }
+    if button == .Left && s.sketch is .Some(f) {
+        let px = x.to_i32()
+        let py = (s.h - y).to_i32()
+        s.view.drawings.push(pdbv.app.Drawing {
+            x1: px, y1: py, x2: px, y2: py, color: pdbv.chem.WHITE, width: s.view.width, style: 0, figure: f.0, filled: f.1
+        })
+        s.view.undo.push(pdbv.app.UNDO_DRAWING)
+        s.drawing = true
+        return
+    }
+    s.held = .Some(Held { button, x, y, moved: false })
+}
+
+priv fn State.release(mut s: State) {
+    if s.drawing {
+        s.drawing = false
+        s.sketch = .None
+        s.toast = ""
+        s.stale = true
+        return
+    }
+    let .Some(d) = s.held else { return }
+    s.held = .None
+    if d.moved { return }
+    let hit = s.atom_at(d.x, d.y)
+    match d.button {
+        .Left => if hit is .Some(atom) { s.pick(atom, false) },
+        .Right => {
+            if hit is .Some(atom) && (s.view.picked == 0 || s.view.picks[0] != atom) { s.pick(atom, false) }
+            let title = if hit is .Some(atom) { describe(s.view, atom) } else { s.view.file.clone() }
+            let items = stage_menu(s, hit is .Some(_))
+            s.menu = .Some(Menu { x: s.left + d.x, y: s.top + d.y, title, items })
+        }
+        .Middle => (),
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Do(action) => {
+            s.menu = .None
+            s.act(action, mut cmds)
+        }
+        .Theme => {
+            s.dark = !s.dark
+            s.stale = true
+            s.plots_stale = true
+        }
+        .Slab(filled) => {
+            let thickness = 4.0 + filled * (THICKEST - 4.0)
+            let middle = (s.view.near_plane + s.view.far_plane) / 2.0
+            s.view.near_plane = middle - thickness / 2.0
+            s.view.far_plane = middle + thickness / 2.0
+            s.stale = true
+        }
+        .Down(button, x, y) => s.press(button, x, y)
+        .Move(x, y, shift, ctrl) => s.move_to(x, y, shift, ctrl)
+        .Up => s.release()
+        .Leave => if s.held is .None {
+            if s.hover is .Some(_) { s.stale = true }
+            s.hover = .None
+        }
+        .Wheel(dy, shift) => if dy != 0.0 {
+            if shift {
+                s.view.slab(dy < 0.0)
+                s.tell()
+            } else {
+                s.zoom_left += if dy < 0.0 { 0.0953 } else { -0.0953 }
+            }
+            s.stale = true
+        }
+        .PlotClick(i, button, x, y) => if i < s.docks.len() {
+            let plot = s.docks[i].plot
+            if button == .Right {
+                let items = pdbv.app.plot_menu(s.view, plot)
+                // The dock has a button for this.
+                items.retain { i => i.label != "Dismiss" }
+                s.menu = .Some(Menu { x, y, title: plot_title(plot), items })
+            } else {
+                let w = s.docks[i].w
+                let h = s.docks[i].h
+                let hit = picture(s.view, plot).atom_at(x, h - y, plot_area(plot, w.to_i32(), h.to_i32()))
+                let monitor = match plot {
+                    .Rama => s.view.rama.monitor,
+                    .Chi => s.view.chi.monitor,
+                    .Bfact => false,
+                }
+                if hit is .Some(atom) { s.pick(atom, monitor) }
+            }
+        }
+        .Slide(by) => s.slide_to(s.first.to_i64() + by)
+        .Residue(r) => {
+            s.modal = .None
+            let (from, to) = s.view.model.span(r)
+            if from < to {
+                let atom = s.view.model.find(r, pdbv.chem.ATOM_CA) ?? from
+                s.pick(atom, false)
+                s.act(.Center, mut cmds)
+            }
+        }
+        .Commands => s.open_modal(.Commands, mut cmds)
+        .Files => {
+            s.open_modal(.Files, mut cmds)
+            s.todo.push(.List(s.folder.clone()))
+        }
+        .Folder(path) => {
+            s.open_modal(.Files, mut cmds)
+            s.todo.push(.List(move path))
+        }
+        .Open(path) => {
+            s.modal = .None
+            s.todo.push(.Open(move path))
+        }
+        .Query(text) => {
+            s.query = move text
+            s.choice = 0
+            s.refresh()
+        }
+        .Step(by) => {
+            let n = s.found.len().to_i64()
+            if n > 0 { s.choice = ((s.choice.to_i64() + by + n) % n).to_u64() }
+        }
+        .Enter => {
+            if s.modal == .Text {
+                s.modal = .None
+                if s.query.trim() != "" {
+                    s.view.notes.push(pdbv.app.Note {
+                        x: s.x.to_i32(), y: (s.h - s.y).to_i32(), color: pdbv.chem.WHITE, text: s.query.clone(), size: 14.0, font: "AvantGarde-Book"
+                    })
+                    s.view.undo.push(pdbv.app.UNDO_TEXT)
+                    s.view.note = s.view.notes.len() - 1
+                    s.act(.EditText, mut cmds)
+                }
+            } else if s.choice < s.found.len() {
+                s.modal = .None
+                cmds.send(s.found[s.choice].msg.clone())
+            }
+        }
+        .Choose(i) => if i < s.found.len() {
+            s.modal = .None
+            cmds.send(s.found[i].msg.clone())
+        }
+        .MenuInto(i) => if s.menu is .Some(m) && i < m.items.len() {
+            let next = Menu { x: m.x, y: m.y, title: m.items[i].label.clone(), items: m.items[i].sub.clone() }
+            s.menu = .Some(next)
+        }
+        .Dismiss => {
+            // The innermost thing that is open closes.
+            if s.menu is .Some(_) { s.menu = .None }
+            else if s.modal != .None { s.modal = .None }
+            else {
+                s.sketch = .None
+                s.view.editing = false
+                s.toast = ""
+            }
+            s.stale = true
+        }
+    }
+    cmds
+}

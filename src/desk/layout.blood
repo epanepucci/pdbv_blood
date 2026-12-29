@@ -1,0 +1,447 @@
+/// What the window looks like.
+namespace pdbv.desk
+
+const TOOLBAR: f32 = 52.0
+const PANEL: f32 = 252.0
+const DOCK: f32 = 380.0
+const STRIP: f32 = 58.0
+const CELL: f32 = 13.0
+/// The thickest slab the slider reaches, in Å.
+const THICKEST: f32 = 150.0
+/// How many lines of the palette are shown at a time.
+const LINES: u64 = 11
+
+pub fn FIELD() -> ui.Id { ui.key("window").child("modal").child("card").child("query") }
+pub fn STAGE() -> ui.Id { ui.key("window").child("main").child("body").child("stage") }
+
+/// The colours of the window.
+pub fn look(dark: bool) -> ui.Theme {
+    let t = if dark { ui.Theme.dark() } else { ui.Theme.light() }
+    ui.Theme { accent: ui.Color.from_rgb(if dark { 0x5b8def } else { 0x2f6bde }, 1.0), ..t }
+}
+
+/// The colour behind the molecule and the plots, as 0xBBGGRR.
+pub fn background(dark: bool) -> u32 { if dark { 0x1a1613 } else { 0xfdfbfa } }
+
+pub fn plot_title(plot: pdbv.app.Plot) -> str {
+    match plot {
+        .Rama => "Ramachandran",
+        .Chi => "Chi 1 / chi 2",
+        .Bfact => "B-factors",
+    }
+}
+
+priv fn small(mut v: ui.View<Msg>, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font { size_pt: 12.0 } })
+}
+
+/// Plain text.
+priv fn ink(mut v: ui.View<Msg>, t: ui.Theme, size_pt: f32, strong: bool) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt, face: if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } } })
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, title: str, t: ui.Theme) {
+    v.text(key, title, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font { size_pt: 11.0, face: ui.FACE_SEMIBOLD } }))
+}
+
+/// A flat button. `on` fills it with the accent colour, and without `ready` it can't be used.
+priv fn tool(mut v: ui.View<Msg>, key: str, label: str, on: bool, ready: bool, t: ui.Theme, move msg: Msg) {
+    let style = ui.Style {
+        pad: ui.Insets.xy(9.0, 6.0)
+        radius: 7.0
+        font: ui.Font { size_pt: 13.0 }
+        color: .Some(if !ready { t.subtle.with_alpha(0.6) } else if on { t.accent } else { t.text })
+        bg: .Some(if on { t.accent.with_alpha(0.16) } else { ui.Color.clear() })
+        hover_bg: .Some(if ready { t.text.with_alpha(0.09) } else { ui.Color.clear() })
+        pressed_bg: .Some(if ready { t.text.with_alpha(0.16) } else { ui.Color.clear() })
+    }
+    v.button_styled(key, label, v.style(style), move msg)
+}
+
+priv fn bar(mut v: ui.View<Msg>, key: str, t: ui.Theme) {
+    v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(20.0), style: v.style(ui.Style { bg: .Some(t.border) }) })
+}
+
+priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(12.0, 0.0) })
+    let picked = s.view.picked
+    v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR), align: .Center, gap: 3.0, style }) { mut v =>
+        tool(mut v, "open", "Open", false, true, t, .Files)
+        bar(mut v, "b1", t)
+        tool(mut v, "center", "Center", false, picked >= 1, t, .Do(.Center))
+        tool(mut v, "reset", "Reset", false, true, t, .Do(.ResetCenter))
+        bar(mut v, "b2", t)
+        tool(mut v, "distance", "Distance", false, picked >= 2, t, .Do(.Distance))
+        tool(mut v, "angle", "Angle", false, picked >= 3, t, .Do(.Angle))
+        tool(mut v, "torsion", "Torsion", false, picked >= 4, t, .Do(.Torsion))
+        tool(mut v, "phipsi", "Phi/psi", false, picked >= 1, t, .Do(.PhiPsi))
+        tool(mut v, "hbonds", "H-bonds", false, picked >= 1, t, .Do(.HBonds))
+        bar(mut v, "b3", t)
+        tool(mut v, "undo", "Undo", false, s.view.undo.len() > 0, t, .Do(.Undo))
+        tool(mut v, "clear", "Clear", false, true, t, .Do(.ClearMeasures))
+        v.space()
+        tool(mut v, "rama", "Ramachandran", s.has_plot(.Rama), true, t, .Do(.TogglePlot(.Rama)))
+        tool(mut v, "chi", "Chi", s.has_plot(.Chi), true, t, .Do(.TogglePlot(.Chi)))
+        tool(mut v, "bfact", "B-factors", s.has_plot(.Bfact), true, t, .Do(.TogglePlot(.Bfact)))
+        bar(mut v, "b4", t)
+        tool(mut v, "theme", if s.dark { "Light" } else { "Dark" }, false, true, t, .Theme)
+        let find = v.style(ui.Style {
+            pad: ui.Insets.xy(12.0, 6.0), radius: 7.0, border_w: 1.0, border: .Some(t.border), bg: .Some(t.bg)
+            color: .Some(t.muted), font: ui.Font { size_pt: 13.0 }, hover_bg: .Some(t.text.with_alpha(0.09))
+        })
+        v.button_styled("find", "Search   Ctrl K", find, .Commands)
+    }
+}
+
+priv fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme, move msg: Msg) {
+    let row = v.style(ui.Style { pad: ui.Insets.xy(8.0, 5.0), radius: 6.0, hover_bg: .Some(t.text.with_alpha(0.07)) })
+    v.row(key, ui.Box { align: .Center, style: row }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.text("label", label, v.style(ui.Style { font: ui.Font { size_pt: 13.0 }, color: .Some(if on { t.text } else { t.muted }) }))
+        v.space()
+        let track = v.style(ui.Style { radius: 8.0, pad: ui.Insets.all(2.0), bg: .Some(if on { t.accent } else { t.subtle.with_alpha(0.45) }) })
+        v.row("track", ui.Box { w: .Fixed(28.0), h: .Fixed(16.0), justify: if on { .End } else { .Start }, style: track }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) }) })
+        }
+    }
+}
+
+priv fn slider(mut v: ui.View<Msg>, filled: f32, width: f32, t: ui.Theme) {
+    let k = std.f32.clamp(filled, 0.0, 1.0)
+    v.stack("slab", ui.Box { w: .Fixed(width), h: .Fixed(18.0) }) { mut v =>
+        v.on_drag { e => if e.kind == .Cancel { .None } else { .Some(.Slab(e.ratio_x())) } }
+        v.col("track", ui.Box { pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+            v.rect("line", ui.Box { h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(t.subtle.with_alpha(0.4)) }) })
+        }
+        v.col("fill", ui.Box { pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed(std.f32.max(k * width, 1.0)), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(t.accent) }) })
+        }
+        v.row("knob", ui.Box { pad: ui.Insets { left: k * (width - 14.0), top: 2.0 } }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), border_w: 1.0, border: .Some(t.subtle) }) })
+        }
+    }
+}
+
+priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let v0: view pdbv.app.View = s.view
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 14.0 } })
+    let dim = small(mut v, t.muted)
+    v.scroll("panel", ui.Box { w: .Fixed(PANEL), h: .Fixed(h), gap: 3.0, style }) { mut v =>
+        let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD }, pad: ui.Insets.xy(8.0, 0.0) })
+        v.text("file", pdbv.app.stem(v0.file), title)
+        v.row("counts", ui.Box { pad: ui.Insets { left: 8.0, bottom: 10.0 } }) { mut v =>
+            v.text("atoms", "${v0.model.len()} atoms, ${v0.model.residues()} residues", dim)
+        }
+        heading(mut v, "show", "  SHOW", t)
+        toggle(mut v, "o7", OBJECTS[6], v0.objects[7].visible, t, .Do(.Toggle(7)))
+        for i in 0..6u64 { toggle(mut v, "o${i + 1}", OBJECTS[i], v0.objects[i + 1].visible, t, .Do(.Toggle(i.to_u32() + 1))) }
+        v.spacer("s1", .Fill, .Fixed(8.0))
+        heading(mut v, "view", "  VIEW", t)
+        toggle(mut v, "depth", "Depth cue", v0.depth_cue, t, .Do(.ToggleDepth))
+        toggle(mut v, "stereo", "Stereo", v0.stereo, t, .Do(.ToggleStereo))
+        toggle(mut v, "auto", "Automatic distances", v0.auto_distance, t, .Do(.AutoDistance))
+        v.col("slab-box", ui.Box { gap: 4.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+            let slab = v0.far_plane - v0.near_plane
+            v.row("slab-text", ui.Box {}) { mut v =>
+                v.text("name", "Slab", ink(mut v, t, 13.0, false))
+                v.space()
+                v.text("value", "${pdbv.plots.fixed(slab, 0, 0)} Å", dim)
+            }
+            slider(mut v, (slab - 4.0) / (THICKEST - 4.0), PANEL - 44.0, t)
+        }
+        v.row("lines", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+            v.text("name", "Line width", ink(mut v, t, 13.0, false))
+            v.space()
+            tool(mut v, "thinner", "−", false, v0.width > 1, t, .Do(.Width(-1)))
+            v.text("value", "${v0.width}", dim)
+            tool(mut v, "thicker", "+", false, true, t, .Do(.Width(1)))
+        }
+        v.spacer("s2", .Fill, .Fixed(8.0))
+        heading(mut v, "selected", "  SELECTED", t)
+        if v0.picked == 0 {
+            v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => v.text("text", "Click an atom to select it.", dim) }
+        } else {
+            selection(s, mut v, t, dim)
+        }
+    }
+}
+
+priv fn selection(s: State, mut v: ui.View<Msg>, t: ui.Theme, dim: ui.StyleId) {
+    let v0: view pdbv.app.View = s.view
+    let card = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(10.0) })
+    v.col("card", ui.Box { gap: 4.0, style: card }) { mut v =>
+        let a = v0.picks[0]
+        v.text("name", describe(v0, a), ink(mut v, t, 14.0, true))
+        let p = v0.at(a)
+        v.text("place", "${pdbv.plots.fixed(p.x, 0, 2)}, ${pdbv.plots.fixed(p.y, 0, 2)}, ${pdbv.plots.fixed(p.z, 0, 2)}", dim)
+        v.text("b", "B-factor ${pdbv.plots.fixed(v0.model.atoms[a].bfact, 0, 2)}", dim)
+        for k in 1..std.num.min(v0.picked, 4) { v.row_ix(k, ui.Box {}) { mut v => v.text("earlier", "${k + 1}.  ${describe(v0, v0.picks[k])}", dim) } }
+    }
+    v.row("add", ui.Box { gap: 2.0 }) { mut v =>
+        tool(mut v, "residue", "Residue", false, true, t, .Do(.AddResidue))
+        tool(mut v, "side", "Side chain", false, true, t, .Do(.AddSide))
+        tool(mut v, "around", "Around", false, true, t, .Do(.SphereAtoms))
+    }
+}
+
+priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
+    v.stack("stage", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.col("molecule", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..s.bands.len() { v.image("band$i", ui.Size { w, h: s.bands[i].h }, s.bands[i].image) }
+        }
+        if s.hover is .Some(atom) {
+            // Left of the pointer when there is no room on the right.
+            let left = if s.x > w - 160.0 { s.x - 150.0 } else { s.x + 16.0 }
+            let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top: std.f32.min(s.y + 14.0, h - 34.0) } })
+            v.row("tip", ui.Box { h: .Fill, style: place }) { mut v =>
+                let tip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.surface), radius: 6.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 5.0), font: ui.Font { size_pt: 12.0 } })
+                v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", describe(s.view, atom), small(mut v, t.text)) }
+            }
+        }
+        if s.toast != "" {
+            let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { bottom: 18.0 } })
+            v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, style: place }) { mut v =>
+                let pill = v.style(ui.Style {
+                    overlay: true, blocks_input: false, radius: 9.0, pad: ui.Insets.xy(14.0, 9.0), border_w: 1.0
+                    bg: .Some(t.surface), border: .Some(if s.toast_bad { ui.Color.from_rgb(0xe5484d, 1.0) } else { t.border })
+                })
+                v.row("pill", ui.Box { w: .Hug, max_w: w - 40.0, style: pill }) { mut v =>
+                    v.text("text", s.toast, ink(mut v, t, 13.0, false))
+                }
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Down { button, .. } => .Send(.Down(button, e.x, e.y)),
+        .Move => .Send(.Move(e.x, e.y, e.mods.shift, e.mods.cmd)),
+        .Up { .. } | .Cancel => .Send(.Up),
+        .Leave => .Send(.Leave),
+        .Wheel { dx, dy, .. } => .Send(.Wheel(if dy != 0.0 { dy } else { dx }, e.mods.shift)),
+        _ => .Pass,
+    } }
+}
+
+priv fn dock(s: State, mut v: ui.View<Msg>, t: ui.Theme, left: f32, h: f32) {
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(10.0) })
+    let n = s.docks.len().to_f32()
+    let each = (h - 20.0 - (n - 1.0) * 10.0) / n
+    let plot_h = std.f32.max(each - 34.0, 40.0)
+    let plot_w = DOCK - 20.0
+    v.col("dock", ui.Box { w: .Fixed(DOCK), h: .Fixed(h), gap: 10.0, style }) { mut v =>
+        for i in 0..s.docks.len() {
+            let plot = s.docks[i].plot
+            v.col_ix(i, ui.Box { h: .Fixed(each), gap: 4.0 }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                    v.text("title", plot_title(plot), ink(mut v, t, 13.0, true))
+                    v.space()
+                    if plot != .Bfact { tool(mut v, "all", "Show all", false, true, t, .Do(.ShowAll(plot, true))) }
+                    let y = TOOLBAR + 44.0 + i.to_f32() * (each + 10.0)
+                    tool(mut v, "options", "Options", false, true, t, .PlotClick(i, .Right, left + 120.0, y))
+                    tool(mut v, "close", "×", false, true, t, .Do(.TogglePlot(plot)))
+                }
+                v.image("image", ui.Size { w: plot_w, h: plot_h }, s.docks[i].image)
+                v.on_input { move e => match e.kind {
+                    .Down { button: .Left, .. } => .Send(.PlotClick(i, .Left, e.x, e.y)),
+                    .Down { button: .Right, .. } => .Send(.PlotClick(i, .Right, e.rect.x + e.x, e.rect.y + e.y)),
+                    _ => .Pass,
+                } }
+            }
+        }
+    }
+}
+
+/// How large the images of the plots are, in points.
+pub fn plot_size(s: State, h: f32) -> (f32, f32) {
+    let n = std.f32.max(s.docks.len().to_f32(), 1.0)
+    (DOCK - 20.0, std.f32.max((h - 20.0 - (n - 1.0) * 10.0) / n - 34.0, 40.0))
+}
+
+priv fn strip(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+    let m: view pdbv.chem.Model = s.view.model
+    let count = m.residues()
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0 } })
+    let here = if s.view.picked > 0 { m.atoms[s.view.picks[0]].resnum } else { 0 }
+    let over = if s.hover is .Some(atom) { m.atoms[atom].resnum } else { 0 }
+    let end = std.num.min(s.first + s.cells, count + 1)
+    v.col("strip", ui.Box { h: .Fixed(STRIP), gap: 3.0, style }) { mut v =>
+        let faint = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font { size_pt: 10.0 } })
+        v.row("numbers", ui.Box { h: .Fixed(14.0) }) { mut v =>
+            for r in s.first..end {
+                let at = r - s.first
+                if at % 10 != 0 { continue }
+                let (from, _) = m.span(r)
+                v.row_ix(at, ui.Box { w: .Fixed(CELL * 10.0) }) { mut v => v.text("id", m.atoms[from].resid, faint) }
+            }
+        }
+        let font = ui.Font { size_pt: 12.0, face: ui.FACE_MONO, align: .Center }
+        let plain = v.style(ui.Style { font, color: .Some(t.text) })
+        let quiet = v.style(ui.Style { font, color: .Some(t.subtle) })
+        let chosen = v.style(ui.Style { bg: .Some(t.accent), radius: 3.0 })
+        let near = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.16)), radius: 3.0 })
+        v.row("letters", ui.Box { h: .Fixed(20.0) }) { mut v =>
+            for r in s.first..end {
+                let (from, _) = m.span(r)
+                let cell = if r == here { chosen } else if r == over { near } else { ui.StyleId.none() }
+                let one = letter(m.atoms[from].resname)
+                v.row_ix(r, ui.Box { w: .Fixed(CELL), h: .Fixed(18.0), align: .Center, justify: .Center, style: cell }) { mut v =>
+                    v.text("letter", one, if one == "·" { quiet } else { plain })
+                }
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, .. } => {
+            let at = std.f32.max((e.x - 14.0) / CELL, 0.0).to_u64() + s.first
+            if at < end { .Send(.Residue(at)) } else { .Take }
+        }
+        .Wheel { dx, dy, .. } => .Send(.Slide(if dx + dy > 0.0 { 10 } else { -10 })),
+        _ => .Pass,
+    } }
+}
+
+priv fn menu(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
+    let .Some(m) = s.menu else { return }
+    let tall = m.items.len().to_f32() * 28.0 + 44.0
+    let left = std.f32.max(std.f32.min(m.x, w - 252.0), 4.0)
+    let top = std.f32.max(std.f32.min(m.y, h - tall - 8.0), 4.0)
+    v.stack("menu-back", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.on_click(.Dismiss)
+        escape(mut v)
+    }
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top } })
+    v.col("menu", ui.Box { h: .Fill, style: place }) { mut v =>
+        let card = v.style(ui.Style {
+            overlay: true, bg: .Some(t.surface), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(6.0)
+            shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35
+        })
+        v.scroll("card", ui.Box { w: .Fixed(244.0), h: .Hug, max_h: h - 12.0, style: card }) { mut v =>
+            v.row("title", ui.Box { pad: ui.Insets.xy(10.0, 6.0) }) { mut v => heading(mut v, "text", m.title, t) }
+            for i in 0..m.items.len() {
+                let into = m.items[i].sub.len() > 0
+                let mark = match m.items[i].mark {
+                    .On => "✓",
+                    _ => if into { "›" } else { "" },
+                }
+                let msg: Msg = if into { .MenuInto(i) } else if m.items[i].action is .Some(a) { .Do(a) } else { .Dismiss }
+                line(mut v, i, m.items[i].label, mark, false, t, move msg)
+            }
+        }
+    }
+}
+
+/// A line of a menu or of the palette.
+priv fn line(mut v: ui.View<Msg>, i: u64, label: str, right: str, chosen: bool, t: ui.Theme, move msg: Msg) {
+    let style = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 0.0), radius: 6.0
+        bg: .Some(if chosen { t.accent.with_alpha(0.22) } else { ui.Color.clear() })
+        hover_bg: .Some(t.text.with_alpha(0.08))
+    })
+    v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 10.0, style }) { mut v =>
+        v.on_click(move msg)
+        v.text("label", label, ink(mut v, t, 13.0, false))
+        v.space()
+        v.text("right", right, small(mut v, t.subtle))
+    }
+}
+
+priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+    if s.modal == .None { return }
+    let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 84.0 } })
+    v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
+        v.on_click(.Dismiss)
+        escape(mut v)
+        let card = v.style(ui.Style {
+            overlay: true, bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(8.0)
+            shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.45
+        })
+        v.col("card", ui.Box { w: .Fixed(560.0), gap: 4.0, style: card }) { mut v =>
+            let hint = match s.modal {
+                .Files => "Open a PDB file",
+                .Text => "Text to add",
+                _ => "Type a command or a residue, for example 718A",
+            }
+            let look = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 15.0 }, bg: .Some(t.bg), radius: 7.0, pad: ui.Insets.xy(12.0, 8.0) })
+            v.field("query", hint, s.query, ui.FieldSpec { h: .Fixed(40.0), style: look }) { move text => .Query(move text) }
+            v.on_key(.Down, ui.Mods {}, .Step(1))
+            v.on_key(.Up, ui.Mods {}, .Step(-1))
+            v.on_key(.Enter, ui.Mods {}, .Enter)
+            if s.modal == .Files {
+                v.row("folder", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v => v.text("path", s.folder, small(mut v, t.subtle)) }
+            }
+            if s.modal == .Text {
+                v.row("how", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+                    v.text("text", "Enter, then click where the text goes.", small(mut v, t.subtle))
+                }
+            } else if s.found.len() == 0 {
+                v.row("nothing", ui.Box { pad: ui.Insets.xy(10.0, 8.0) }) { mut v => v.text("text", "Nothing found", small(mut v, t.subtle)) }
+            }
+            // Scrolls so that the chosen line stays in sight.
+            let top = if s.choice >= LINES { s.choice - LINES + 1 } else { 0 }
+            for i in top..std.num.min(top + LINES, s.found.len()) {
+                let c: view Choice = s.found[i]
+                let right = if c.on { "on   ${c.keys}" } else { c.keys.clone() }
+                line(mut v, i, c.label, right, i == s.choice, t, .Choose(i))
+            }
+        }
+    }
+}
+
+/// Keys outside an overlay don't work while it is open, so each one has its own Escape.
+priv fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
+
+/// The keys of the classic program, with Ctrl, Shift or neither.
+priv fn keys(mut v: ui.View<Msg>) {
+    let plain = "abcdehilnoprstuvwxyz123-=+,.[]"
+    for c in std.bytes.of_str(plain) {
+        for k in 0..3u32 {
+            let ctrl = k == 1
+            let shift = k == 2
+            // Ctrl O opens a file here.
+            if ctrl && c == 'o' { continue }
+            if pdbv.app.key_action(c.to_u64(), ctrl, shift) is .Some(a) {
+                v.key(ui.KeyIn.Char { ch: c.to_u32() }, ui.Mods { cmd: ctrl, shift }, .Do(a))
+            }
+        }
+    }
+    for n in 1..13u8 {
+        if pdbv.app.key_action(pdbv.app.KEY_F1 + n.to_u64() - 1, false, false) is .Some(a) { v.key(ui.KeyIn.F { n }, ui.Mods {}, .Do(a)) }
+    }
+    for k in [(ui.KeyIn.Up, pdbv.app.KEY_UP), (.Down, pdbv.app.KEY_DOWN), (.Left, pdbv.app.KEY_LEFT), (.Right, pdbv.app.KEY_RIGHT)] {
+        for ctrl in [false, true] {
+            if pdbv.app.key_action(k.1, ctrl, false) is .Some(a) { v.key(k.0, ui.Mods { cmd: ctrl }, .Do(a)) }
+        }
+    }
+    v.key(.Space, ui.Mods {}, .Do(.ResetCenter))
+    v.key(.Tab, ui.Mods {}, .Do(.NextText))
+    v.key(.Enter, ui.Mods {}, .Do(.PrintMatrix))
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = look(s.dark)
+    let w = std.f32.max(v.width(), 400.0)
+    let h = std.f32.max(v.height(), 300.0)
+    let docked = if s.docks.len() > 0 { DOCK } else { 0.0 }
+    let stage_w = std.f32.max(w - PANEL - docked, 100.0)
+    let stage_h = std.f32.max(h - TOOLBAR - STRIP, 100.0)
+    escape(mut v)
+    v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods { cmd: true }, .Do(.Quit))
+    if s.modal == .None {
+        v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands)
+        v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Files)
+        keys(mut v)
+    }
+    v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) }) }) { mut v =>
+        v.col("main", ui.Box { h: .Fill }) { mut v =>
+            toolbar(s, mut v, t)
+            v.row("body", ui.Box { h: .Fixed(stage_h) }) { mut v =>
+                panel(s, mut v, t, stage_h)
+                stage(s, mut v, t, stage_w, stage_h)
+                if s.docks.len() > 0 { dock(s, mut v, t, PANEL + stage_w, stage_h) }
+            }
+            strip(s, mut v, t)
+        }
+        menu(s, mut v, t, w, h)
+        modal(s, mut v, t)
+    }
+}

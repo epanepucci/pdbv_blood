@@ -1,0 +1,267 @@
+/// The new interface, run as `pdbv --ui FILE`: Blood's `ui` package around pdbv's own drawing.
+///
+/// `--spin N` turns the model for N frames and prints how long they took. `--shot FILE` saves
+/// the window as a PNG after that, which only works with `--headless`.
+namespace pdbv.desk
+
+struct Args {
+    file: str = ""
+    shot: str = ""
+    spin: u64 = 0
+    w: f32 = 1360.0
+    h: f32 = 860.0
+    headless: bool = false
+    atoms: bool = false
+    light: bool = false
+    plots: bool = false
+}
+
+priv fn parse(args: [str]) -> Args {
+    let a = Args {}
+    let i: u64 = 0
+    while i < args.len() {
+        let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        match args[i] {
+            "--spin" => { a.spin = std.num.parse_u64(next) ?? 0; i += 1 }
+            "--shot" => { a.shot = next; i += 1 }
+            "--width" => { a.w = (std.num.parse_i32(next) ?? 1360).to_f32(); i += 1 }
+            "--height" => { a.h = (std.num.parse_i32(next) ?? 860).to_f32(); i += 1 }
+            "--headless" => a.headless = true
+            "--atoms" => a.atoms = true
+            "--light" => a.light = true
+            "--plots" => a.plots = true
+            "--ui" | "-f" => ()
+            _ => a.file = args[i].clone()
+        }
+        i += 1
+    }
+    a
+}
+
+/// Reads a PDB file into a new view, or says why not.
+priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
+    let model = pdbv.chem.Model.new()
+    model.add_pdb(data)
+    if model.len() == 0 { return .Err("There are no atoms in $path") }
+    let view = pdbv.app.View.new(move model, path)
+    view.start(true, true, true)
+    // Drawings of an earlier file must not stay on the graphics card.
+    for o in mut view.objects { o.stale = true }
+    view.show_text = true
+    .Ok(move view)
+}
+
+priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(if folder == "" { "." } else { folder }) catch { _ => folder.clone() }
+    let found = std.sys.Fs.list(path) catch { _ => {
+        s.notify("Can't read the folder $path", true)
+        return
+    } }
+    s.files.clear()
+    for folders in [true, false] {
+        for e in found {
+            let is_folder = e.kind == .Dir
+            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !is_pdb(e.name)) { continue }
+            s.files.push((e.name.clone(), is_folder))
+        }
+    }
+    s.folder = path
+    s.refresh()
+}
+
+/// The molecule's part of the window as a PNG file, twice as fine as on the screen.
+priv fn save_image(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+    let fine = Paper { scale: paper.scale * 2.0, ..paper }
+    stage.late = false
+    stage.draw(mut s.view, (s.w * fine.scale).to_i32(), (s.h * fine.scale).to_i32(), fine, [])
+    stage.late = true
+    s.stale = true
+    let picture = image.Image { w: stage.plate.w.to_u32(), h: stage.plate.h.to_u32(), pixels: stage.plate.pixels.clone() }
+    let data = image.png_encode(picture) catch { _ => {
+        s.notify("Can't make the image", true)
+        return
+    } }
+    while pdbv.app.exists("pdbv_${s.view.image}.png") { s.view.image += 1 }
+    s.view.write("pdbv_${s.view.image}.png", data)
+    s.tell()
+}
+
+/// Does the work that needs files.
+priv fn State.work(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let tasks = std.mem.take(mut s.todo)
+    for t in tasks {
+        match t {
+            .List(folder) => s.list(folder),
+            .Open(path) => match read_view(path) {
+                .Err(why) => s.notify(why, true),
+                .Ok(view) => {
+                    s.view = move view
+                    s.hover = .None
+                    s.first = 1
+                    s.notify("Opened $path", false)
+                }
+            },
+            .Act(action) => {
+                match action {
+                    .Save => s.view.save(),
+                    .Load => s.view.load(),
+                    .DumpRange => s.view.dump_range(),
+                    .PlotFile(p) => s.view.write_plot(p),
+                    .PrintMatrix => std.sys.Stdio.write_out(s.view.matrix_report())?,
+                    .DumpSphere => std.sys.Stdio.write_out(s.view.sphere_records())?,
+                    .SaveImage => save_image(mut s, mut stage, paper),
+                    _ => (),
+                }
+                s.tell()
+            }
+        }
+        s.stale = true
+        s.plots_stale = true
+    }
+}
+
+priv fn rings(s: State) -> Vec<Ring> {
+    let out: Vec<Ring> = []
+    for k in 0..std.num.min(s.view.picked, 4) { out.push(Ring { atom: s.view.picks[k], color: if k == 0 { 0xef8d5b } else { 0x9a7a60 } }) }
+    if s.hover is .Some(atom) { out.push(Ring { atom, color: if s.dark { 0xffffff } else { 0x303030 } }) }
+    out
+}
+
+/// The most bytes in a band. wgpu makes a new buffer for each upload, which is slow for large ones.
+const BAND: u64 = 4_000_000
+
+/// Hands the image of the molecule to the window.
+priv fn show(mut s: State, mut sh: ui.Window, plate: Plate, scale: f32) needs { ui.WindowHost } {
+    let row = plate.w.to_u64() * 4
+    let rows = plate.h.to_u64()
+    // Bands are a multiple of 4 pixels high, to start at whole points.
+    let step = std.num.max(BAND / row / 4 * 4, 4)
+    let count = (rows + step - 1) / step
+    while s.bands.len() > count {
+        sh.release_image(s.bands[s.bands.len() - 1].image)
+        s.bands.truncate(s.bands.len() - 1)
+    }
+    for i in 0..count {
+        let from = i * step
+        let to = std.num.min(from + step, rows)
+        if i == s.bands.len() { s.bands.push(Band { image: ui.ImageId.none(), h: 0.0 }) }
+        let part = plate.pixels[from * row..to * row]
+        s.bands[i] = Band { image: sh.replace_image(s.bands[i].image, part, plate.w.to_u64(), to - from), h: (to - from).to_f32() / scale }
+    }
+}
+
+priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
+
+pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = parse(std.os.args())
+    if args.file == "" {
+        std.sys.Stdio.eprintln("usage: pdbv --ui [--light] FILE.pdb")
+        return 1
+    }
+    let view = match read_view(args.file) {
+        .Ok(view) => move view,
+        .Err(why) => {
+            std.sys.Stdio.eprintln("ERROR: $why")
+            return 1
+        }
+    }
+    if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
+
+    // The window comes first: it cannot open while another OpenGL context is current.
+    let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1080.0, min_h_pt: 480.0 } }
+    let sh = ui.Window.open(args.w, args.h, "pdbv", .Dark, mode)
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("ERROR: cannot open a window. This build may lack wgpu-native; see the README.")
+        return 2
+    }
+    let stage = Stage.open(4) catch {
+        pdbv.win.NoScreen { reason } => {
+            std.sys.Stdio.eprintln("ERROR: $reason")
+            return 1
+        }
+        pdbv.win.BadShader { log } => {
+            std.sys.Stdio.eprintln("ERROR: cannot build the shaders: $log")
+            return 1
+        }
+    }
+    let s = State.new(move view)
+    s.dark = !args.light
+    s.folder = parent(std.sys.Fs.resolve(args.file) catch { _ => "/" })
+    if args.plots { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
+    let plates: Vec<Plate> = [Plate.new(), Plate.new(), Plate.new()]
+    let w = ui.Scene.open<Msg>(512, args.w, args.h)
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText { advance: 7.0 }
+
+    let frames: Vec<u64> = []
+    let last = std.perf.now_ns()
+    let again = false
+    let moving = false
+    let open = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, 32u64)
+            sh.poll_inputs_with(if args.spin > 0 || moving { 0 } else { 12 }, mut into, mut w, mut s, text, draw, on)
+        }
+        if !open { break }
+        let scale = if args.headless { 2.0 } else if sh.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 }
+        let paper = Paper { scale, background: background(s.dark), light: !s.dark }
+        if s.todo.len() > 0 {
+            s.work(mut stage, paper)?
+            w.invalidate()
+        }
+        for image in s.closed { sh.release_image(image) }
+        s.closed.clear()
+        if args.spin > 0 {
+            s.view.drag_turn(2.0, 0.5)
+            s.view.message = ""
+            s.stale = true
+        }
+        moving = s.tick(std.perf.now_ns())
+        if w.rect_of(STAGE()) is .Some(r) && r.w >= 1.0 && r.h >= 1.0 {
+            s.left = r.x
+            s.top = r.y
+            let resized = r.w != s.w || r.h != s.h
+            if s.stale || again || resized {
+                s.w = r.w
+                s.h = r.h
+                s.cells = ((r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) - 28.0) / CELL).to_u64()
+                stage.draw(mut s.view, (r.w * scale).to_i32(), (r.h * scale).to_i32(), paper, rings(s))
+                show(mut s, mut sh, stage.plate, scale)
+                // Once more, to show the newest image.
+                again = stage.behind && (s.stale || resized)
+                s.stale = false
+                w.invalidate()
+            }
+            if s.plots_stale || resized {
+                let (pw, ph) = plot_size(s, r.h)
+                for i in 0..s.docks.len() {
+                    s.docks[i].w = pw
+                    s.docks[i].h = ph
+                    stage.plot(mut plates[i], s.view, s.docks[i].plot, (pw * scale).to_i32(), (ph * scale).to_i32(), paper)
+                    s.docks[i].image = sh.replace_image(s.docks[i].image, plates[i].pixels, plates[i].w.to_u64(), plates[i].h.to_u64())
+                }
+                s.plots_stale = false
+                w.invalidate()
+            }
+        }
+        let kind = w.step_host_with(s, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+            let now = std.perf.now_ns()
+            frames.push(now - last)
+            last = now
+        }
+        if args.spin > 0 && frames.len() >= args.spin { open = false }
+    }
+    if args.shot != "" && !sh.screenshot(args.shot) { std.sys.Stdio.eprintln("ERROR: cannot save ${args.shot}") }
+    if args.spin > 0 && frames.len() > 0 {
+        let n = frames.len()
+        frames.sort()
+        std.sys.Stdio.write_out("${stage.plate.w} x ${stage.plate.h} pixels, ${s.view.model.len()} atoms, $n frames: median ${ms(frames[n / 2])} ms, 95% ${ms(frames[n * 95 / 100])} ms\n")?
+    }
+    sh.close()
+    stage.close()
+    0
+}

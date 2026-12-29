@@ -1,0 +1,66 @@
+/// The files the program reads and writes for a view.
+namespace pdbv.app
+
+/// Writes a file and says so in the view's message.
+pub fn View.write(mut v: View, path: str, data: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
+    let ok = try {
+        std.sys.Fs.write_atomic(path, data)?
+        true
+    } catch { _ => false }
+    v.message = if ok { "Saved in $path" } else { "Can't write $path" }
+    if !ok { v.bell = true }
+    std.sys.Stdio.eprintln(v.message)
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.lstat(path)?
+        true
+    } catch { _ => false }
+}
+
+/// The file's name without its directory, up to the first dot.
+pub fn stem(path: str) -> str {
+    let start = try { path.rfind("/")? + 1 } catch { _ => 0 }
+    let name = path[start..path.len()].clone()
+    name[0..name.find(".") ?? name.len()].clone()
+}
+
+pub fn View.dump_range(mut v: View) needs { std.sys.Fs, std.sys.Stdio } {
+    if v.picked < 2 {
+        v.message = "Pick 2 atoms first"
+        v.bell = true
+        return
+    }
+    // Numbers that are taken, perhaps by an earlier run, are skipped.
+    let base = stem(v.file)
+    while exists("${base}_pdbv${v.dump}.pdb") { v.dump += 1 }
+    v.write("${base}_pdbv${v.dump}.pdb", std.bytes.of_str(v.range_records()))
+}
+
+pub fn View.save(mut v: View) needs { std.sys.Fs, std.sys.Stdio } {
+    v.write("${v.file}_pdbv", to_latin1(v.save_work()))
+}
+
+pub fn View.load(mut v: View) needs { std.sys.Fs } {
+    let path = "${v.file}_pdbv"
+    let data = std.sys.Fs.read(path) catch { _ => {
+        v.message = "Can't read $path"
+        v.bell = true
+        return
+    } }
+    if v.load_work(std.text.from_windows_1252(data)) {
+        v.message = "Loaded $path"
+    } else {
+        v.message = "$path is not a pdbv file"
+        v.bell = true
+    }
+}
+
+pub fn View.write_plot(mut v: View, plot: Plot) needs { std.sys.Fs, std.sys.Stdio } {
+    if plot == .Chi {
+        v.write("pdbv_chi12.dat", std.bytes.of_str(pdbv.plots.chi_report(v.model, v.chi.rows)))
+    } else {
+        v.write("pdbv_bfactor.dat", std.bytes.of_str(pdbv.plots.bfact_report(v.bfact.rows)))
+    }
+}

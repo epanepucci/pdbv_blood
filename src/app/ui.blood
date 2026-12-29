@@ -211,7 +211,7 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
     target.resolve()
 }
 
-priv fn draw_figure(mut m: pdbv.gfx.Mesh, d: Drawing) {
+pub fn draw_figure(mut m: pdbv.gfx.Mesh, d: Drawing) {
     let color = pdbv.chem.rgb(d.color)
     let x1 = d.x1.to_f32()
     let y1 = d.y1.to_f32()
@@ -589,12 +589,11 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, std.Unsafe, 
         }
         .TogglePlot(p) => a.toggle_plot(p),
         .DumpSphere => std.sys.Stdio.write_out(a.view.sphere_records())?,
-        .DumpRange => a.dump_range(),
-        .Save => a.write("${a.view.file}_pdbv", to_latin1(a.view.save_work())),
-        .Load => a.load(),
+        .DumpRange => a.view.dump_range(),
+        .Save => a.view.save(),
+        .Load => a.view.load(),
         .SaveImage => a.save_image(),
-        .PlotFile(.Chi) => a.write("pdbv_chi12.dat", std.bytes.of_str(pdbv.plots.chi_report(a.view.model, a.view.chi.rows))),
-        .PlotFile(_) => a.write("pdbv_bfactor.dat", std.bytes.of_str(pdbv.plots.bfact_report(a.view.bfact.rows))),
+        .PlotFile(p) => a.view.write_plot(p),
         _ => a.view.act(action),
     }
     if a.view.bell {
@@ -602,58 +601,6 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, std.Unsafe, 
         a.view.bell = false
     }
     a.dirty(true)
-}
-
-/// Writes a file and says so in the window.
-priv fn App.write(mut a: App, path: str, data: [u8]) needs { pdbv.win.C, std.sys.Fs, std.sys.Stdio } {
-    let ok = try {
-        std.sys.Fs.write_atomic(path, data)?
-        true
-    } catch { _ => false }
-    a.view.message = if ok { "Saved in $path" } else { "Can't write $path" }
-    if !ok { a.screen.bell() }
-    std.sys.Stdio.eprintln(a.view.message)
-}
-
-priv fn exists(path: str) -> bool needs { std.sys.Fs } {
-    try {
-        std.sys.Fs.lstat(path)?
-        true
-    } catch { _ => false }
-}
-
-/// The file's name without its directory, up to the first dot.
-pub fn stem(path: str) -> str {
-    let start = try { path.rfind("/")? + 1 } catch { _ => 0 }
-    let name = path[start..path.len()].clone()
-    name[0..name.find(".") ?? name.len()].clone()
-}
-
-priv fn App.dump_range(mut a: App) needs { pdbv.win.C, std.sys.Fs, std.sys.Stdio } {
-    if a.view.picked < 2 {
-        a.view.message = "Pick 2 atoms first"
-        a.view.bell = true
-        return
-    }
-    // Numbers that are taken, perhaps by an earlier run, are skipped.
-    let base = stem(a.view.file)
-    while exists("${base}_pdbv${a.view.dump}.pdb") { a.view.dump += 1 }
-    a.write("${base}_pdbv${a.view.dump}.pdb", std.bytes.of_str(a.view.range_records()))
-}
-
-priv fn App.load(mut a: App) needs { pdbv.win.C, std.sys.Fs } {
-    let path = "${a.view.file}_pdbv"
-    let data = std.sys.Fs.read(path) catch { _ => {
-        a.view.message = "Can't read $path"
-        a.view.bell = true
-        return
-    } }
-    if a.view.load_work(std.text.from_windows_1252(data)) {
-        a.view.message = "Loaded $path"
-    } else {
-        a.view.message = "$path is not a pdbv file"
-        a.view.bell = true
-    }
 }
 
 /// The main window as an SGI image, without the help.
@@ -665,7 +612,7 @@ priv fn App.save_image(mut a: App) needs { pdbv.win.C, std.Unsafe, std.sys.Fs, s
     a.view.help = help
     let t = a.screen.windows[i].target
     while exists("pdbv_${a.view.image}.rgb") { a.view.image += 1 }
-    a.write("pdbv_${a.view.image}.rgb", sgi_image(t.w.to_u64(), t.h.to_u64(), t.pixels()))
+    a.view.write("pdbv_${a.view.image}.rgb", sgi_image(t.w.to_u64(), t.h.to_u64(), t.pixels()))
     a.view.image += 1
 }
 

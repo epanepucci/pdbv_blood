@@ -63,7 +63,7 @@ priv fn start() -> u8 needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Env
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     provide { std.Unsafe } { provide { pdbv.win.C } {
-        if std.os.args().contains("--ui") { return provide { ui.WindowHost } { pdbv.proto.start()? } }
+        if std.os.args().contains("--ui") { return provide { ui.WindowHost } { pdbv.desk.start()? } }
         start()?
     } }
 }

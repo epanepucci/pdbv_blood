@@ -1,0 +1,68 @@
+namespace pdbv.desk
+
+test "a search needs every word" {
+    assert matches("show: side chains", "side sh") && matches("anything", "") && matches("a b", "b  a")
+    assert !matches("show: trace", "side sh")
+}
+
+test "folders and PDB files" {
+    assert parent("/data/x/a.pdb") == "/data/x" && parent("/a.pdb") == "/" && parent("/") == "/"
+    assert is_pdb("1ABC.PDB") && is_pdb("pdb1abc.ent") && !is_pdb("a.pdb_pdbv") && !is_pdb("pdb")
+}
+
+test "one letter for each residue" {
+    assert letter("TRP") == "W" && letter("MSE") == "M" && letter("HOH") == "·"
+}
+
+test "bright colours get darker on a light background, in the same hue" {
+    assert darker(0xff000000) == 0xff000000
+    let white = darker(0xffffffff)
+    assert white >> 24 == 255 && (white & 255) < 90 && (white & 255) == ((white >> 8) & 255)
+    let green = darker(0xff00ff00)
+    assert (green & 0xff00ff) == 0 && ((green >> 8) & 255) < 120
+}
+
+test "a B-factor plot fills its image and the others are square" {
+    let b = plot_area(.Bfact, 300, 200)
+    let r = plot_area(.Rama, 300, 200)
+    assert b.w == 300 && b.h == 200 && r.w == r.h && r.w == 200
+}
+
+priv fn sample() -> State {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str("ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00\nATOM      2  CA  ALA A   1       1.450   0.000   0.000  1.00 10.00\nATOM      3  CA  GLY A   2       4.450   2.000   0.000  1.00 20.00\n"))
+    let v = pdbv.app.View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    let s = State.new(move v)
+    s.w = 400.0
+    s.h = 400.0
+    s
+}
+
+test "going to a residue selects its C-alpha and glides there" {
+    let s = sample()
+    let _ = on(mut s, .Residue(2), ui.Cmds.new<Msg>())
+    assert s.view.picked == 1 && s.view.picks[0] == 2
+    assert s.tick(std.perf.now_ns())
+    assert !s.tick(std.perf.now_ns() + GLIDE_NS)
+    assert s.view.center.dist(s.view.at(2)) < 0.01
+}
+
+test "files wait for the main loop, and Escape closes the innermost thing" {
+    let s = sample()
+    let _ = on(mut s, .Do(.Save), ui.Cmds.new<Msg>())
+    assert s.todo.len() == 1
+    let _ = on(mut s, .Commands, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Query("gly 2"), ui.Cmds.new<Msg>())
+    assert s.modal == .Commands && s.found.len() == 1 && s.found[0].label == "Go to GLY 2A"
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.modal == .None
+}
+
+test "a plot opens and closes, and its image is given back" {
+    let s = sample()
+    let _ = on(mut s, .Do(.TogglePlot(.Chi)), ui.Cmds.new<Msg>())
+    assert s.has_plot(.Chi) && !s.has_plot(.Rama)
+    let _ = on(mut s, .Do(.TogglePlot(.Chi)), ui.Cmds.new<Msg>())
+    assert s.docks.len() == 0 && s.closed.len() == 1
+}

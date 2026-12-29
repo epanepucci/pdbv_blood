@@ -1,0 +1,180 @@
+/// The molecule and the plots, drawn off-screen with OpenGL and read back as images.
+namespace pdbv.desk
+
+/// An off-screen image of its own size.
+pub struct Plate { target: pdbv.win.Target, flipped: pdbv.win.Flipped, pub pixels: Vec<u8>, pub w: i32, pub h: i32 }
+
+pub fn Plate.new() -> Plate {
+    Plate { target: pdbv.win.Target.none(), flipped: pdbv.win.Flipped.none(), pixels: [], w: 0, h: 0 }
+}
+
+/// A ring around an atom.
+@derive(Copy)
+pub struct Ring { pub atom: u64, pub color: u32 }
+
+/// How an image is drawn: the pixels in a point, the colour behind, and whether that is light.
+@derive(Copy)
+pub struct Paper { pub scale: f32, pub background: u32, pub light: bool }
+
+pub struct Stage {
+    screen: pdbv.win.Screen
+    canvas: pdbv.win.Canvas
+    stored: Vec<pdbv.win.Stored>
+    pub plate: Plate
+    relay: pdbv.win.Relay
+    /// Whether the last drawing was on light paper, whose colours are darker.
+    light: bool
+    /// Whether to read images back one frame late instead of waiting for them.
+    pub late: bool
+    /// Whether the plate holds the image before the last one drawn.
+    pub behind: bool
+}
+
+pub fn Stage.open(samples: i32) -> Stage needs { pdbv.win.C, std.Unsafe } fails { pdbv.win.NoScreen, pdbv.win.BadShader } {
+    let screen = pdbv.win.Screen.open(false)?
+    screen.stay_hidden()
+    let canvas = pdbv.win.Canvas.new(samples)?
+    let stored: Vec<pdbv.win.Stored> = []
+    for _ in 0..pdbv.app.OBJ_COUNT { stored.push(pdbv.win.Stored.new()) }
+    Stage { screen, canvas, stored, plate: Plate.new(), relay: pdbv.win.Relay.new(), light: false, late: true, behind: false }
+}
+
+/// A colour made for a black background, dark enough to be seen on a light one.
+pub fn darker(rgb: u32) -> u32 {
+    let r = (rgb & 255).to_f32()
+    let g = ((rgb >> 8) & 255).to_f32()
+    let b = ((rgb >> 16) & 255).to_f32()
+    let brightness = (0.21 * r + 0.72 * g + 0.07 * b) / 255.0
+    if brightness <= 0.3 { return rgb }
+    let k = 0.3 / brightness
+    (rgb & 0xff000000) | (r * k).to_u32() | ((g * k).to_u32() << 8) | ((b * k).to_u32() << 16)
+}
+
+/// The mesh with its lines in darker colours.
+priv fn on_light(mesh: pdbv.gfx.Mesh) -> pdbv.gfx.Mesh {
+    let out = pdbv.gfx.Mesh.new()
+    out.verts = mesh.verts.clone()
+    out.runs = mesh.runs.clone()
+    for r in mesh.runs {
+        if !r.lines { continue }
+        for i in r.first..r.first + r.count { out.verts[i].color = darker(out.verts[i].color) }
+    }
+    out
+}
+
+priv fn Stage.once(mut s: Stage, mesh: pdbv.gfx.Mesh, pass: pdbv.win.Pass, light: bool) needs { pdbv.win.C } {
+    if light { s.canvas.draw_once(on_light(mesh), pass) } else { s.canvas.draw_once(mesh, pass) }
+}
+
+/// Draws the view, `w` by `h` pixels.
+pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Paper, rings: [Ring]) needs { pdbv.win.C, std.Unsafe } {
+    let scale = paper.scale
+    s.plate.w = w
+    s.plate.h = h
+    s.canvas.begin(mut s.plate.target, w, h, paper.background)
+    let target = s.plate.target
+    for k in 0..pdbv.app.OBJ_COUNT {
+        if v.objects[k].visible && (v.objects[k].stale || s.light != paper.light) {
+            if paper.light { s.stored[k].put(on_light(v.objects[k].shape.mesh)) } else { s.stored[k].put(v.objects[k].shape.mesh) }
+            v.objects[k].stale = false
+        } else if s.light != paper.light {
+            v.objects[k].stale = true
+        }
+    }
+    s.light = paper.light
+    let full = pdbv.gfx.Rect { x: 0, y: 0, w, h }
+    let area = pdbv.gfx.square_in(w, h)
+    // The view is a square in the middle; widen clip space so that the sides are used too.
+    let widen = pdbv.gfx.Mat.identity()
+    widen.m[0] = area.w.to_f32() / w.to_f32()
+    widen.m[5] = area.h.to_f32() / h.to_f32()
+    let width = std.num.max((v.width.to_f32() * scale).to_u32(), 1)
+    let flat = pdbv.win.Pass {
+        area: full, clip: full, width, fade: .None, depth: false
+        matrix: pdbv.gfx.Mat.ortho(0.0, w.to_f32() / scale, 0.0, h.to_f32() / scale, -1.0, 1.0)
+    }
+    let (lines, labels) = v.measures()
+    let font = s.canvas.font("sans-serif", 13.0 * scale)
+    let eyes: Vec<f32> = if v.stereo { [-1.0, 1.0] } else { [0.0] }
+    for eye in eyes {
+        let half = w / 2
+        let clip = if eye == 0.0 { full }
+            else if eye < 0.0 { pdbv.gfx.Rect { w: half, ..full } }
+            else { pdbv.gfx.Rect { x: half, w: w - half, ..full } }
+        let matrix = widen.mul(v.matrix(eye))
+        let fade: Option<u32> = if v.depth_cue { .Some(paper.background) } else { .None }
+        let pass = pdbv.win.Pass { area: full, clip, matrix, width, fade, depth: true }
+        for k in 0..pdbv.app.OBJ_COUNT { if v.objects[k].visible { s.canvas.draw(s.stored[k], pass) } }
+        s.once(lines, pass, paper.light)
+        let circles = pdbv.gfx.Mesh.new()
+        circles.pen(width, 0)
+        for r in rings {
+            let c = matrix.apply(v.at(r.atom))
+            if c.z.abs() > 1.0 { continue }
+            let p = full.to_pixels(c)
+            circles.ellipse(p.x / scale, p.y / scale, 7.0, 7.0, false, r.color)
+        }
+        s.canvas.draw_once(circles, pdbv.win.Pass { clip, ..flat })
+        for l in labels {
+            let c = matrix.apply(l.at)
+            if c.x.abs() > 1.0 || c.y.abs() > 1.0 || c.z.abs() > 1.0 { continue }
+            let p = full.to_pixels(c)
+            let color = if paper.light { darker(l.color) } else { l.color }
+            s.canvas.text(target, font, p.x + 9.0 * scale, p.y + 5.0 * scale, l.text, color, clip)
+        }
+    }
+    let figures = pdbv.gfx.Mesh.new()
+    for d in v.drawings { pdbv.app.draw_figure(mut figures, pdbv.app.Drawing { width: (d.width.to_f32() * scale).to_u32(), ..d }) }
+    s.once(figures, flat, paper.light)
+    if v.show_text {
+        for n in v.notes {
+            let f = s.canvas.font(n.font, n.size * scale)
+            let color = pdbv.chem.rgb(n.color)
+            s.canvas.text(target, f, n.x.to_f32() * scale, n.y.to_f32() * scale, n.text, if paper.light { darker(color) } else { color }, full)
+        }
+    }
+    s.plate.target.resolve()
+    s.plate.flipped.take(s.plate.target)
+    s.behind = false
+    if s.late { s.behind = s.relay.swap(s.plate.flipped, mut s.plate.pixels) } else { s.plate.flipped.read(mut s.plate.pixels) }
+}
+
+/// Where a plot is inside its image: the whole of it, or the largest square.
+pub fn plot_area(plot: pdbv.app.Plot, w: i32, h: i32) -> pdbv.gfx.Rect {
+    if plot == .Bfact { pdbv.gfx.Rect { x: 0, y: 0, w, h } } else { pdbv.gfx.square_in(w, h) }
+}
+
+pub fn picture(v: pdbv.app.View, plot: pdbv.app.Plot) -> pdbv.app.Picture {
+    match plot {
+        .Rama => pdbv.app.rama_picture(v),
+        .Chi => pdbv.app.chi_picture(v),
+        .Bfact => pdbv.app.bfact_picture(v),
+    }
+}
+
+/// Draws a plot into `plate`, `w` by `h` pixels.
+pub fn Stage.plot(mut s: Stage, mut plate: Plate, v: pdbv.app.View, plot: pdbv.app.Plot, w: i32, h: i32, paper: Paper) needs { pdbv.win.C, std.Unsafe } {
+    let p = picture(v, plot)
+    let area = plot_area(plot, w, h)
+    let full = pdbv.gfx.Rect { x: 0, y: 0, w, h }
+    plate.w = w
+    plate.h = h
+    s.canvas.begin(mut plate.target, w, h, paper.background)
+    let target = plate.target
+    let width = std.num.max(paper.scale.to_u32(), 1)
+    s.once(p.mesh, pdbv.win.Pass { area, clip: full, matrix: p.matrix, width, fade: .None, depth: false }, paper.light)
+    for t in p.texts {
+        // The dock has its own titles.
+        if t.size == 14.0 { continue }
+        let c = p.matrix.apply(pdbv.chem.v3(t.x, t.y, 0.0))
+        if c.x.abs() > 1.0 || c.y.abs() > 1.0 { continue }
+        let at = area.to_pixels(c)
+        let font = s.canvas.font("sans-serif", (if t.size == 0.0 { 9.0 } else { 12.0 }) * paper.scale)
+        s.canvas.text(target, font, at.x, at.y, t.text, if paper.light { darker(t.color) } else { t.color }, full)
+    }
+    plate.target.resolve()
+    plate.flipped.take(plate.target)
+    plate.flipped.read(mut plate.pixels)
+}
+
+pub fn Stage.close(mut s: Stage) needs { pdbv.win.C, std.Unsafe } { s.screen.close() }

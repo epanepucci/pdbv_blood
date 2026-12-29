@@ -1,0 +1,209 @@
+/// What the command palette and the menus of the new interface offer.
+namespace pdbv.desk
+
+/// A line of the palette.
+pub struct Choice { pub label: str, pub keys: str, pub on: bool, pub msg: Msg }
+
+priv fn command(label: str, keys: str, action: pdbv.app.Action) -> Choice {
+    Choice { label: label.clone(), keys: keys.clone(), on: false, msg: .Do(action) }
+}
+
+priv fn switch(label: str, keys: str, on: bool, action: pdbv.app.Action) -> Choice {
+    Choice { label: label.clone(), keys: keys.clone(), on, msg: .Do(action) }
+}
+
+/// The objects of the side panel, in the order of `pdbv.app.OBJ_CALPHA` and the ones after it.
+pub const OBJECTS: [str; 7] = ["C-alphas", "Backbone", "All atoms", "Sphere", "Residues", "Side chains", "Trace"]
+
+pub fn commands(s: State) -> Vec<Choice> {
+    let v: view pdbv.app.View = s.view
+    let out: Vec<Choice> = [
+        Choice { label: "Open file…", keys: "Ctrl O", on: false, msg: .Files }
+        command("Center on the selected atom", "C", .Center)
+        command("Center on the whole molecule", "Space", .ResetCenter)
+        command("Measure distance", "D", .Distance)
+        command("Measure angle", "V", .Angle)
+        command("Measure torsion", "T", .Torsion)
+        command("Show phi and psi", "P", .PhiPsi)
+        command("Show possible hydrogen bonds", "H", .HBonds)
+        command("Show neighbours", "O", .Neighbours)
+        command("Clear neighbours", "Ctrl H", .ClearNeighbours)
+        command("Join two atoms with a line", "L", .Line)
+        command("Undo", "U", .Undo)
+        command("Clear measurements", "W", .ClearMeasures)
+        command("Clear atom labels", "N", .ClearNames)
+        command("Erase the last label", "E", .EraseLabel)
+        switch("Measure distances automatically", "", v.auto_distance, .AutoDistance)
+        command("Show atoms around the selection", "A", .SphereAtoms)
+        command("Show residues around the selection", "Ctrl A", .SphereResidues)
+        command("Show side chains around the selection", "Shift A", .SphereSides)
+        command("Larger sphere", "→", .SphereRadius(1.0))
+        command("Smaller sphere", "←", .SphereRadius(-1.0))
+        command("Larger neighbour distance", "↑", .NeighbourRadius(0.2))
+        command("Smaller neighbour distance", "↓", .NeighbourRadius(-0.2))
+        command("Add the selected residue", "R", .AddResidue)
+        command("Remove the selected residue", "Ctrl R", .RemoveResidue)
+        command("Add the selected side chain", "S", .AddSide)
+        command("Remove the selected side chain", "Ctrl S", .RemoveSide)
+    ]
+    for i in 0..7 { out.push(switch("Show: ${OBJECTS[i]}", "F${i + 1}", v.objects[i + 1].visible, .Toggle(i.to_u32() + 1))) }
+    for i in 10..pdbv.app.OBJ_COUNT {
+        // Objects that only a saved file can bring.
+        if v.custom[i - 10].len() > 0 { out.push(switch("Show: object $i", "", v.objects[i].visible, .Toggle(i.to_u32()))) }
+    }
+    out.push(switch("Show: text", "F8", v.show_text, .ToggleText))
+    out.push(switch("Depth cue", "F9", v.depth_cue, .ToggleDepth))
+    out.push(switch("Stereo", "F12", v.stereo, .ToggleStereo))
+    out.push(command("Stereo: wider separation", "Ctrl ↑", .StereoGap(0.25)))
+    out.push(command("Stereo: narrower separation", "Ctrl ↓", .StereoGap(-0.25)))
+    out.push(command("Stereo: larger angle", "Ctrl →", .StereoAngle(0.5)))
+    out.push(command("Stereo: smaller angle", "Ctrl ←", .StereoAngle(-0.5)))
+    out.push(command("Full screen", "F11", .FullScreen))
+    out.push(Choice { label: if s.dark { "Light theme" } else { "Dark theme" }, keys: "", on: false, msg: .Theme })
+    out.push(command("Thicker lines", "+", .Width(1)))
+    out.push(command("Thinner lines", "-", .Width(-1)))
+    out.push(switch("Plot: Ramachandran", "", s.has_plot(.Rama), .TogglePlot(.Rama)))
+    out.push(switch("Plot: chi 1 and chi 2", "", s.has_plot(.Chi), .TogglePlot(.Chi)))
+    out.push(switch("Plot: B-factors", "", s.has_plot(.Bfact), .TogglePlot(.Bfact)))
+    for a in [(pdbv.app.Turn.Both, "both axes", "B"), (.X, "X only", "X"), (.Y, "Y only", "Y"), (.Z, "Z only", "Z")] {
+        out.push(switch("Rotate: ${a.1}", a.2, v.axis == a.0, .Rotate(a.0)))
+    }
+    out.push(command("Scan protein: choose this kind of residue", "", .Scan))
+    out.push(command("Scan protein: next", ".", .ScanStep(1)))
+    out.push(command("Scan protein: previous", ",", .ScanStep(-1)))
+    out.push(command("Draw a line", "1", .Draw(.Line, false)))
+    out.push(command("Draw a rectangle", "2", .Draw(.Box, false)))
+    out.push(command("Draw a filled rectangle", "Ctrl 2", .Draw(.Box, true)))
+    out.push(command("Draw a circle", "3", .Draw(.Circle, false)))
+    out.push(command("Draw a filled circle", "Ctrl 3", .Draw(.Circle, true)))
+    out.push(command("Add text…", "I", .InsertText))
+    if v.notes.len() > 0 {
+        out.push(command("Text: select the next", "Tab", .NextText))
+        out.push(command("Text: move", "Ctrl I", .EditText))
+        out.push(command("Text: delete", "", .DeleteText))
+        for i in 0..pdbv.app.SIZES.len() { out.push(command("Text: size ${pdbv.plots.fixed(pdbv.app.SIZES[i], 0, 0)}", "", .TextSize(i.to_u32()))) }
+        for i in 1..12u64 { out.push(command("Text: colour ${pdbv.chem.COLOR_NAMES[i]}", "", .TextColor(i.to_u32()))) }
+        for i in 0..pdbv.app.FONTS.len() { out.push(command("Text: font ${pdbv.app.FONTS[i]}", "", .TextFont(i.to_u32()))) }
+    }
+    for e in [("Whole molecule", pdbv.app.Edit.All), ("Add from At.1 to At.2", .Add), ("Undo last range", .Undo), ("Erase", .Erase)] {
+        out.push(command("C-alphas: ${e.0}", "", .Calphas(e.1)))
+        out.push(command("Backbone: ${e.0}", "", .Backbones(e.1)))
+        out.push(command("All atoms: ${e.0}", "", .Zones(e.1)))
+    }
+    out.push(command("Save image", "", .SaveImage))
+    out.push(command("Save work in ${v.file}_pdbv", "", .Save))
+    out.push(command("Load work from ${v.file}_pdbv", "", .Load))
+    out.push(command("Write the residues from At.1 to At.2 to a file", "", .DumpRange))
+    out.push(command("Write chi angles to a file", "", .PlotFile(.Chi)))
+    out.push(command("Write B-factors to a file", "", .PlotFile(.Bfact)))
+    out.push(command("Print the residues in the sphere", "", .DumpSphere))
+    out.push(command("Print the rotation matrix", "Enter", .PrintMatrix))
+    for i in 0..10u32 {
+        out.push(command("Remember this view as $i", "", .SaveView(i)))
+        if v.memories[i.to_u64()].used { out.push(command("Go to view $i", "", .RestoreView(i))) }
+    }
+    out.push(command("Quit", "Ctrl Q", .Quit))
+    out
+}
+
+/// Whether every word of `query` is in `text`. Both are in lower case.
+pub fn matches(text: str, query: str) -> bool {
+    for word in query.split(" ") { if word != "" && !text.contains(word) { return false } }
+    true
+}
+
+/// The most lines a search gives.
+const MOST: u64 = 200
+
+/// The commands and residues that fit what was typed.
+pub fn search(s: State, typed: str) -> Vec<Choice> {
+    let query = typed.lower()
+    let out: Vec<Choice> = []
+    if query.trim() != "" {
+        let m: view pdbv.chem.Model = s.view.model
+        for r in 1..m.residues() + 1 {
+            if out.len() >= 8 { break }
+            let (from, to) = m.span(r)
+            if from >= to { continue }
+            let name = "${m.atoms[from].resname} ${m.atoms[from].resid}"
+            let id = m.atoms[from].resid.lower()
+            // A name alone fits too many residues, so the number has to fit.
+            if id.starts_with(query.trim()) || (query.contains(" ") && name.lower().starts_with(query.trim())) {
+                out.push(Choice { label: "Go to $name", keys: "", on: false, msg: .Residue(r) })
+            }
+        }
+    }
+    for c in commands(s) {
+        if out.len() >= MOST { break }
+        if matches(c.label.lower(), query) { out.push(c.clone()) }
+    }
+    out
+}
+
+/// The folders and PDB files of `s.folder` that fit what was typed.
+pub fn search_files(s: State, typed: str) -> Vec<Choice> {
+    let query = typed.lower()
+    let out: Vec<Choice> = []
+    if query == "" && s.folder != "/" { out.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)) }) }
+    for f in s.files {
+        if out.len() >= MOST { break }
+        if !matches(f.0.lower(), query) { continue }
+        let path = if s.folder == "/" { "/${f.0}" } else { "${s.folder}/${f.0}" }
+        out.push(if f.1 {
+            Choice { label: "${f.0}/", keys: "folder", on: false, msg: .Folder(path) }
+        } else {
+            Choice { label: f.0.clone(), keys: "", on: false, msg: .Open(path) }
+        })
+    }
+    out
+}
+
+pub fn parent(path: str) -> str {
+    let cut = try { path.rfind("/")? } catch { _ => 0 }
+    if cut == 0 { "/" } else { path[0..cut].clone() }
+}
+
+/// Whether a file name looks like a PDB file's.
+pub fn is_pdb(name: str) -> bool {
+    let n = name.lower()
+    n.ends_with(".pdb") || n.ends_with(".ent")
+}
+
+priv fn entry(label: str, action: pdbv.app.Action) -> pdbv.app.Item {
+    pdbv.app.Item { label: label.clone(), action: .Some(action) }
+}
+
+/// The menu of the molecule. With an atom, it is about that one.
+pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
+    let out: Vec<pdbv.app.Item> = []
+    if on_atom {
+        out.push(entry("Center here", .Center))
+        out.push(entry("Show residue", .AddResidue))
+        out.push(entry("Show side chain", .AddSide))
+        out.push(entry("Show atoms around", .SphereAtoms))
+        out.push(entry("Neighbours", .Neighbours))
+        out.push(entry("Hydrogen bonds", .HBonds))
+        out.push(entry("Phi and psi", .PhiPsi))
+        if s.view.picked > 1 { out.push(entry("Distance to the last atom", .Distance)) }
+    } else {
+        out.push(entry("Center the molecule", .ResetCenter))
+        out.push(pdbv.app.Item { label: "Depth cue", action: .Some(.ToggleDepth), mark: if s.view.depth_cue { .On } else { .Off } })
+        out.push(pdbv.app.Item { label: "Stereo", action: .Some(.ToggleStereo), mark: if s.view.stereo { .On } else { .Off } })
+        out.push(entry("Clear measurements", .ClearMeasures))
+        out.push(entry("Clear labels", .ClearNames))
+        out.push(entry("Save image", .SaveImage))
+    }
+    out.push(entry("All commands…", .ToggleHelp))
+    out
+}
+
+/// The letter of a residue, or a dot for what isn't an amino acid.
+pub fn letter(resname: str) -> str {
+    match resname {
+        "ALA" => "A", "ARG" => "R", "ASN" => "N", "ASP" => "D", "CYS" => "C",
+        "GLN" => "Q", "GLU" => "E", "GLY" => "G", "HIS" => "H", "ILE" => "I",
+        "LEU" => "L", "LYS" => "K", "MET" | "MSE" => "M", "PHE" => "F", "PRO" => "P",
+        "SER" => "S", "THR" => "T", "TRP" => "W", "TYR" => "Y", "VAL" => "V",
+        _ => "·",
+    }
+}

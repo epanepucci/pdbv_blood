@@ -35,6 +35,20 @@ for the screen's refresh.
 Blood warns that Clang 23.1.6 can miscompile loops. Use Clang 23.1.8 or later, or name another
 one with `BLOOD_CC`.
 
+## The new interface
+
+`pdbv --ui FILE.pdb` runs the same program inside Blood's `ui` package. `--light` starts it in light colours.
+
+- The toolbar measures between the selected atoms, opens the plots and changes the colours. A button is dim until enough atoms are selected.
+- The panel on the left turns objects on and off, sets the slab and the line width, and describes the selected atoms.
+- The strip at the bottom is the sequence. Click a residue to go to it, and use the wheel to move along.
+- Plots open on the right. Click a point to select its atom, and use Options for the plot's menu.
+- Ctrl K searches all commands and the residues: type `718A` to go to one. Ctrl O opens a file.
+- A right click on an atom opens a menu for it. The mouse and the keys otherwise work as above, except that Escape only closes things and Ctrl Q quits.
+- "Save image" writes `pdbv_N.png`, twice as fine as the screen.
+
+The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xwayland. The interface needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib` when building. Without them the build works, but only the classic window opens.
+
 ## Files it writes
 
 - `<file>_pdbv`: saved work, next to the PDB file. The original program can read it, and the
@@ -48,7 +62,8 @@ one with `BLOOD_CC`.
 - `src/plots`: Ramachandran, chi and B-factor data
 - `src/gfx`: matrices and meshes
 - `src/win`: the C functions, windows and events, OpenGL, fonts
-- `src/app`: the viewer's state and actions, menus, saved files, the main loop
+- `src/app`: the viewer's state and actions, menus, saved files, the classic window
+- `src/desk`: the new interface
 
 ## Differences from the original
 
