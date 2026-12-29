@@ -59,6 +59,15 @@ G shows the protein as ribbons, and the new interface starts with them: flat ban
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
 
+## B-factor plot
+
+The plot shows the mean B-factor of each residue; its menu adds the side chains, C-alphas and backbone. Click a point to select the residue.
+
+- "Color by B-factor" colours the first line from blue (the lowest C-alpha of the structure) to red (the highest), as the ribbons do.
+- "Average at this resolution" shows the average of X-ray structures at the same resolution, and a band that holds half of them. The text above the plot says where this structure stands among them.
+
+The averages come from the 157,261 X-ray structures with protein in the Protein Data Bank that state their mean B-factor (December 2026). They are in `src/plots/typical.blood`: for example 21.9 Å² at 1.5 Å, 33.5 at 2.0, 48.9 at 2.5 and 68.3 at 3.0. These means are over all atoms, water and ligands included. No average is shown for other methods, or beyond 4.65 Å.
+
 ## The new interface
 
 `pdbv --ui FILE.pdb` runs the same program inside Blood's `ui` package. `--light` starts it in light colours.

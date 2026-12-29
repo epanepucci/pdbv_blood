@@ -29,6 +29,8 @@ pub struct Model {
     /// What the file says about the experiment, empty where it doesn't. The first file counts.
     pub entry: str
     pub method: str
+    /// The resolution in Å.
+    pub resolution: Option<f32>
     pub cell: Option<UnitCell>
     pub group: str
     /// How the file turns positions into fractions of the cell: rows of three factors and a shift.
@@ -38,7 +40,7 @@ pub struct Model {
 pub struct BadFile { pub reason: str }
 
 pub fn Model.new() -> Model {
-    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", method: "", cell: .None, group: "", frac: .None }
+    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", method: "", resolution: .None, cell: .None, group: "", frac: .None }
 }
 pub fn Model.len(m: Model) -> u64 { m.atoms.len() }
 pub fn Model.residues(m: Model) -> u64 { m.first.len() - 1 }
@@ -178,6 +180,14 @@ priv fn Model.read_header(mut m: Model, line: [u8], record: str) {
     match record {
         "HEADER" => if m.entry == "" { m.entry = columns(line, 62, 66) }
         "EXPDTA" => if m.method == "" { m.method = columns(line, 10, 79) }
+        "REMARK" => if m.resolution is .None {
+            let text = columns(line, 7, 80)
+            // `2 RESOLUTION.    1.50 ANGSTROMS.`, or what refinement programs write.
+            let value = if text.starts_with("2 RESOLUTION.") { columns(line, 22, 31) }
+                else if text.starts_with("3") && text.contains("RESOLUTION RANGE HIGH") { text[(text.find(":") ?? 0) + 1..text.len()].trim() }
+                else { "" }
+            m.resolution = resolution_of(std.num.parse_f32(value) ?? 0.0)
+        }
         "CRYST1" => if m.cell is .None {
             let n = [std.num.parse_f32(columns(line, c.0, c.1)) ?? 0.0 for c in [(6u64, 15u64), (15, 24), (24, 33), (33, 40), (40, 47), (47, 54)]]
             let u = UnitCell { a: n[0], b: n[1], c: n[2], alpha: n[3], beta: n[4], gamma: n[5] }
@@ -196,9 +206,33 @@ priv fn Model.read_header(mut m: Model, line: [u8], record: str) {
     }
 }
 
+priv fn resolution_of(x: f32) -> Option<f32> { if x > 0.1 && x < 100.0 { .Some(x) } else { .None } }
+
+/// Whether this is a crystal structure from X-rays, as far as the file says.
+pub fn Model.xray(m: Model) -> bool { m.method == "" || m.method.upper().contains("X-RAY") }
+
+/// The mean B-factor of all atoms.
+pub fn Model.mean_bfact(m: Model) -> f32 {
+    let sum: f64 = 0.0
+    for a in m.atoms { sum += a.bfact.to_f64() }
+    if m.len() == 0 { 0.0 } else { (sum / m.len().to_f64()).to_f32() }
+}
+
+/// The lowest and highest B-factor of the C-alphas, between which colours go from blue to red.
+pub fn Model.bfact_range(m: Model) -> (f32, f32) {
+    let low: f32 = std.f32.INFINITY
+    let high: f32 = -std.f32.INFINITY
+    for a in m.atoms {
+        if a.kind != ATOM_CA { continue }
+        low = std.f32.min(low, a.bfact)
+        high = std.f32.max(high, a.bfact)
+    }
+    if low > high { (0.0, 1.0) } else { (low, high) }
+}
+
 /// The columns of an mmCIF file that a model needs. The `auth` names are the ones that PDB files
 /// and papers use; the `label` ones stand in for them.
-const ATOM_TAGS: [str; 38] = [
+const ATOM_TAGS: [str; 39] = [
     "_atom_site.group_pdb", "_atom_site.type_symbol", "_atom_site.label_alt_id",
     "_atom_site.auth_atom_id", "_atom_site.label_atom_id",
     "_atom_site.auth_comp_id", "_atom_site.label_comp_id",
@@ -213,6 +247,7 @@ const ATOM_TAGS: [str; 38] = [
     "_atom_sites.fract_transf_matrix[1][1]", "_atom_sites.fract_transf_matrix[1][2]", "_atom_sites.fract_transf_matrix[1][3]", "_atom_sites.fract_transf_vector[1]",
     "_atom_sites.fract_transf_matrix[2][1]", "_atom_sites.fract_transf_matrix[2][2]", "_atom_sites.fract_transf_matrix[2][3]", "_atom_sites.fract_transf_vector[2]",
     "_atom_sites.fract_transf_matrix[3][1]", "_atom_sites.fract_transf_matrix[3][2]", "_atom_sites.fract_transf_matrix[3][3]", "_atom_sites.fract_transf_vector[3]",
+    "_refine.ls_d_res_high",
 ]
 
 /// Adds the atoms of an mmCIF file, with the same choices as for a PDB file.
@@ -222,6 +257,7 @@ pub fn Model.add_cif(mut m: Model, data: [u8]) {
         m.entry = c.text(data, 17, 0)
         m.method = c.text(data, 18, 0)
         m.cell = c.unit_cell(data, 19)
+        m.resolution = resolution_of(c.number(data, 38, 0) ?? 0.0)
         m.group = c.text(data, 25, 0)
         if c.columns[26].len() > 0 {
             let all: [f32; 12] = [0.0; 12]

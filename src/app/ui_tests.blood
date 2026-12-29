@@ -46,6 +46,25 @@ test "plots hold what the view shows, and can be picked" {
     assert v.chi.rows[0].chi2 == pdbv.plots.NO_CHI2
     v.act(.ChiOnly(1))
     assert chi_picture(v).picks.len() == 0
-    assert bfact_picture(v).picks.len() == 5
+    assert bfact_picture(v, Sheet { w: 400.0, h: 300.0, background: 0 }).picks.len() == 5
     assert v.bfact.rows[0].residue == 12.5 && v.bfact.rows[0].side == 14.5
+}
+
+/// Whether the B-factor plot of `v` has a text that starts like this.
+priv fn says(v: View, start: str) -> bool {
+    for t in bfact_picture(v, Sheet { w: 400.0, h: 300.0, background: 0 }).texts { if t.text.starts_with(start) { return true } }
+    false
+}
+
+test "the B-factor plot shows the average only when it applies" {
+    let v = sample(5)
+    assert says(v, "No average: the file doesn't say")
+    v.model.resolution = .Some(1.5)
+    assert says(v, "Average of X-ray structures at 1.50 Å: 21.9") && says(v, "Half of those")
+    v.act(.Curve(.Average))
+    assert !says(v, "Average") && !says(v, "No average")
+    v.act(.Curve(.Average))
+    v.model.method = "ELECTRON MICROSCOPY"
+    assert says(v, "No average: this is not an X-ray")
+    for x in [(0.5f32, 1.0f32), (3.0, 5.0), (24.0, 50.0), (51.0, 100.0)] { assert round_step(x.0) == x.1 }
 }

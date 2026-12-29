@@ -35,6 +35,11 @@ priv fn ramp(stops: [u32], t: f32) -> u32 {
     mix(stops[i], stops[i + 1], at - i.to_f32())
 }
 
+/// The colour of a B-factor: blue at the low end of `range`, red at the high end.
+pub fn bfact_color(b: f32, range: (f32, f32)) -> u32 {
+    ramp([0xe07a3c, 0xe6e6e6, 0x3c3cdc], (b - range.0) / std.f32.max(range.1 - range.0, 0.01))
+}
+
 /// One residue of a ribbon.
 @derive(Copy)
 struct Knot { at: V3, side: V3, fold: Fold, color: u32 }
@@ -167,12 +172,7 @@ priv fn any_across(along: V3) -> V3 {
 pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring) {
     let calphas: Vec<u64> = [i for i in 0..m.len() if m.atoms[i].kind == ATOM_CA]
     if calphas.len() == 0 { return }
-    let low = m.atoms[calphas[0]].bfact
-    let high = low
-    for i in calphas {
-        low = std.f32.min(low, m.atoms[i].bfact)
-        high = std.f32.max(high, m.atoms[i].bfact)
-    }
+    let range = m.bfact_range()
     // Where each residue is in its chain, and how long that is, for the rainbow.
     let chains: Vec<str> = []
     let from: u64 = 0
@@ -199,7 +199,7 @@ pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring) 
                     },
                     .Chain => CHAIN_COLORS[number % 8],
                     .Rainbow => ramp([0xe06a3c, 0xc8b440, 0x5cc06c, 0x3db8f2, 0x4a4ae6], (x - from).to_f32() / std.num.max(end - from - 1, 1).to_f32()),
-                    .Bfactor => ramp([0xe07a3c, 0xe6e6e6, 0x3c3cdc], (a.bfact - low) / std.f32.max(high - low, 0.01)),
+                    .Bfactor => bfact_color(a.bfact, range),
                 }
                 knots.push(Knot { at: a.at, side: v3(0.0, 0.0, 0.0), fold: folds[a.resnum], color })
             }

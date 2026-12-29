@@ -145,17 +145,18 @@ pub fn plot_area(plot: pdbv.app.Plot, w: i32, h: i32) -> pdbv.gfx.Rect {
     if plot == .Bfact { pdbv.gfx.Rect { x: 0, y: 0, w, h } } else { pdbv.gfx.square_in(w, h) }
 }
 
-pub fn picture(v: pdbv.app.View, plot: pdbv.app.Plot) -> pdbv.app.Picture {
+/// What a plot shows. `sheet` is its size in points.
+pub fn picture(v: pdbv.app.View, plot: pdbv.app.Plot, sheet: pdbv.app.Sheet) -> pdbv.app.Picture {
     match plot {
         .Rama => pdbv.app.rama_picture(v),
         .Chi => pdbv.app.chi_picture(v),
-        .Bfact => pdbv.app.bfact_picture(v),
+        .Bfact => pdbv.app.bfact_picture(v, sheet),
     }
 }
 
 /// Draws a plot into `plate`, `w` by `h` pixels.
 pub fn Stage.plot(mut s: Stage, mut plate: Plate, v: pdbv.app.View, plot: pdbv.app.Plot, w: i32, h: i32, paper: Paper) needs { pdbv.win.C, std.Unsafe } {
-    let p = picture(v, plot)
+    let p = picture(v, plot, pdbv.app.Sheet { w: w.to_f32() / paper.scale, h: h.to_f32() / paper.scale, background: paper.background, scale: paper.scale })
     let area = plot_area(plot, w, h)
     let full = pdbv.gfx.Rect { x: 0, y: 0, w, h }
     plate.w = w
@@ -163,15 +164,16 @@ pub fn Stage.plot(mut s: Stage, mut plate: Plate, v: pdbv.app.View, plot: pdbv.a
     s.canvas.begin(mut plate.target, w, h, paper.background)
     let target = plate.target
     let width = std.num.max(paper.scale.to_u32(), 1)
-    s.once(p.mesh, pdbv.win.Pass { area, clip: full, matrix: p.matrix, width, fade: .None, depth: false }, paper.light)
+    // The B-factor plot has its own colours for light paper.
+    s.once(p.mesh, pdbv.win.Pass { area, clip: full, matrix: p.matrix, width, fade: .None, depth: false }, paper.light && plot != .Bfact)
     for t in p.texts {
         // The dock has its own titles.
         if t.size == 14.0 { continue }
         let c = p.matrix.apply(pdbv.chem.v3(t.x, t.y, 0.0))
         if c.x.abs() > 1.0 || c.y.abs() > 1.0 { continue }
         let at = area.to_pixels(c)
-        let font = s.canvas.font("sans-serif", (if t.size == 0.0 { 9.0 } else { 12.0 }) * paper.scale)
-        s.canvas.text(target, font, at.x, at.y, t.text, if paper.light { darker(t.color) } else { t.color }, full)
+        let font = s.canvas.font("sans-serif", (if t.size == 0.0 { 9.0 } else if t.size == pdbv.app.LABEL { 11.0 } else { 12.0 }) * paper.scale)
+        s.canvas.text(target, font, at.x - t.align * s.canvas.fonts[font].width(t.text), at.y, t.text, if paper.light { darker(t.color) } else { t.color }, full)
     }
     plate.target.resolve()
     plate.flipped.take(plate.target)

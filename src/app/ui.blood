@@ -162,11 +162,15 @@ priv fn App.draw_window(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
             a.draw_picture(i, p)
         }
         .Bfact => {
-            let p = bfact_picture(a.view)
+            let p = bfact_picture(a.view, a.sheet(i))
             a.draw_picture(i, p)
         }
         .Menu => (),
     }
+}
+
+priv fn App.sheet(a: App, i: u64) -> Sheet {
+    Sheet { w: a.screen.windows[i].w.to_f32(), h: a.screen.windows[i].h.to_f32(), background: pdbv.chem.rgb(a.view.background), title: true }
 }
 
 /// The part of a window its contents are scaled to.
@@ -319,8 +323,10 @@ priv fn App.draw_picture(mut a: App, i: u64, p: Picture) needs { pdbv.win.C, std
         let c = p.matrix.apply(pdbv.chem.v3(t.x, t.y, 0.0))
         if c.x.abs() > 1.0 || c.y.abs() > 1.0 { continue }
         let at = area.to_pixels(c)
-        let font = if t.size == 0.0 { a.canvas.font("monospace", SMALL) } else { a.canvas.font("Times-Roman", t.size) }
-        a.canvas.text(target, font, at.x, at.y, t.text, t.color, full)
+        let font = if t.size == 0.0 { a.canvas.font("monospace", SMALL) }
+            else if t.size == LABEL { a.canvas.font("sans-serif", 11.0) }
+            else { a.canvas.font("Times-Roman", t.size) }
+        a.canvas.text(target, font, at.x - t.align * a.canvas.fonts[font].width(t.text), at.y, t.text, t.color, full)
     }
     target.resolve()
 }
@@ -504,7 +510,7 @@ priv fn App.pick(mut a: App, window: u64) needs { pdbv.win.C } {
             a.picked(hit, a.view.chi.monitor)
         }
         .Bfact => {
-            let hit = bfact_picture(a.view).atom_at(x, y, area)
+            let hit = bfact_picture(a.view, a.sheet(i)).atom_at(x, y, area)
             a.picked(hit, false)
         }
         _ => {
@@ -641,7 +647,7 @@ priv fn App.toggle_plot(mut a: App, plot: Plot) needs { pdbv.win.C, std.Unsafe }
     let _ = match plot {
         .Rama => a.screen.add(.Rama, "Ramachandran Plot", 0, 0, 480, 480),
         .Chi => a.screen.add(.Chi, "Chi 1 versus Chi 2", 0, 0, 480, 480),
-        .Bfact => a.screen.add(.Bfact, "B-factor plot", 0, 0, 760, 380),
+        .Bfact => a.screen.add(.Bfact, "B-factor plot", 0, 0, 860, 460),
     }
 }
 

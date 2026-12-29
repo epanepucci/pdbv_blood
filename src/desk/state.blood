@@ -418,7 +418,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             } else {
                 let w = s.docks[i].w
                 let h = s.docks[i].h
-                let hit = picture(s.view, plot).atom_at(x, h - y, plot_area(plot, w.to_i32(), h.to_i32()))
+                let hit = picture(s.view, plot, pdbv.app.Sheet { w, h, background: 0 }).atom_at(x, h - y, plot_area(plot, w.to_i32(), h.to_i32()))
                 let monitor = match plot {
                     .Rama => s.view.rama.monitor,
                     .Chi => s.view.chi.monitor,

@@ -152,22 +152,6 @@ pub fn all_bfact(m: pdbv.chem.Model) -> Vec<Bfact> {
     out
 }
 
-/// The B-factor plot's limits: left, right, bottom, top.
-pub fn bfact_limits(rows: [Bfact], m: pdbv.chem.Model) -> (f32, f32, f32, f32) {
-    let lo: f32 = 1000.0
-    let hi: f32 = -1000.0
-    for a in m.atoms {
-        if a.het { continue }
-        lo = std.f32.min(lo, a.bfact)
-        hi = std.f32.max(hi, a.bfact)
-    }
-    if rows.len() == 0 || lo > hi { return (-10.0, 100.0, -5.0, 100.0) }
-    let bottom = (lo - 5.1).round_ties_even()
-    let top = (hi * 1.2).round_ties_even()
-    let last = rows[rows.len() - 1].resnum.to_f32()
-    (-10.0, (last * 1.2).round_ties_even(), bottom, if top > bottom { top } else { bottom + 1.0 })
-}
-
 pub fn bfact_report(rows: [Bfact]) -> str {
     let out = std.text.Builder.from_str("res    c-alpha backbone sidechai  residue  res_type\n")
     for b in rows {

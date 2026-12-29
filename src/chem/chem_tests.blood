@@ -119,3 +119,12 @@ test "side chains leave out the main chain" {
     assert s.mesh.verts.len() == 2
     assert s.picks.len() == 2
 }
+
+test "the resolution and the method" {
+    let m = Model.new()
+    m.add(std.bytes.of_str("EXPDTA    X-RAY DIFFRACTION\nREMARK   2\nREMARK   2 RESOLUTION.    1.50 ANGSTROMS.\nREMARK   3   RESOLUTION RANGE HIGH (ANGSTROMS) : 1.70\nATOM      1  CA  GLY A   1       1.000   2.000   3.000  1.00 10.00           C\n"))?
+    assert m.resolution == .Some(1.5) && m.xray() && m.mean_bfact() == 10.0
+    let n = Model.new()
+    n.add(std.bytes.of_str("EXPDTA    SOLUTION NMR\nREMARK   2 RESOLUTION. NOT APPLICABLE.\nATOM      1  CA  GLY A   1       1.000   2.000   3.000  1.00  0.00           C\n"))?
+    assert n.resolution is .None && !n.xray()
+}

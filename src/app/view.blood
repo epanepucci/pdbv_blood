@@ -103,11 +103,17 @@ pub struct ChiPlot {
 
 pub struct BfactPlot {
     pub rows: Vec<pdbv.plots.Bfact>
-    pub limits: (f32, f32, f32, f32)
+    /// The mean B-factor of all atoms, and the range of the colours.
+    pub mean: f32
+    pub range: (f32, f32)
     pub residue: bool = true
     pub side: bool = false
     pub calpha: bool = false
     pub backbone: bool = false
+    /// Colours the first curve by its height, as the ribbon does.
+    pub colored: bool = true
+    /// Shows what is usual at the resolution.
+    pub average: bool = true
 }
 
 pub struct View {
@@ -195,11 +201,11 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
     let zero = pdbv.chem.v3(0.0, 0.0, 0.0)
     let home = model.center()
     let bfact = pdbv.plots.all_bfact(model)
-    let limits = pdbv.plots.bfact_limits(bfact, model)
+    let bfact_plot = BfactPlot { rows: bfact, mean: model.mean_bfact(), range: model.bfact_range() }
     View {
         rama: RamaPlot { rows: pdbv.plots.all_rama(model) }
         chi: ChiPlot { rows: pdbv.plots.all_chi(model) }
-        bfact: BfactPlot { rows: bfact, limits }
+        bfact: bfact_plot
         model
         file: file.clone()
         objects: Vec.from_fn(OBJ_COUNT) { _ => Object { shape: pdbv.chem.Shape.new(), visible: false, stale: false } }
@@ -722,6 +728,8 @@ pub fn View.act(mut v: View, action: Action) {
             .Side => v.bfact.side = !v.bfact.side,
             .Calpha => v.bfact.calpha = !v.bfact.calpha,
             .Backbone => v.bfact.backbone = !v.bfact.backbone,
+            .Colored => v.bfact.colored = !v.bfact.colored,
+            .Average => v.bfact.average = !v.bfact.average,
         },
         _ => (),
     }

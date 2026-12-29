@@ -82,6 +82,10 @@ pub fn commands(s: State) -> Vec<Choice> {
     out.push(switch("Plot: Ramachandran", "", s.has_plot(.Rama), .TogglePlot(.Rama)))
     out.push(switch("Plot: chi 1 and chi 2", "", s.has_plot(.Chi), .TogglePlot(.Chi)))
     out.push(switch("Plot: B-factors", "", s.has_plot(.Bfact), .TogglePlot(.Bfact)))
+    if s.has_plot(.Bfact) {
+        out.push(switch("B-factor plot: color the line", "", s.view.bfact.colored, .Curve(.Colored)))
+        out.push(switch("B-factor plot: average at this resolution", "", s.view.bfact.average, .Curve(.Average)))
+    }
     for a in [(pdbv.app.Turn.Both, "both axes", "B"), (.X, "X only", "X"), (.Y, "Y only", "Y"), (.Z, "Z only", "Z")] {
         out.push(switch("Rotate: ${a.1}", a.2, v.axis == a.0, .Rotate(a.0)))
     }

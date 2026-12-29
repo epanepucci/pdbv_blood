@@ -1,0 +1,23 @@
+namespace pdbv.plots
+
+test "what is typical at a resolution" {
+    // Between the rows for 1.5 and 1.6 Å.
+    let t = typical(1.55) ?? fail std.NotFound {}
+    assert (t.mean - 22.85).abs() < 0.02 && (t.parts[2] - 22.15).abs() < 0.02
+    assert typical(0.48) is .Some(_) && typical(4.6) is .Some(_)
+    assert typical(0.0) is .None && typical(12.0) is .None && typical(std.f32.NAN) is .None
+    for i in 0..TYPICAL.len() {
+        let row = TYPICAL[i]
+        for k in 1..5 { assert row.parts[k - 1] < row.parts[k] }
+        assert row.parts[1] < row.mean && row.mean < row.parts[3]
+        if i > 0 { assert TYPICAL[i - 1].resolution < row.resolution }
+    }
+}
+
+test "where a structure stands" {
+    let t = typical(1.5) ?? fail std.NotFound {}
+    assert t.standing(36.5) == "higher than over 90% of structures"
+    assert t.standing(5.0) == "lower than over 90% of structures"
+    assert t.standing(26.0) == "higher than 75% of structures"
+    assert t.standing(16.9) == "lower than 75% of structures"
+}

@@ -147,6 +147,8 @@ pub fn plot_menu(v: View, plot: Plot) -> Vec<Item> {
             check("SideChain", v.bfact.side, .Curve(.Side)),
             check("C alphas", v.bfact.calpha, .Curve(.Calpha)),
             check("Backbone", v.bfact.backbone, .Curve(.Backbone)),
+            check("Color by B-factor", v.bfact.colored, .Curve(.Colored)),
+            check("Average at this resolution", v.bfact.average, .Curve(.Average)),
             item("To file", .PlotFile(.Bfact)),
             item("Dismiss", .TogglePlot(.Bfact)),
         ],

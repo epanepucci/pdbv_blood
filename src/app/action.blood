@@ -18,7 +18,7 @@ pub enum Figure { Line, Box, Circle }
 pub enum RamaOption { Procheck, Theory, Connect, Axis, Monitor }
 
 @derive(Copy, Eq)
-pub enum Curve { Residue, Side, Calpha, Backbone }
+pub enum Curve { Residue, Side, Calpha, Backbone, Colored, Average }
 
 @derive(Copy, Eq)
 pub enum Action {

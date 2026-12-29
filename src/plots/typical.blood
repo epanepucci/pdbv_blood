@@ -1,0 +1,71 @@
+/// How large B-factors usually are. They grow as the resolution gets worse, so a structure can only
+/// be compared with others of the same resolution.
+namespace pdbv.plots
+
+/// The mean B-factors of crystal structures at one resolution, in Å²: their average, and the
+/// values that 10, 25, 50, 75 and 90 % of them are below.
+@derive(Copy)
+pub struct Typical { pub resolution: f32, pub mean: f32, pub parts: [f32; 5] }
+
+const PERCENT: [f32; 5] = [10.0, 25.0, 50.0, 75.0, 90.0]
+
+/// Counted from the 157,261 X-ray structures with protein in the Protein Data Bank whose files say
+/// their mean B-factor (`_refine.B_iso_mean`, which is over all atoms), in December 2026.
+pub const TYPICAL: [Typical; 30] = [
+    Typical { resolution: 0.9, mean: 11.2, parts: [5.9, 8.7, 11.2, 13.7, 16.1] },
+    Typical { resolution: 1.0, mean: 15.7, parts: [9.9, 12.5, 16.8, 18.8, 20.0] },
+    Typical { resolution: 1.1, mean: 15.4, parts: [10.3, 12.7, 15.3, 18.1, 20.6] },
+    Typical { resolution: 1.2, mean: 16.8, parts: [11.4, 13.6, 16.5, 19.5, 22.6] },
+    Typical { resolution: 1.3, mean: 18.2, parts: [12.2, 14.7, 17.8, 21.3, 24.9] },
+    Typical { resolution: 1.4, mean: 20.2, parts: [13.2, 16.2, 19.5, 23.8, 27.9] },
+    Typical { resolution: 1.5, mean: 21.9, parts: [13.6, 16.9, 21.2, 26.0, 31.0] },
+    Typical { resolution: 1.6, mean: 23.8, parts: [14.7, 18.3, 23.1, 28.4, 33.9] },
+    Typical { resolution: 1.7, mean: 26.0, parts: [16.0, 19.9, 25.0, 31.3, 37.3] },
+    Typical { resolution: 1.8, mean: 27.9, parts: [16.8, 21.2, 26.9, 33.4, 40.3] },
+    Typical { resolution: 1.9, mean: 30.8, parts: [18.5, 23.3, 29.5, 37.1, 44.8] },
+    Typical { resolution: 2.0, mean: 33.5, parts: [19.5, 25.2, 32.2, 40.4, 48.8] },
+    Typical { resolution: 2.1, mean: 37.7, parts: [22.0, 28.2, 36.4, 45.8, 55.2] },
+    Typical { resolution: 2.2, mean: 40.5, parts: [22.9, 30.1, 39.0, 49.2, 60.0] },
+    Typical { resolution: 2.3, mean: 43.2, parts: [24.2, 32.0, 41.8, 52.6, 63.9] },
+    Typical { resolution: 2.4, mean: 47.2, parts: [26.6, 35.0, 45.6, 57.8, 69.2] },
+    Typical { resolution: 2.5, mean: 48.9, parts: [26.8, 35.8, 46.9, 60.5, 73.6] },
+    Typical { resolution: 2.6, mean: 53.5, parts: [29.5, 39.4, 51.7, 65.2, 79.8] },
+    Typical { resolution: 2.7, mean: 55.8, parts: [29.7, 40.8, 54.0, 69.0, 84.1] },
+    Typical { resolution: 2.8, mean: 59.3, parts: [30.7, 42.1, 57.8, 73.9, 90.1] },
+    Typical { resolution: 2.9, mean: 64.2, parts: [33.4, 47.3, 62.1, 79.4, 97.5] },
+    Typical { resolution: 3.0, mean: 68.3, parts: [32.8, 48.3, 65.9, 86.9, 106.1] },
+    Typical { resolution: 3.1, mean: 78.2, parts: [42.2, 58.3, 75.5, 96.5, 116.9] },
+    Typical { resolution: 3.2, mean: 82.5, parts: [41.5, 57.5, 80.4, 103.9, 127.6] },
+    Typical { resolution: 3.3, mean: 92.5, parts: [45.9, 65.4, 89.3, 117.4, 143.1] },
+    Typical { resolution: 3.4, mean: 101.2, parts: [49.4, 71.1, 98.6, 127.6, 155.5] },
+    Typical { resolution: 3.5, mean: 101.7, parts: [41.7, 65.9, 99.3, 131.8, 167.2] },
+    Typical { resolution: 3.7, mean: 123.6, parts: [59.9, 86.2, 121.5, 157.8, 189.8] },
+    Typical { resolution: 4.0, mean: 149.9, parts: [62.2, 101.8, 147.5, 196.4, 242.8] },
+    Typical { resolution: 4.4, mean: 194.8, parts: [90.3, 140.2, 198.2, 252.8, 282.6] },
+]
+
+/// What is typical at a resolution in Å. Nothing where there are too few structures to say.
+pub fn typical(resolution: f32) -> Option<Typical> {
+    if !(resolution > 0.4) || resolution > 4.65 { return .None }
+    let last = TYPICAL.len() - 1
+    if resolution <= TYPICAL[0].resolution { return .Some(Typical { resolution, ..TYPICAL[0] }) }
+    if resolution >= TYPICAL[last].resolution { return .Some(Typical { resolution, ..TYPICAL[last] }) }
+    let i: u64 = 0
+    while TYPICAL[i + 1].resolution < resolution { i += 1 }
+    let a = TYPICAL[i]
+    let b = TYPICAL[i + 1]
+    let t = (resolution - a.resolution) / (b.resolution - a.resolution)
+    let out = Typical { resolution, mean: a.mean + (b.mean - a.mean) * t, parts: a.parts }
+    for k in 0..5 { out.parts[k] = a.parts[k] + (b.parts[k] - a.parts[k]) * t }
+    .Some(out)
+}
+
+/// Where a structure with this mean B-factor stands among the others, in words.
+pub fn Typical.standing(t: Typical, mean: f32) -> str {
+    if mean > t.parts[4] { return "higher than over 90% of structures" }
+    if mean < t.parts[0] { return "lower than over 90% of structures" }
+    let k: u64 = 0
+    while k < 3 && t.parts[k + 1] < mean { k += 1 }
+    let below = PERCENT[k] + (PERCENT[k + 1] - PERCENT[k]) * (mean - t.parts[k]) / (t.parts[k + 1] - t.parts[k])
+    if below >= 50.0 { "higher than ${fixed(below, 0, 0)}% of structures" } else { "lower than ${fixed(100.0 - below, 0, 0)}% of structures" }
+}

@@ -1,8 +1,16 @@
 /// What the plot windows show.
 namespace pdbv.app
 
-/// Text at a point of a plot. `size` 0 is the fixed-width font.
-pub struct PlotText { pub x: f32, pub y: f32, pub text: str, pub size: f32, pub color: u32 }
+/// Text at a point of a plot. `size` 0 is the fixed-width font, and `LABEL` a small plain one.
+/// `align` is the part of the text that goes left of the point.
+pub struct PlotText { pub x: f32, pub y: f32, pub text: str, pub size: f32, pub color: u32, pub align: f32 = 0.0 }
+
+pub const LABEL: f32 = 11.0
+
+/// The size of a plot in points, the colour behind it, whether it needs a title of its own, and
+/// the pixels in a point.
+@derive(Copy)
+pub struct Sheet { pub w: f32, pub h: f32, pub background: u32, pub title: bool = false, pub scale: f32 = 1.0 }
 
 pub struct Picture {
     pub mesh: pdbv.gfx.Mesh
@@ -124,32 +132,228 @@ pub fn chi_picture(v: View) -> Picture {
     p
 }
 
-priv fn curve(mut p: Picture, rows: [pdbv.plots.Bfact], color: u32, value: (pdbv.plots.Bfact) -> f32) {
+/// `a` with the part `t` of `b`.
+priv fn tint(a: u32, b: u32, t: f32) -> u32 {
+    let out: u32 = 0
+    for shift in [0u32, 8, 16] {
+        let x = ((a >> shift) & 255).to_f32()
+        let y = ((b >> shift) & 255).to_f32()
+        out |= (x + (y - x) * t).to_u32() << shift
+    }
+    out
+}
+
+/// The smallest of 1, 2, 5, 10, 20, 50 and so on that is at least `x`.
+pub fn round_step(x: f32) -> f32 {
+    let unit: f32 = 1.0
+    while unit * 10.0 < x { unit *= 10.0 }
+    for k in [1.0f32, 2.0, 5.0] { if unit * k >= x { return unit * k } }
+    unit * 10.0
+}
+
+/// How the B-factor plot places things, in points.
+@derive(Copy)
+struct Scale { left: f32, bottom: f32, right: f32, top: f32, count: f32, highest: f32 }
+
+priv fn Scale.x(s: Scale, i: u64) -> f32 { s.left + (i.to_f32() + 0.5) / s.count * (s.right - s.left) }
+priv fn Scale.y(s: Scale, b: f32) -> f32 { s.bottom + b / s.highest * (s.top - s.bottom) }
+
+/// Whether row `i` goes on where the row before it ends, without a break in the chain.
+priv fn joined(v: View, i: u64) -> bool {
+    if i == 0 { return false }
+    let a = v.bfact.rows[i - 1].pick
+    let b = v.bfact.rows[i].pick
+    v.model.atoms[a].chain == v.model.atoms[b].chain && v.at(a).dist(v.at(b)) < 4.5
+}
+
+/// The colour of a B-factor in a plot. On light paper the middle is a darker grey.
+priv fn bfact_ink(b: f32, range: (f32, f32), light: bool) -> u32 {
+    let c = pdbv.chem.bfact_color(b, range)
+    if !light { return c }
+    let t = std.f32.clamp((b - range.0) / std.f32.max(range.1 - range.0, 0.01), 0.0, 1.0)
+    tint(c, 0x606060, 1.0 - (t - 0.5).abs() * 2.0)
+}
+
+priv fn curve(mut p: Picture, v: View, s: Scale, color: u32, colored: bool, light: bool, value: (pdbv.plots.Bfact) -> f32) {
+    let rows: view Vec<pdbv.plots.Bfact> = v.bfact.rows
+    let last: Option<(f32, f32)> = .None
     for i in 0..rows.len() {
-        let x = rows[i].resnum.to_f32()
-        let y = value(rows[i])
-        p.picks.push((rows[i].pick, x, y))
-        if i > 0 {
-            p.mesh.line2(rows[i - 1].resnum.to_f32(), value(rows[i - 1]), x, y, pdbv.chem.rgb(color))
+        if !joined(v, i) { last = .None }
+        let b = value(rows[i])
+        // Glycines have no side chain.
+        if b < 0.0 { continue }
+        let x = s.x(i)
+        p.picks.push((rows[i].pick, x, s.y(b)))
+        if last is .Some(from) {
+            // Steep lines go through several colours.
+            let parts = if colored { std.f32.clamp(((b - from.1).abs() / s.highest * 40.0).ceil(), 1.0, 20.0).to_u64() } else { 1 }
+            for k in 0..parts {
+                let t = k.to_f32() / parts.to_f32()
+                let u = (k + 1).to_f32() / parts.to_f32()
+                let c = if colored { bfact_ink(from.1 + (b - from.1) * (t + u) / 2.0, v.bfact.range, light) } else { color }
+                p.mesh.line2(from.0 + (x - from.0) * t, s.y(from.1 + (b - from.1) * t), from.0 + (x - from.0) * u, s.y(from.1 + (b - from.1) * u), c)
+            }
         }
+        last = .Some((x, b))
     }
 }
 
-pub fn bfact_picture(v: View) -> Picture {
+/// The number in a residue's name.
+priv fn residue_number(a: pdbv.chem.Atom) -> Option<i64> {
+    let end = a.resid.len() - std.num.min(a.chain.len(), a.resid.len())
+    let digits: u64 = 0
+    while digits < end && (a.resid.byte(digits) == '-' || (a.resid.byte(digits) >= '0' && a.resid.byte(digits) <= '9')) { digits += 1 }
+    let n = std.num.parse_i64(a.resid[0..digits].clone()) catch { _ => return .None }
+    .Some(n)
+}
+
+/// The colour of the line for the average.
+const AVERAGE_COLOR: u32 = 0x3c9cf0
+
+pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
     let b: view BfactPlot = v.bfact
-    let p = empty(pdbv.gfx.Mat.ortho(b.limits.0, b.limits.1, b.limits.2, b.limits.3, -1.0, 1.0))
-    let yellow = pdbv.chem.rgb(pdbv.chem.YELLOW)
-    p.mesh.pen(1, 0)
-    if b.calpha {
-        curve(mut p, b.rows, pdbv.chem.YELLOW, { r => r.calpha })
-        for r in b.rows {
-            p.texts.push(PlotText { x: r.resnum.to_f32(), y: r.calpha, text: pdbv.chem.residue_name(r.restyp), size: 0.0, color: yellow })
+    let p = empty(pdbv.gfx.Mat.ortho(0.0, sheet.w, 0.0, sheet.h, -1.0, 1.0))
+    let back = sheet.background
+    let light = (back & 255) + ((back >> 8) & 255) + ((back >> 16) & 255) > 384
+    let ink: u32 = if light { 0x000000 } else { 0xffffff }
+    let quiet = tint(back, ink, 0.6)
+    if b.rows.len() == 0 {
+        p.texts.push(PlotText { x: sheet.w / 2.0, y: sheet.h / 2.0, text: "There is no protein to plot", size: LABEL, color: quiet, align: 0.5 })
+        return p
+    }
+    let usual: Option<pdbv.plots.Typical> = if b.average && v.model.xray() && v.model.resolution is .Some(r) { pdbv.plots.typical(r) } else { .None }
+
+    // What the lines mean, above the plot. The colours are bright, so light paper needs darker ones.
+    let dim: f32 = if light { 0.45 } else { 0.0 }
+    let curves = [
+        (b.residue, "Residue", tint(pdbv.chem.rgb(pdbv.chem.CYAN), 0x000000, dim)), (b.backbone, "Backbone", tint(pdbv.chem.rgb(pdbv.chem.MAGENTA), 0x000000, dim)),
+        (b.calpha, "C-alpha", tint(pdbv.chem.rgb(pdbv.chem.YELLOW), 0x000000, dim)), (b.side, "Side chain", tint(pdbv.chem.rgb(pdbv.chem.GREEN), 0x000000, dim)),
+    ]
+    let y = sheet.h - 16.0
+    if sheet.title {
+        p.texts.push(PlotText { x: 12.0, y: y - 2.0, text: "B-factors of ${stem(v.file)}", size: 14.0, color: ink })
+        y -= 21.0
+    }
+    let row: f32 = 15.0
+    let x: f32 = 12.0
+    let first = true
+    for c in curves {
+        if !c.0 { continue }
+        if first && b.colored {
+            for k in 0..8 { p.mesh.rect(x + k.to_f32() * 2.0, y + 2.0, x + k.to_f32() * 2.0 + 2.0, y + 5.0, true, bfact_ink(k.to_f32() / 7.0, (0.0, 1.0), light)) }
+        } else { p.mesh.rect(x, y + 2.0, x + 16.0, y + 5.0, true, c.2) }
+        first = false
+        p.texts.push(PlotText { x: x + 21.0, y, text: c.1.clone(), size: LABEL, color: quiet })
+        x += 84.0
+    }
+    let mean = pdbv.plots.fixed(b.mean, 0, 1)
+    y -= row
+    p.mesh.rect(12.0, y + 3.0, 28.0, y + 4.0, true, ink)
+    p.texts.push(PlotText { x: 33.0, y, text: if usual is .Some(t) { "Mean: $mean Å², ${t.standing(b.mean)}" } else { "Mean: $mean Å²" }, size: LABEL, color: quiet })
+    if usual is .Some(t) {
+        y -= row
+        p.mesh.rect(12.0, y + 2.5, 28.0, y + 4.5, true, AVERAGE_COLOR)
+        let at = pdbv.plots.fixed(t.resolution, 0, 2)
+        p.texts.push(PlotText { x: 33.0, y, text: "Average of X-ray structures at $at Å: ${pdbv.plots.fixed(t.mean, 0, 1)} Å²", size: LABEL, color: quiet })
+        y -= row
+        p.mesh.rect(12.0, y, 28.0, y + 8.0, true, tint(back, AVERAGE_COLOR, 0.25))
+        p.texts.push(PlotText { x: 33.0, y, text: "Half of those structures: ${pdbv.plots.fixed(t.parts[1], 0, 0)} to ${pdbv.plots.fixed(t.parts[3], 0, 0)} Å²", size: LABEL, color: quiet })
+    } else if b.average {
+        y -= row
+        let why = if !v.model.xray() { "No average: this is not an X-ray structure" }
+            else if v.model.resolution is .None { "No average: the file doesn't say the resolution" }
+            else { "No average: too few structures at this resolution" }
+        p.texts.push(PlotText { x: 33.0, y, text: why, size: LABEL, color: quiet })
+    }
+
+    // The highest value that is shown, with some room.
+    let highest = std.f32.max(b.mean, 1.0)
+    if usual is .Some(t) { highest = std.f32.max(highest, t.parts[3]) }
+    for r in b.rows {
+        if b.residue { highest = std.f32.max(highest, r.residue) }
+        if b.backbone { highest = std.f32.max(highest, r.backbone) }
+        if b.calpha { highest = std.f32.max(highest, r.calpha) }
+        if b.side { highest = std.f32.max(highest, r.side) }
+    }
+    let s = Scale { left: 42.0, bottom: 38.0, right: sheet.w - 12.0, top: std.f32.max(y - 24.0, 60.0), count: b.rows.len().to_f32(), highest: highest * 1.05 }
+
+    // The usual range, behind everything.
+    if usual is .Some(t) { p.mesh.rect(s.left, s.y(t.parts[1]), s.right, s.y(t.parts[3]), true, tint(back, AVERAGE_COLOR, 0.25)) }
+    let step = round_step(s.highest / std.f32.max((s.top - s.bottom) / 28.0, 1.0))
+    let level: f32 = 0.0
+    while level <= s.highest {
+        let at = s.y(level)
+        if level > 0.0 { p.mesh.rect(s.left, at, s.right, at + 1.0, true, tint(back, ink, 0.12)) }
+        p.texts.push(PlotText { x: s.left - 9.0, y: at - 4.0, text: pdbv.plots.fixed(level, 0, 0), size: LABEL, color: quiet, align: 1.0 })
+        level += step
+    }
+    p.texts.push(PlotText { x: 12.0, y: s.top + 8.0, text: "B (Å²)", size: LABEL, color: quiet })
+    if b.colored {
+        // The colours along the axis.
+        let from = s.y(0.0)
+        for k in 0..60 {
+            let low = s.highest * k.to_f32() / 60.0
+            p.mesh.rect(s.left - 5.0, s.y(low), s.left - 1.0, s.y(low + s.highest / 60.0), true, bfact_ink(low + s.highest / 120.0, b.range, light))
+        }
+        p.mesh.rect(s.left - 1.0, from, s.left, s.top, true, quiet)
+    } else { p.mesh.rect(s.left - 1.0, s.bottom, s.left, s.top, true, quiet) }
+    p.mesh.rect(s.left - 1.0, s.bottom - 1.0, s.right, s.bottom, true, quiet)
+
+    // Residue numbers along the bottom, and chains along the top.
+    let wide = (s.right - s.left) / s.count
+    let every = round_step(std.f32.max(44.0 / wide, 5.0)).to_i64()
+    let free = s.left - 100.0
+    let free_top = s.left - 100.0
+    for i in 0..b.rows.len() {
+        let a: view pdbv.chem.Atom = v.model.atoms[b.rows[i].pick]
+        let at = s.x(i)
+        if residue_number(a) is .Some(n) && n % every == 0 {
+            p.mesh.rect(at - 0.5, s.bottom - 5.0, at + 0.5, s.bottom, true, quiet)
+            if at - free > 36.0 {
+                p.texts.push(PlotText { x: at, y: s.bottom - 16.0, text: "$n", size: LABEL, color: quiet, align: 0.5 })
+                free = at
+            }
+        }
+        if i == 0 || v.model.atoms[b.rows[i - 1].pick].chain != a.chain {
+            if i > 0 { p.mesh.rect(at - wide / 2.0 - 0.5, s.bottom, at - wide / 2.0 + 0.5, s.top, true, tint(back, ink, 0.3)) }
+            if a.chain.trim() != "" && at - free_top > 14.0 + 7.0 * a.chain.len().to_f32() {
+                p.texts.push(PlotText { x: at - wide / 2.0 + (if i == 0 { 6.0 } else { 4.0 }), y: s.top + 8.0, text: if i == 0 { "Chain ${a.chain}" } else { a.chain.clone() }, size: LABEL, color: quiet })
+                free_top = if i == 0 { at + 34.0 } else { at }
+            }
         }
     }
-    if b.backbone { curve(mut p, b.rows, pdbv.chem.MAGENTA, { r => r.backbone }) }
-    if b.side { curve(mut p, b.rows, pdbv.chem.GREEN, { r => r.side }) }
-    if b.residue { curve(mut p, b.rows, pdbv.chem.CYAN, { r => r.residue }) }
-    p.mesh.line2(0.0, 0.0, b.limits.1, 0.0, pdbv.chem.rgb(pdbv.chem.CYAN))
+    p.texts.push(PlotText { x: (s.left + s.right) / 2.0, y: 7.0, text: "Residue", size: LABEL, color: quiet, align: 0.5 })
+
+    // The selected residue.
+    if v.picked > 0 {
+        let a: view pdbv.chem.Atom = v.model.atoms[v.picks[0]]
+        for i in 0..b.rows.len() {
+            if b.rows[i].resnum != a.resnum { continue }
+            let at = s.x(i)
+            p.mesh.rect(at - 0.5, s.bottom, at + 0.5, s.top, true, tint(back, ink, 0.45))
+            let left = at > (s.left + s.right) / 2.0
+            p.texts.push(PlotText {
+                x: if left { at - 5.0 } else { at + 5.0 }, y: s.top - 10.0, text: "${a.resname} ${a.resid}: ${pdbv.plots.fixed(b.rows[i].residue, 0, 1)}"
+                size: LABEL, color: ink, align: if left { 1.0 } else { 0.0 }
+            })
+        }
+    }
+
+    p.mesh.rect(s.left, s.y(b.mean) - 0.5, s.right, s.y(b.mean) + 0.5, true, tint(back, ink, 0.75))
+    if usual is .Some(t) { p.mesh.rect(s.left, s.y(t.mean) - 1.0, s.right, s.y(t.mean) + 1.0, true, AVERAGE_COLOR) }
+    p.mesh.pen((2.0 * sheet.scale).to_u32(), 0)
+    // The first curve comes last, so that it is on top.
+    let main: u64 = if b.residue { 0 } else if b.backbone { 1 } else if b.calpha { 2 } else { 3 }
+    if b.side { curve(mut p, v, s, curves[3].2, b.colored && main == 3, light, { r => r.side }) }
+    if b.calpha { curve(mut p, v, s, curves[2].2, b.colored && main == 2, light, { r => r.calpha }) }
+    if b.backbone { curve(mut p, v, s, curves[1].2, b.colored && main == 1, light, { r => r.backbone }) }
+    if b.residue { curve(mut p, v, s, curves[0].2, b.colored, light, { r => r.residue }) }
+    // Names of the residues, when there is room for them.
+    if b.calpha && wide >= 24.0 {
+        for i in 0..b.rows.len() {
+            p.texts.push(PlotText { x: s.x(i), y: s.y(b.rows[i].calpha) + 4.0, text: pdbv.chem.residue_name(b.rows[i].restyp), size: LABEL, color: quiet, align: 0.5 })
+        }
+    }
     p
 }
 
