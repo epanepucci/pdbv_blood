@@ -134,7 +134,7 @@ pub struct View {
     pub stereo: bool = false
     pub stereo_gap: f32 = 20.0
     pub stereo_angle: f32 = 5.0
-    pub depth_cue: bool = false
+    pub depth_cue: bool = true
     pub background: u32 = 0
     pub width: u32 = 2
     pub help: bool = false
@@ -718,10 +718,9 @@ pub fn View.drag_turn(mut v: View, dx: f32, dy: f32) {
     }
 }
 
-pub fn View.drag_scale(mut v: View, dx: f32, window_width: i32) {
-    let factor = std.f32.max(1.0 + dx / (window_width.to_f32() * 0.65), 0.05)
-    v.turn = pdbv.gfx.Mat.scaling(factor).mul(v.turn)
-    v.message = "Scaling"
+/// Makes the model bigger or smaller by one notch of the wheel.
+pub fn View.zoom(mut v: View, closer: bool) {
+    v.turn = pdbv.gfx.Mat.scaling(if closer { 1.1 } else { 1.0 / 1.1 }).mul(v.turn)
 }
 
 pub fn View.drag_shift(mut v: View, dx: f32, dy: f32) {
@@ -735,11 +734,10 @@ pub fn View.drag_depth(mut v: View, dx: f32) {
     v.message = "Z translation"
 }
 
-/// Makes the visible slab thicker or thinner.
-pub fn View.drag_slab(mut v: View, dx: f32) {
-    if dx == 0.0 { return }
-    let step: f32 = if v.far_plane - v.near_plane < 25.0 { 0.25 } else { 0.5 }
-    if dx > 0.0 {
+/// Makes the visible slab thicker or thinner by one notch of the wheel.
+pub fn View.slab(mut v: View, thicker: bool) {
+    let step: f32 = if v.far_plane - v.near_plane < 25.0 { 0.5 } else { 2.0 }
+    if thicker {
         if v.far_plane > 10000.0 { return }
         v.near_plane -= step
         v.far_plane += step

@@ -140,10 +140,18 @@ test "stepping through residues wraps around" {
 
 test "the slab stops at its limits" {
     let v = sample(2)
-    for _ in 0..1000 { v.drag_slab(-1.0) }
+    for _ in 0..1000 { v.slab(false) }
     assert v.far_plane >= 4.5 && v.near_plane < v.far_plane
-    v.drag_slab(1.0)
+    v.slab(true)
     assert v.message.starts_with("Slabing")
+}
+
+test "zooming in and out again changes nothing" {
+    let v = sample(2)
+    v.zoom(true)
+    assert (v.turn.m[0] - 1.1).abs() < 0.0001
+    v.zoom(false)
+    assert (v.turn.m[0] - 1.0).abs() < 0.0001
 }
 
 test "saved work comes back" {

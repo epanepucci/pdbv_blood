@@ -41,8 +41,8 @@ priv fn hit(levels: [Level], x: i32, y: i32) -> Option<(u64, Option<u64>)> {
     .None
 }
 
-/// Shows a menu at the pointer and returns what the user chose. Like the original's menus, it
-/// works both by holding the button down and by clicking.
+/// Shows a menu at the pointer and returns what the user chose. It works both by clicking and by
+/// holding the button down.
 pub fn App.menu(mut a: App, items: [Item]) -> Option<Action> needs { pdbv.win.C, std.Unsafe, std.sys.Clock } {
     let first: i32 = if items[0].title { 1 } else { 0 }
     let start_x = a.mouse_x
@@ -62,8 +62,9 @@ pub fn App.menu(mut a: App, items: [Item]) -> Option<Action> needs { pdbv.win.C,
                 if (at.x - start_x).abs() > 3 || (at.y - start_y).abs() > 3 { moved = true }
                 if !a.screen.pending() { a.hover(mut levels, items) }
             }
-            .Press { at, .. } => if hit(levels, at.x, at.y) is .None { break },
-            .Release { at, .. } => {
+            .Press { button, at, .. } => if button <= 3 && hit(levels, at.x, at.y) is .None { break },
+            .Release { button, at } => {
+                if button > 3 { continue }
                 a.mouse_x = at.x
                 a.mouse_y = at.y
                 a.hover(mut levels, items)

@@ -1,9 +1,17 @@
 /// The running program: its windows, what the mouse and keyboard do, and the files it writes.
 namespace pdbv.app
 
-/// A mouse drag that changes the view.
+/// What moving the mouse with a button down does.
+@derive(Copy, Eq)
+enum Motion { None, Turn, Pan, Depth }
+
+/// A button that is down. It is a click until the pointer has `moved` far enough; `x` and `y` are
+/// where the view last followed it.
 @derive(Copy)
-struct Drag { button: u32, ctrl: bool, window: u64, from_x: i32, from_y: i32, x: i32, y: i32, plain: bool }
+struct Drag { button: u32, motion: Motion, window: u64, x: i32, y: i32, moved: bool }
+
+/// How many pixels the pointer can move during a click.
+const CLICK: i32 = 5
 
 /// Text being typed, which follows the pointer. `accent` waits for its letter.
 struct Typing { text: str, accent: u8, prompt: bool }
@@ -252,7 +260,7 @@ priv fn App.handle(mut a: App, event: pdbv.win.Event) needs { pdbv.win.C, std.Un
         }
         .Release { button, at } => {
             a.point(at)
-            a.release(button)
+            a.release(button)?
         }
         .Key { sym, text, repeat, at } => {
             a.point(at)
@@ -311,8 +319,12 @@ priv fn App.stop_moving(mut a: App) {
 }
 
 priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if button == 4 || button == 5 {
+        if at.shift { a.view.slab(button == 4) } else { a.view.zoom(button == 4) }
+        a.dirty(false)
+        return
+    }
     if button < 1 || button > 3 || a.drag is .Some(_) { return }
-    let i = a.screen.find(window) ?? return
     if a.moving {
         if button == 1 { a.stop_moving() }
         if button == 3 {
@@ -337,27 +349,15 @@ priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) ne
         a.dirty(false)
         return
     }
-    if button == 3 && !at.ctrl {
-        if a.view.editing {
-            a.moving = true
-            a.point(at)
-            return
-        }
-        let items = match a.screen.windows[i].kind {
-            .Rama => plot_menu(a.view, .Rama),
-            .Chi => plot_menu(a.view, .Chi),
-            .Bfact => plot_menu(a.view, .Bfact),
-            _ => main_menu(a.view, a.open_plots()),
-        }
-        if a.menu(items) is .Some(action) { a.perform(action)? }
-        return
+    let motion: Motion = match button {
+        3 => if at.shift { .Pan } else { .Turn },
+        2 => if at.ctrl { .Depth } else { .None },
+        _ => .None,
     }
-    a.drag = .Some(Drag {
-        button, ctrl: at.ctrl, window, from_x: at.x, from_y: at.y, x: at.x, y: at.y, plain: !at.ctrl && !at.shift,
-    })
+    a.drag = .Some(Drag { button, motion, window, x: at.x, y: at.y, moved: false })
 }
 
-priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C } {
+priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if a.sketch is .Some(s) {
         if s.drawing && button == 1 {
             a.sketch = .None
@@ -366,31 +366,46 @@ priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C } {
         }
         return
     }
-    let .Some(d) = a.drag else { return }
-    if d.button != button { return }
+    if a.drag is .Some(d) && d.button != button { return }
     a.apply_drag()
+    let .Some(d) = a.drag else { return }
     a.drag = .None
     a.view.message = ""
-    if d.plain && button != 3 && (a.mouse_x - d.from_x).abs() < 5 && (a.mouse_y - d.from_y).abs() < 5 {
-        a.pick(d.window)
-    }
     a.dirty(true)
+    if d.moved { return }
+    if button == 1 { a.pick(d.window) }
+    if button == 3 { a.right_click(d.window)? }
+}
+
+/// Opens the window's menu, or starts moving the selected text after "Edit".
+priv fn App.right_click(mut a: App, window: u64) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if a.view.editing {
+        a.moving = true
+        return
+    }
+    let i = a.screen.find(window) ?? return
+    let items = match a.screen.windows[i].kind {
+        .Rama => plot_menu(a.view, .Rama),
+        .Chi => plot_menu(a.view, .Chi),
+        .Bfact => plot_menu(a.view, .Bfact),
+        _ => main_menu(a.view, a.open_plots()),
+    }
+    if a.menu(items) is .Some(action) { a.perform(action)? }
 }
 
 /// Applies how far the pointer moved since the last time.
 priv fn App.apply_drag(mut a: App) {
     let .Some(d) = a.drag else { return }
-    let dx = (a.mouse_x - d.x).to_f32()
-    let dy = (d.y - a.mouse_y).to_f32()
-    if dx == 0.0 && dy == 0.0 { return }
-    a.drag = .Some(Drag { x: a.mouse_x, y: a.mouse_y, ..d })
-    let width = a.screen.windows[a.screen.find(a.main) ?? 0].w
-    match (d.button, d.ctrl) {
-        (1, false) => a.view.drag_scale(dx, width),
-        (1, true) => a.view.drag_shift(dx, dy),
-        (2, false) => a.view.drag_turn(dx, dy),
-        (2, true) => a.view.drag_depth(dx),
-        _ => a.view.drag_slab(dx),
+    let dx = a.mouse_x - d.x
+    let dy = d.y - a.mouse_y
+    if dx == 0 && dy == 0 { return }
+    if !d.moved && dx.abs() < CLICK && dy.abs() < CLICK { return }
+    a.drag = .Some(Drag { x: a.mouse_x, y: a.mouse_y, moved: true, ..d })
+    match d.motion {
+        .Turn => a.view.drag_turn(dx.to_f32(), dy.to_f32()),
+        .Pan => a.view.drag_shift(dx.to_f32(), dy.to_f32()),
+        .Depth => a.view.drag_depth(dx.to_f32()),
+        .None => return,
     }
     a.dirty(false)
 }

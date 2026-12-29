@@ -17,13 +17,17 @@ build/pdbv -f protein.pdb
 ```
 
 Run `build/pdbv` without arguments for the options, and press F10 in the window for the keys.
-The right mouse button opens the menu.
 
-| Mouse | Alone | With Ctrl |
-| --- | --- | --- |
-| Left | click: pick an atom, drag: scale | move |
-| Middle | click: pick an atom, drag: rotate | move in depth |
-| Right | menu | thickness of the visible slab |
+| Mouse | |
+| --- | --- |
+| Left click | pick an atom |
+| Left drag | draw a figure, after pressing 1, 2 or 3 |
+| Right click | menu |
+| Right drag | rotate |
+| Shift + right drag | pan |
+| Wheel | zoom |
+| Shift + wheel | thickness of the visible slab |
+| Ctrl + middle drag | move in depth |
 
 `PDBV_SAMPLES` sets the antialiasing (4 by default, 0 for none). `PDBV_VSYNC=0` stops waiting
 for the screen's refresh.
@@ -48,6 +52,7 @@ one with `BLOOD_CC`.
 
 ## Differences from the original
 
+- The mouse buttons do other things; see the table above.
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
 - `-b` colours the main window too.
 - The chi and B-factor plots handle residues numbered 1000 and up.
