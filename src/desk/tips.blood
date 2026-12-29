@@ -1,0 +1,205 @@
+/// The tooltips: what the control under the pointer does, and its keys.
+namespace pdbv.desk
+
+pub struct Tip { pub text: str, pub keys: str }
+
+/// A tooltip that is shown, and where its control is.
+pub struct Shown { pub tip: Tip, pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+/// How long the pointer rests on a control before its tooltip comes. Right after another one it
+/// comes at once.
+const REST_NS: u64 = 500_000_000
+const SOON_NS: u64 = 300_000_000
+
+/// The keys that do an action, or nothing. They are looked up where the keys themselves are.
+pub fn shortcut(action: pdbv.app.Action) -> str {
+    for mode in [("", false, false), ("Ctrl ", true, false), ("Shift ", false, true)] {
+        for c in std.bytes.of_str(PLAIN_KEYS) {
+            // Ctrl O opens a file here.
+            if mode.1 && c == 'o' { continue }
+            if pdbv.app.key_action(c.to_u64(), mode.1, mode.2) != .Some(action) { continue }
+            let name = match c {
+                '=' => "+",
+                '-' => "−",
+                _ => std.text.ascii_upper_str(std.text.from_utf8_lossy([c])),
+            }
+            return "${mode.0}$name"
+        }
+        for n in 0..12u64 {
+            if pdbv.app.key_action(pdbv.app.KEY_F1 + n, mode.1, mode.2) == .Some(action) { return "${mode.0}F${n + 1}" }
+        }
+        for k in [(pdbv.app.KEY_UP, "↑"), (pdbv.app.KEY_DOWN, "↓"), (pdbv.app.KEY_LEFT, "←"), (pdbv.app.KEY_RIGHT, "→"), (32, "Space")] {
+            if pdbv.app.key_action(k.0, mode.1, mode.2) == .Some(action) { return "${mode.0}${k.1}" }
+        }
+    }
+    ""
+}
+
+priv fn pair(less: pdbv.app.Action, more: pdbv.app.Action) -> str { "${shortcut(less)}  ${shortcut(more)}" }
+
+/// Collects the tooltips of the controls in one container.
+struct Group { base: ui.Id, wanted: ui.Id, found: Option<Tip> }
+
+priv fn Group.add(mut g: Group, key: str, text: str, keys: str) {
+    if g.base.child(key) == g.wanted { g.found = .Some(Tip { text: text.clone(), keys: keys.clone() }) }
+}
+
+priv fn Group.act(mut g: Group, key: str, text: str, action: pdbv.app.Action) { g.add(key, text, shortcut(action)) }
+
+/// Adds how many atoms have to be selected, if there are fewer.
+priv fn needs_atoms(picked: u64, n: u64, text: str) -> str {
+    if picked >= n { text.clone() } else if n == 1 { "$text. Select an atom first" } else { "$text. Select $n atoms first" }
+}
+
+priv fn what_plot(plot: pdbv.app.Plot) -> str {
+    match plot {
+        .Rama => "Backbone angles phi and psi, with outliers",
+        .Chi => "Side chain angles chi 1 and chi 2, with outliers",
+        .Bfact => "B-factors along the sequence",
+    }
+}
+
+priv fn what_knob(k: pdbv.app.Knob) -> Tip {
+    let (text, keys) = match k {
+        .Ball => ("Radius of the spheres, as a part of the atom's own", ""),
+        .Line => ("Width of all lines", pair(.Width(-1), .Width(1))),
+        .Label => ("Size of the labels in the molecule", ""),
+        .Tube => ("Thickness of the ribbons and the tube", ""),
+        .Helix => ("Width of the helices", ""),
+        .Strand => ("Width of the strands", ""),
+        .Arrow => ("Width of the arrows that end strands", ""),
+        .Steps => ("Pieces of ribbon for each residue", ""),
+        .Fade => ("How much far things fade, with the depth cue on", ""),
+        .Shine => ("Strength of the reflections on solid surfaces", ""),
+        .Around => ("Radius of the sphere around the selection", pair(.SphereRadius(-1.0), .SphereRadius(1.0))),
+        .Near => ("How far neighbours are looked for", pair(.NeighbourRadius(-0.2), .NeighbourRadius(0.2))),
+    }
+    Tip { text: text.clone(), keys }
+}
+
+/// The tooltip of a control.
+pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
+    if id == ui.Id.none() { return .None }
+    let main = ui.key("window").child("main")
+    let v: view pdbv.app.View = s.view
+
+    let g = Group { base: main.child("toolbar"), wanted: id, found: .None }
+    g.add("open", "Open a PDB or mmCIF file", "Ctrl O")
+    g.act("fetch", "Get an entry from the Protein Data Bank", .Fetch)
+    g.act("center", needs_atoms(v.picked, 1, "Center on the selected atom"), .Center)
+    g.act("reset", "Show the whole molecule", .ResetCenter)
+    g.act("distance", needs_atoms(v.picked, 2, "Distance between the last 2 atoms"), .Distance)
+    g.act("angle", needs_atoms(v.picked, 3, "Angle between the last 3 atoms"), .Angle)
+    g.act("torsion", needs_atoms(v.picked, 4, "Torsion angle of the last 4 atoms"), .Torsion)
+    g.act("phipsi", needs_atoms(v.picked, 1, "Phi and psi of the selected residue"), .PhiPsi)
+    g.act("hbonds", needs_atoms(v.picked, 1, "Hydrogen bonds of the selected residue"), .HBonds)
+    g.act("undo", "Undo the last measurement or drawing", .Undo)
+    g.act("clear", "Remove all measurements", .ClearMeasures)
+    g.add("rama", what_plot(.Rama), "")
+    g.add("chi", what_plot(.Chi), "")
+    g.add("bfact", what_plot(.Bfact), "")
+    g.add("display", "Settings for spheres, lines, ribbons and light", "")
+    g.add("theme", if s.dark { "Switch to light colours" } else { "Switch to dark colours" }, "")
+    g.add("find", "Search all commands and residues", "Ctrl K")
+
+    let panel = main.child("body").child("panel")
+    g.base = panel
+    g.act("ribbons", "Helices as bands, strands as arrows", .Toggle(pdbv.app.OBJ_RIBBON))
+    let objects = [
+        "Added C-alpha traces", "The atoms N, CA, C and O", "Every atom", "What is around the selection",
+        "Residues that were added one by one", "Side chains that were added one by one", "A line through the C-alphas",
+    ]
+    for i in 0..7u64 { g.act("o${i + 1}", objects[i], .Toggle(i.to_u32() + 1)) }
+    g.act("map", "Electron density of the crystal", .Toggle(pdbv.app.OBJ_MAP))
+    g.act("difference", "Density that the model lacks (green) or has too much of (red)", .Toggle(pdbv.app.OBJ_DIFFERENCE))
+    g.act("depth", "Fade what is far away", .ToggleDepth)
+    g.act("stereo", "Two images, for the left and the right eye", .ToggleStereo)
+    g.add("auto", "Measure the distance after each selected atom", "")
+    g.base = panel.child("coloring")
+    for c in COLORINGS { g.add(if c.0 == .Fold { "Fold" } else { c.1 }, "Color the ribbons by ${c.1.lower()}", "") }
+    g.base = panel.child("lines")
+    g.act("thinner", "Thinner lines", .Width(-1))
+    g.act("thicker", "Thicker lines", .Width(1))
+    g.base = panel.child("add")
+    g.act("residue", "Show the selected residue", .AddResidue)
+    g.act("side", "Show the selected side chain", .AddSide)
+    g.act("around", "Show the atoms around the selection", .SphereAtoms)
+    for d in [("level", "Contour level of 2Fo-Fc", "Ctrl + wheel"), ("difference-level", "Contour level of Fo-Fc", ""), ("radius", "How far the density reaches", ""), ("slab-box", "Thickness of the visible slab", "Shift + wheel")] {
+        g.base = panel.child(d.0)
+        g.add("slider", d.1, d.2)
+    }
+
+    let settings = main.child("body").child("settings")
+    g.base = settings.child("head")
+    g.add("reset", "Back to the settings at the start", "")
+    g.add("close", "Close these settings", "")
+    g.base = settings.child("balls")
+    let balls = ["Crosses for all single atoms", "Spheres for water, crosses for other single atoms", "Spheres for water and other single atoms", "Spheres for every atom"]
+    for i in 0..4u64 { g.add(pdbv.app.BALLS[i].1, balls[i], "") }
+    for k in pdbv.app.KNOBS {
+        g.base = settings.child(k.name())
+        let tip = what_knob(k)
+        g.add("slider", tip.text, tip.keys)
+    }
+
+    for i in 0..s.docks.len() {
+        g.base = main.child("body").child("dock").index(i).child("head")
+        g.add("all", "Show all residues in the plot", "")
+        g.add("options", "More about this plot", "Right click")
+        g.add("close", "Close this plot", "")
+    }
+    g.found
+}
+
+/// Follows the pointer from control to control. Returns whether the window has to change.
+pub fn State.point_at(mut s: State, id: ui.Id, now: u64) -> bool {
+    if id != s.pointed {
+        let had = s.shown is .Some(_)
+        if had { s.tip_gone = now }
+        s.shown = .None
+        s.pointed = id
+        s.pointed_at = now
+        s.tip_wanted = true
+        return had
+    }
+    if !s.tip_wanted { return false }
+    if now < s.pointed_at + REST_NS && !(s.tip_gone > 0 && s.pointed_at < s.tip_gone + SOON_NS) { return false }
+    s.tip_wanted = false
+    let .Some(tip) = tip_of(s, id) else { return false }
+    s.shown = .Some(Shown { tip })
+    true
+}
+
+/// Says where the control of the tooltip is. Without a place there is no tooltip.
+pub fn State.place_tip(mut s: State, place: Option<ui.Rect>) {
+    let old = std.mem.replace(mut s.shown, .None)
+    let .Some(p) = old else { return }
+    let .Some(r) = place else { return }
+    s.shown = .Some(Shown { tip: p.tip.clone(), x: r.x, y: r.y, w: r.w, h: r.h })
+}
+
+/// Draws the tooltip, below buttons and beside the rows of the panels.
+priv fn tooltip(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
+    let .Some(p) = s.shown else { return }
+    if s.menu is .Some(_) || s.modal != .None { return }
+    let right = p.x > w / 2.0
+    // Beside a button of the right panels it would cover the next one.
+    let below = p.y < TOOLBAR || (right && p.w < 150.0)
+    let top = std.f32.min(if below { p.y + p.h + 8.0 } else { p.y + (p.h - 28.0) / 2.0 }, h - 34.0)
+    let pad = if right { ui.Insets { top, right: if below { w - p.x - p.w } else { w - p.x + 10.0 } } }
+        else { ui.Insets { top, left: if below { p.x } else { std.f32.max(p.x + p.w, PANEL) + 6.0 } } }
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad })
+    v.row("tooltip", ui.Box { h: .Fill, justify: if right { .End } else { .Start }, style: place }) { mut v =>
+        let card = v.style(ui.Style {
+            overlay: true, blocks_input: false, bg: .Some(t.surface), radius: 6.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 5.0)
+            shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.3
+        })
+        v.row("card", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0, style: card }) { mut v =>
+            v.text("text", p.tip.text, small(mut v, t.text))
+            if p.tip.keys != "" {
+                let cap = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.1)), radius: 4.0, pad: ui.Insets.xy(6.0, 1.0) })
+                v.row("keys", ui.Box { w: .Hug, h: .Hug, style: cap }) { mut v => v.text("text", p.tip.keys, small(mut v, t.text)) }
+            }
+        }
+    }
+}

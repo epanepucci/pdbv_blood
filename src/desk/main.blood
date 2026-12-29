@@ -273,6 +273,10 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
             s.stale = true
         }
         moving = s.tick(std.perf.now_ns())
+        if s.point_at(w.hovered(), std.perf.now_ns()) {
+            s.place_tip(w.rect_of(s.pointed))
+            w.invalidate()
+        }
         if w.rect_of(STAGE()) is .Some(r) && r.w >= 1.0 && r.h >= 1.0 {
             s.left = r.x
             s.top = r.y

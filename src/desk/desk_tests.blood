@@ -104,3 +104,27 @@ test "the display settings open, and their sliders set them" {
     let _ = on(mut s, .Slider(.Knob(.Ball), 0.0), ui.Cmds.new<Msg>())
     assert s.view.width == 10 && s.view.style.ball == 0.05 && s.stale
 }
+
+test "shortcuts come from the keys themselves" {
+    assert shortcut(.Center) == "C" && shortcut(.SphereResidues) == "Ctrl A" && shortcut(.SphereSides) == "Shift A"
+    assert shortcut(.Toggle(pdbv.app.OBJ_RIBBON)) == "G" && shortcut(.Toggle(1)) == "F1" && shortcut(.ToggleStereo) == "F12"
+    assert shortcut(.ResetCenter) == "Space" && shortcut(.Width(1)) == "+" && shortcut(.SphereRadius(1.0)) == "→"
+    assert shortcut(.PlainStyle) == ""
+}
+
+test "a tooltip comes when the pointer rests, and goes when it leaves or clicks" {
+    let s = sample()
+    let bar = ui.key("window").child("main").child("toolbar")
+    assert !s.point_at(bar.child("center"), 1_000_000_000) && !s.point_at(bar.child("center"), 1_100_000_000)
+    assert s.point_at(bar.child("center"), 1_600_000_000)
+    let .Some(first) = s.shown else { return assert false }
+    assert first.tip.keys == "C" && first.tip.text == "Center on the selected atom. Select an atom first"
+    // The next one comes at once.
+    assert s.point_at(bar.child("undo"), 1_700_000_000) && s.shown is .None
+    assert s.point_at(bar.child("undo"), 1_710_000_000) && s.shown is .Some(_)
+    let _ = on(mut s, .Do(.Undo), ui.Cmds.new<Msg>())
+    assert s.shown is .None && !s.point_at(bar.child("undo"), 9_000_000_000)
+    // What has no tooltip stays quiet.
+    let _ = s.point_at(ui.key("other"), 10_000_000_000)
+    assert !s.point_at(ui.key("other"), 20_000_000_000) && s.shown is .None
+}

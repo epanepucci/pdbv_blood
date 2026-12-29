@@ -104,6 +104,12 @@ pub struct State {
     /// The names in the folder, and whether each is a folder.
     pub files: Vec<(str, bool)> = []
     pub menu: Option<Menu> = .None
+    /// The tooltip, and the control under the pointer since when.
+    pub shown: Option<Shown> = .None
+    pub pointed: ui.Id = ui.Id.none()
+    pointed_at: u64 = 0
+    tip_wanted: bool = false
+    tip_gone: u64 = 0
     pub toast: str = ""
     pub toast_bad: bool = false
     toast_until: u64 = 0
@@ -412,6 +418,9 @@ priv fn State.plot_at(s: State, i: u64) -> (pdbv.app.Plot, pdbv.app.Picture, pdb
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // Whoever uses a control knows it.
+    s.shown = .None
+    s.tip_wanted = false
     match move msg {
         .Do(action) => {
             s.menu = .None

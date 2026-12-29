@@ -471,10 +471,12 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
 /// Keys outside an overlay don't work while it is open, so each one has its own Escape.
 priv fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 
+/// The keys that are characters.
+const PLAIN_KEYS: str = "abcdefghilmnoprstuvwxyz123-=+,.[]"
+
 /// The keys of the classic program, with Ctrl, Shift or neither.
 priv fn keys(mut v: ui.View<Msg>) {
-    let plain = "abcdefghilmnoprstuvwxyz123-=+,.[]"
-    for c in std.bytes.of_str(plain) {
+    for c in std.bytes.of_str(PLAIN_KEYS) {
         for k in 0..3u32 {
             let ctrl = k == 1
             let shift = k == 2
@@ -526,6 +528,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             strip(s, mut v, t)
         }
+        tooltip(s, mut v, t, w, h)
         menu(s, mut v, t, w, h)
         modal(s, mut v, t)
     }
