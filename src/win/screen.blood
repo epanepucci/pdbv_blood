@@ -156,6 +156,14 @@ pub fn Screen.add(mut s: Screen, move kind: Kind, title: str, x: i32, y: i32, w:
     id
 }
 
+/// Makes the context current on a window that is never shown, for drawing images only.
+pub fn Screen.stay_hidden(s: Screen) needs { C, std.Unsafe } {
+    let attributes: [u64; 14] = [0; 14]
+    attributes[12] = s.colormap
+    let id = C.create_window(s.display, s.root, 0, 0, 16, 16, 0, s.depth, 1, s.visual, 0x8 | 0x2000, attributes)
+    C.make_current(s.display, id, s.context)
+}
+
 pub fn Screen.find(s: Screen, id: u64) -> Option<u64> {
     for i in 0..s.windows.len() { if s.windows[i].id == id { return .Some(i) } }
     .None

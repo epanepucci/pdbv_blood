@@ -15,6 +15,7 @@ const UNSIGNED_BYTE: u32 = 0x1401
 const COLOR_BIT: u32 = 0x4000
 const DEPTH_BIT: u32 = 0x100
 const NEAREST: u32 = 0x2600
+const PIXEL_PACK_BUFFER: u32 = 0x88EB
 
 /// A window's image. Drawing goes to a multisampled framebuffer, which is then resolved into a
 /// plain one that can be shown and saved.
@@ -284,4 +285,73 @@ pub fn Canvas.text(mut c: Canvas, t: Target, font: u64, x: f32, y: f32, s: str, 
     C.buffer_floats(ARRAY_BUFFER, corners.len().to_i64() * 4, corners, 0x88E0)
     C.draw_arrays(4, 0, (corners.len() / 4).to_i32())
     C.disable(BLEND)
+}
+
+/// A copy of a target with the top row first and no transparency, as other toolkits want images.
+@derive(Copy)
+pub struct Flipped { w: i32, h: i32, frame: u32, texture: u32 }
+
+pub fn Flipped.none() -> Flipped { Flipped { w: 0, h: 0, frame: 0, texture: 0 } }
+
+pub fn Flipped.take(mut f: Flipped, t: Target) needs { C } {
+    if f.frame == 0 || f.w != t.w || f.h != t.h {
+        if f.frame != 0 {
+            C.delete_framebuffers(1, [f.frame])
+            C.delete_textures(1, [f.texture])
+        }
+        f.w = t.w
+        f.h = t.h
+        C.gen_textures(1, mut f.texture)
+        C.bind_texture(TEXTURE_2D, f.texture)
+        C.texture_image(TEXTURE_2D, 0, 0x8051, t.w, t.h, 0, 0x1908, UNSIGNED_BYTE, .None)
+        C.gen_framebuffers(1, mut f.frame)
+        C.bind_framebuffer(FRAMEBUFFER, f.frame)
+        C.attach_texture(FRAMEBUFFER, 0x8CE0, TEXTURE_2D, f.texture, 0)
+    }
+    C.disable(SCISSOR_TEST)
+    C.bind_framebuffer(READ_FRAMEBUFFER, t.resolved)
+    C.bind_framebuffer(DRAW_FRAMEBUFFER, f.frame)
+    C.blit(0, 0, t.w, t.h, 0, t.h, t.w, 0, COLOR_BIT, NEAREST)
+}
+
+/// Reads the image as RGBA into `out`, which grows to fit.
+pub fn Flipped.read(f: Flipped, mut out: Vec<u8>) needs { C } {
+    let size = f.w.to_u64() * f.h.to_u64() * 4
+    if out.len() != size { out = Vec.filled(size, 0) }
+    C.bind_framebuffer(READ_FRAMEBUFFER, f.frame)
+    C.pixel_store(0x0D05, 1)
+    C.read_pixels(0, 0, f.w, f.h, 0x1908, UNSIGNED_BYTE, mut out)
+}
+
+/// Reads images through two buffers, so that the program doesn't wait for the graphics card: each
+/// time it gets the image before.
+pub struct Relay { buffers: [u32; 2], sizes: [u64; 2], next: u64 }
+
+pub fn Relay.new() -> Relay needs { C } {
+    let r = Relay { buffers: [0, 0], sizes: [0, 0], next: 0 }
+    C.gen_buffers(1, mut r.buffers[0])
+    C.gen_buffers(1, mut r.buffers[1])
+    r
+}
+
+/// Starts reading `f` and gets the image started the time before. Returns false, with the new
+/// image in `out`, when that one had another size.
+pub fn Relay.swap(mut r: Relay, f: Flipped, mut out: Vec<u8>) -> bool needs { C } {
+    let size = f.w.to_u64() * f.h.to_u64() * 4
+    if out.len() != size { out = Vec.filled(size, 0) }
+    let now = r.next
+    let old = 1 - now
+    r.next = old
+    C.bind_framebuffer(READ_FRAMEBUFFER, f.frame)
+    C.pixel_store(0x0D05, 1)
+    C.bind_buffer(PIXEL_PACK_BUFFER, r.buffers[now])
+    if r.sizes[now] != size { C.buffer_space(PIXEL_PACK_BUFFER, size.to_i64(), 0, 0x88E1) }
+    r.sizes[now] = size
+    C.read_pixels_later(0, 0, f.w, f.h, 0x1908, UNSIGNED_BYTE, 0)
+    C.flush_gl()
+    let late = r.sizes[old] == size
+    if late { C.bind_buffer(PIXEL_PACK_BUFFER, r.buffers[old]) }
+    C.buffer_contents(PIXEL_PACK_BUFFER, 0, size.to_i64(), mut out)
+    C.bind_buffer(PIXEL_PACK_BUFFER, 0)
+    late
 }
