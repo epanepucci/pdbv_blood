@@ -8,6 +8,9 @@
 /// Each table is a grid of bytes, 0 for nothing and then the levels from 0.0005 up to 0.06 in
 /// equal steps of the logarithm. The last angle runs fastest. It is packed with gzip and written
 /// in base 64.
+///
+/// Copyright (c) 2016-2026 David C. Richardson, Jane S. Richardson, and contributors.
+/// Please cite Hintze et al. (2016) Proteins 84:1177-1189. See NOTICE.md.
 namespace pdbv.plots
 
 pub const ARG_ROTAMERS: [str; 2203] = [

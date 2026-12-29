@@ -4,6 +4,9 @@
 /// the validation reports of the Protein Data Bank use: https://github.com/rlabduke/reference_data
 /// (`Top8000_ramachandran_pct_contour_grids`), under CC BY 4.0. Changed: the values are rounded to
 /// 90 levels, about 8 % apart, which moves the edges of the regions by a fraction of a degree.
+///
+/// Copyright (c) 2016-2026 David C. Richardson, Jane S. Richardson, and contributors.
+/// Please cite Williams et al. (2018) Protein Sci. 27:293-315. See NOTICE.md.
 namespace pdbv.plots
 
 /// Rows run from phi -179 up in steps of 2 degrees, and the bytes of a row from psi -179 up.

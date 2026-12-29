@@ -1,8 +1,17 @@
-# pdbv in Blood
+# pdbv
 
-A viewer for protein structures in PDB and mmCIF files. This is a rewrite of
-[pdbv](../pdbv) in [Blood](https://github.com/anomalyco/blood). It has no C code of its own:
-it calls X11, OpenGL 3.3 (GLX), FreeType, fontconfig and libcurl directly.
+A viewer for protein structures in PDB and mmCIF files, by Ezequiel Panepucci, [MAX IV Laboratory](https://www.maxiv.lu.se/), Lund University, Sweden.
+
+It is written in [Blood](https://github.com/anomalyco/blood) and has no C code of its own: it calls X11, OpenGL 3.3 (GLX), FreeType, fontconfig and libcurl directly. pdbv is free software under the [GPL 3.0](#license).
+
+## History
+
+- **1992–1995:** Ezequiel Panepucci writes pdbv in C and IRIS GL for Silicon Graphics workstations, at the Institute of Physics of São Carlos, University of São Paulo, Brazil. The oldest date in its source is 15 June 1992.
+- **2 June 1995:** it is announced on the newsgroup `bionet.molec-model` as a "PDB viewer for SGI IRIX 4.0.5 or later". It already has the four-atom buffer, the sphere of atoms around a picked one, and the Ramachandran plot.
+- **March 1998:** the last dated changes to the IRIX version.
+- **December 2026:** the C program runs again, on Linux, over a small layer that stands in for IRIS GL. It is then rewritten in Blood, with the help of Claude, as version 2.0. New are mmCIF files, downloads, electron density, ribbons, a second interface, and current reference data for the plots.
+
+"The original" below is the C program.
 
 ## Build and run
 
@@ -163,3 +172,11 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - Dumps and images skip file names that already exist.
 - The text colour menu gives the colour it names.
 - Unknown options are an error.
+
+## License
+
+Copyright (C) 1992–2026 Ezequiel Panepucci
+
+pdbv is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3, as published by the Free Software Foundation. It comes WITHOUT ANY WARRANTY, without even the implied warranty of merchantability or fitness for a particular purpose. The full text is in [LICENSE](LICENSE).
+
+The tables behind the Ramachandran and chi plots come from the Top8000 data of the Richardson Lab at Duke University, under CC BY 4.0. [NOTICE.md](NOTICE.md) has the credits and the papers to cite.

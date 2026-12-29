@@ -79,6 +79,7 @@ pub fn commands(s: State) -> Vec<Choice> {
     out.push(command("Stereo: larger angle", "Ctrl →", .StereoAngle(0.5)))
     out.push(command("Stereo: smaller angle", "Ctrl ←", .StereoAngle(-0.5)))
     out.push(command("Full screen", "F11", .FullScreen))
+    out.push(Choice { label: "About pdbv", keys: "", on: false, msg: .About })
     out.push(Choice { label: if s.dark { "Light theme" } else { "Dark theme" }, keys: "", on: false, msg: .Theme })
     out.push(command("Thicker lines", "+", .Width(1)))
     out.push(command("Thinner lines", "-", .Width(-1)))

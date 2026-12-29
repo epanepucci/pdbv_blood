@@ -2,6 +2,9 @@
 ///
 /// The program is all Blood. It calls the system X11, GLX/OpenGL 3.3, FreeType,
 /// fontconfig and libcurl libraries directly, so there is no C source to compile.
+///
+/// Copyright (C) 1992-2026 Ezequiel Panepucci
+/// SPDX-License-Identifier: GPL-3.0-only
 Package {
     name: "pdbv"
     version: "2.0.0"

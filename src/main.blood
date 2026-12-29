@@ -1,11 +1,19 @@
 /// The `pdbv` command.
+///
+/// Copyright (C) 1992-2026 Ezequiel Panepucci
+/// SPDX-License-Identifier: GPL-3.0-only
 namespace pdbv
 
 const WELCOME: str = """
 
     PDBV version 2.0
     By Ezequiel Horacio Panepucci
-    Institute of Physics of Sao Carlos - University of Sao Paulo
+    MAX IV Laboratory - Lund University, Sweden
+
+    Copyright (C) 1992-2026 Ezequiel Panepucci
+    This is free software under the GNU GPL version 3, WITHOUT ANY WARRANTY.
+    You may redistribute it under the conditions in the file LICENSE.
+    Ramachandran and rotamer data: Richardson Lab, Duke University (CC BY 4.0).
 
     """
 
