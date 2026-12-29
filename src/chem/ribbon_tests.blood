@@ -22,7 +22,7 @@ priv fn chain(n: u64, phi: f32, psi: f32) -> Model {
         m.first.push(m.atoms.len())
         for x in [(ATOM_N, "N", a), (ATOM_CA, "CA", b), (ATOM_C, "C", c), (ATOM_O, "O", o)] {
             m.atoms.push(Atom {
-                name: x.1.clone(), kind: x.0, resname: "ALA", resid: "${r}A", restyp: 0, resnum: r
+                name: x.1.clone(), kind: x.0, resname: "ALA", resid: "${r}A", chain: "A", restyp: 0, resnum: r
                 at: x.2, occ: 1.0, bfact: r.to_f32(), het: false
             })
         }

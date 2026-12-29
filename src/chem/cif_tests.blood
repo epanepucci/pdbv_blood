@@ -1,0 +1,89 @@
+namespace pdbv.chem
+
+const SMALL: str = """
+    # A comment
+    data_1ABC
+    _entry.id 1ABC
+    _exptl.method 'X-RAY DIFFRACTION'
+    _struct.title
+    ;A title over
+    two lines with _atom_site.id and loop_ in it
+    ;
+    _cell.length_a 30.000
+    _cell.length_b 40.5
+    _cell.length_c 50.0
+    _cell.angle_alpha 90.00
+    _cell.angle_beta 101.5
+    _cell.angle_gamma 90
+    _symmetry.space_group_name_H-M "P 1 21 1"
+    loop_
+    _other.id
+    _other.text
+    1 'it's fine' 2 "x"
+    loop_
+    _atom_site.group_PDB
+    _atom_site.type_symbol
+    _atom_site.auth_atom_id
+    _atom_site.label_alt_id
+    _atom_site.auth_comp_id
+    _atom_site.auth_asym_id
+    _atom_site.auth_seq_id
+    _atom_site.pdbx_PDB_ins_code
+    _atom_site.Cartn_x
+    _atom_site.Cartn_y
+    _atom_site.Cartn_z
+    _atom_site.occupancy
+    _atom_site.B_iso_or_equiv
+    ATOM N N . ALA AB 1 ? 1.0 2.0 3.0 1.00 10.5
+    ATOM C CA A ALA AB 1 ? 2.0 2.0 3.0 0.60 11.5
+    ATOM C CA B ALA AB 1 ? 2.1 2.0 3.0 0.40 11.5
+    ATOM H HA . ALA AB 1 ? 2.1 2.9 3.0 1.00 11.5
+    ATOM O "O5'" . A AB 1 C 4.0 2.0 -3.5 1.00 12.5
+    HETATM CA CA . CA C 201 ? 9.0 9.0 9.0 1.00 20
+    #
+    data_second
+    _entry.id 2XYZ
+    """
+
+test "an mmCIF file" {
+    let m = Model.new()
+    m.add(std.bytes.of_str(SMALL))?
+    assert m.entry == "1ABC" && m.method == "X-RAY DIFFRACTION" && m.group == "P 1 21 1"
+    assert m.cell is .Some(u) && u.a == 30.0 && u.beta == 101.5
+    assert m.len() == 4 && m.residues() == 3 && m.dropped_altloc
+    assert m.atoms[0].resid == "1AB" && m.atoms[0].chain == "AB" && m.atoms[1].occ == 0.6
+    assert m.atoms[2].name == "O5'" && m.atoms[2].resid == "1CAB" && m.atoms[2].at.z == -3.5
+    // Calcium is not a C-alpha.
+    assert m.atoms[3].kind == UNKNOWN && m.atoms[3].het && m.atoms[1].kind == ATOM_CA
+    assert m.residue("1ab") is .Some(1) && m.residue("201C") is .Some(3)
+}
+
+test "a file that gzip packed" {
+    let packed = std.compress.gzip.compress(std.bytes.of_str(SMALL))
+    let m = Model.new()
+    m.add(packed)?
+    assert m.len() == 4
+    packed.truncate(packed.len() / 2)
+    let n = Model.new()
+    assert (try n.add(packed)) is .Err(_)
+    assert n.len() == 0
+}
+
+test "CIF files that end early or are odd" {
+    for text in ["data_", "data_x loop_", "data_x loop_ _a.b", "data_x _entry.id", "data_x _entry.id 'open", "data_x\n;never ends", "data_x stray _entry.id 1", "data_x loop_ 1 2 3"] {
+        let m = Model.new()
+        m.add(std.bytes.of_str(text))?
+        assert m.len() == 0
+    }
+    assert !is_cif(b"HEADER    x") && !is_cif(b"") && is_cif(b"# c\n\ndata_1") && !is_cif(b"ATOM  data_")
+}
+
+test "what a PDB file says before its atoms" {
+    let m = Model.new()
+    m.add(b"HEADER    TRANSFERASE                             16-JUL-10   3POZ              \nEXPDTA    X-RAY DIFFRACTION\nCRYST1   46.806   68.881  104.558  90.00  90.00  90.00 P 21 21 21    4\nATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00  5.00\n")?
+    assert m.entry == "3POZ" && m.method == "X-RAY DIFFRACTION" && m.group == "P 21 21 21"
+    assert m.cell is .Some(u) && u.c == 104.558
+    let em = Model.new()
+    em.add(b"CRYST1    1.000    1.000    1.000  90.00  90.00  90.00 P 1           1\n")?
+    assert em.cell is .None
+}

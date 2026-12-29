@@ -9,7 +9,7 @@ const WELCOME: str = """
 
     """
 
-priv fn start() -> u8 needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn start() -> u8 needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let options = pdbv.app.parse_options(std.os.args()) catch { pdbv.app.BadUsage { reason } => {
         std.sys.Stdio.eprintln("\nWARNING: $reason")
         std.sys.Stdio.eprintln(pdbv.app.USAGE)
@@ -18,13 +18,25 @@ priv fn start() -> u8 needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Env
     for w in options.warnings { std.sys.Stdio.eprintln("\nWARNING: $w") }
     std.sys.Stdio.write_out(WELCOME)?
 
+    for code in options.fetch {
+        match pdbv.app.fetch_now(code) {
+            .Ok(path) => options.files.push(path),
+            .Err(why) => {
+                std.sys.Stdio.eprintln("\nERROR: $why")
+                return 1
+            }
+        }
+    }
     let model = pdbv.chem.Model.new()
     for file in options.files {
         let data = std.sys.Fs.read(file) catch { _ => {
             std.sys.Stdio.eprintln("\nERROR: Can't open file: $file")
             return 1
         } }
-        model.add_pdb(data)
+        model.add(data) catch { pdbv.chem.BadFile { reason } => {
+            std.sys.Stdio.eprintln("\nERROR: $reason: $file")
+            return 1
+        } }
         std.sys.Stdio.write_out("\nINFO: Number of atoms read:  ${model.len()}\n")?
     }
     if model.dropped_altloc {
@@ -62,7 +74,7 @@ priv fn start() -> u8 needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Env
 }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    provide { std.Unsafe } { provide { pdbv.win.C } {
+    provide { std.Unsafe } { provide { pdbv.win.C, pdbv.net.Curl } {
         if std.os.args().contains("--ui") { return provide { ui.WindowHost } { pdbv.desk.start()? } }
         start()?
     } }

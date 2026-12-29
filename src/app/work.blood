@@ -28,10 +28,11 @@ priv fn row(numbers: [i64], width: u64) -> str {
     out
 }
 
+/// A residue's name in its column. Long names take more room, with a space after them.
+priv fn name_column(resid: str) -> str { pdbv.plots.left(resid, std.num.max(resid.len() + 1, 6)) }
+
 priv fn range_line(m: pdbv.chem.Model, r: Range) -> str {
-    let from = pdbv.plots.left(m.atoms[r.from].resid, 6)
-    let to = pdbv.plots.left(m.atoms[r.to].resid, 6)
-    "$from$to${pdbv.plots.left("${r.color}", 6)}"
+    "${name_column(m.atoms[r.from].resid)}${name_column(m.atoms[r.to].resid)}${pdbv.plots.left("${r.color}", 6)}"
 }
 
 priv fn vector_line(p: pdbv.chem.V3, what: str) -> str {
@@ -144,9 +145,11 @@ priv fn atom_index(m: pdbv.chem.Model, i: i64) -> Option<u64> {
 
 /// A range given by two residue names. Traces end at a C-alpha, everything else at the last atom.
 priv fn read_range(m: pdbv.chem.Model, line: str) -> Option<Range> {
-    let a = m.residue(word(line, 0))?
-    let b = m.residue(word(line, 6))?
-    let color = (std.num.parse_i64(word(line, 12)) ?? 0).to_u32()
+    let w = words(line)
+    if w.len() < 2 { return .None }
+    let a = m.residue(w[0])?
+    let b = m.residue(w[1])?
+    let color = int_at(w, 2).to_u32()
     let from = std.num.min(a, b)
     let to = std.num.max(a, b)
     .Some(Range { from: m.span(from).0, to: m.span(to).1 - 1, color })
@@ -254,11 +257,12 @@ pub fn View.load_work(mut v: View, text: str) -> bool {
             if s.at >= s.text.len() { break }
             let line = s.next()
             let .Some(range) = read_range(v.model, line) else { continue }
+            let w = words(line)
             v.custom[i].push(Part {
                 range,
-                kind: (std.num.parse_i64(word(line, 18)) ?? 0).to_u32(),
-                width: (std.num.parse_i64(word(line, 24)) ?? 0).to_u32(),
-                style: (std.num.parse_i64(word(line, 30)) ?? 0).to_u32(),
+                kind: int_at(w, 3).to_u32(),
+                width: int_at(w, 4).to_u32(),
+                style: int_at(w, 5).to_u32(),
             })
         }
     }

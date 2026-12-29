@@ -3,6 +3,8 @@ namespace pdbv.app
 
 pub struct Options {
     pub files: Vec<str> = []
+    /// Codes of entries to fetch from the Protein Data Bank.
+    pub fetch: Vec<str> = []
     pub help: bool = false
     pub calpha: bool = true
     pub backbone: bool = true
@@ -18,9 +20,13 @@ pub struct BadUsage { pub reason: str }
 
 pub const USAGE: str = """
 
-    Usage: pdbv -f pdb_file [ options ]
+    Usage: pdbv -f file [ options ]
+
+     The file is in PDB or mmCIF format, and can be packed with gzip.
 
      options : 
+    --fetch CODE : get this entry from the Protein Data Bank, for example 3POZ
+    --ui :  use the new interface
     -ca :  do NOT create C-ALPHA at start-up
     -bb :  do NOT create BACKBONE at start-up
     -zo :  do NOT create ZONE at start-up
@@ -56,7 +62,7 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
                 o.zone = false
                 continue
             }
-            "-f" | "-r" | "-n" | "-a" | "-b" => (),
+            "-f" | "--fetch" | "-r" | "-n" | "-a" | "-b" => (),
             _ => fail BadUsage { reason: "Unknown option: $name" },
         }
         if i >= args.len() { fail BadUsage { reason: "Missing value after $name." } }
@@ -64,6 +70,7 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
         i += 1
         match name {
             "-f" => o.files.push(value),
+            "--fetch" => o.fetch.push(pdbv.net.entry_code(value) ?? fail BadUsage { reason: "$value is not a PDB code." }),
             "-a" => o.center = value,
             "-r" => o.sphere_radius = positive(name, value)?,
             "-n" => {
@@ -82,7 +89,7 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
             }
         }
     }
-    if o.files.len() == 0 { fail BadUsage { reason: "Missing file name. Try again." } }
+    if o.files.len() + o.fetch.len() == 0 { fail BadUsage { reason: "Missing file name. Try again." } }
     o
 }
 

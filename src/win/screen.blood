@@ -156,6 +156,13 @@ pub fn Screen.add(mut s: Screen, move kind: Kind, title: str, x: i32, y: i32, w:
     id
 }
 
+/// Changes the title of window `id`.
+pub fn Screen.rename(s: Screen, id: u64, title: str) needs { C } {
+    let name = c_bytes(title)
+    C.store_name(s.display, id, name)
+    C.change_property(s.display, id, s.net_name, s.utf8, 8, 0, name, title.len().to_i32())
+}
+
 /// Makes the context current on a window that is never shown, for drawing images only.
 pub fn Screen.stay_hidden(s: Screen) needs { C, std.Unsafe } {
     let attributes: [u64; 14] = [0; 14]

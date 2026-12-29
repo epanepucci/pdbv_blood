@@ -38,6 +38,8 @@ pub enum Action {
     EraseLabel
     Center
     PromptResidue
+    /// Asks for the code of an entry to fetch.
+    Fetch
     Angle
     ClearMeasures
     Undo
@@ -142,6 +144,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         'n' => .ClearNames,
         'e' => .EraseLabel,
         'g' => .Toggle(OBJ_RIBBON),
+        'f' => .Fetch,
         'c' => if ctrl { .PromptResidue } else { .Center },
         'v' => .Angle,
         'w' => .ClearMeasures,
@@ -163,7 +166,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     .Some(a)
 }
 
-pub const HELP: [str; 48] = [
+pub const HELP: [str; 49] = [
     "       D - Distance from At.1 to At.2",
     "       T - Torsion between At.1, At.2, At.3 and At.4",
     "       V - Angle between At.1, At.2 and At.3",
@@ -199,6 +202,7 @@ pub const HELP: [str; 48] = [
     "       C - Center in At.1",
     "<ctrl C> - Center in residue (wait for prompt)",
     "   SPACE - Center on the whole molecule",
+    "       F - Fetch from the Protein Data Bank (wait for prompt)",
     "      F1 - Toggle C-ALPHA Object",
     "      F2 - Toggle BACKBONE Object",
     "      F3 - Toggle ZONES Object",

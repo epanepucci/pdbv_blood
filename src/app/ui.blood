@@ -13,8 +13,12 @@ struct Drag { button: u32, motion: Motion, window: u64, x: i32, y: i32, moved: b
 /// How many pixels the pointer can move during a click.
 const CLICK: i32 = 5
 
+/// What typed text is for: a note, a residue to center on, or an entry to fetch.
+@derive(Copy, Eq)
+enum Ask { Note, Residue, Code }
+
 /// Text being typed, which follows the pointer. `accent` waits for its letter.
-struct Typing { text: str, accent: u8, prompt: bool }
+struct Typing { text: str, accent: u8, ask: Ask }
 
 /// A figure being drawn. Before the button goes down it has no first point yet.
 @derive(Copy)
@@ -34,6 +38,7 @@ pub struct App {
     /// Whether the selected note follows the pointer.
     moving: bool
     quit: bool
+    net: pdbv.net.Net
 }
 
 /// The size a label's fixed-width font has, and the one of the menus.
@@ -47,14 +52,19 @@ pub fn App.open(move view: View, samples: i32, vsync: bool) -> App needs { pdbv.
     for _ in 0..OBJ_COUNT { stored.push(pdbv.win.Stored.new()) }
     App {
         screen, canvas, view, main, stored, mouse_x: 0, mouse_y: 0,
-        drag: .None, typing: .None, sketch: .None, moving: false, quit: false,
+        drag: .None, typing: .None, sketch: .None, moving: false, quit: false, net: pdbv.net.Net {},
     }
 }
 
 /// Runs until the user quits.
-pub fn App.run(mut a: App) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn App.run(mut a: App) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     while !a.quit {
         a.draw_dirty()
+        if a.net.busy() && !a.screen.pending() {
+            // Downloads go on while nothing else happens.
+            a.receive()
+            continue
+        }
         let event = a.screen.next()
         a.handle(event)?
         // Handle everything that has arrived before drawing again.
@@ -63,8 +73,65 @@ pub fn App.run(mut a: App) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sy
             a.handle(more)?
         }
         a.apply_drag()
+        if a.net.busy() { a.receive() }
     }
+    a.net.close()
     a.screen.close()
+}
+
+/// Moves the downloads on and uses what has arrived.
+priv fn App.receive(mut a: App) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
+    for g in a.net.poll(10) {
+        if g.error != "" { a.fail(g.error) } else {
+            match keep_model(g.code, g.data) {
+                .Ok(path) => a.switch_to(path),
+                .Err(why) => a.fail(why),
+            }
+        }
+    }
+    if a.net.busy() {
+        let text = "Fetching from the Protein Data Bank: ${a.net.progress()}"
+        if text != a.view.message {
+            a.view.message = text
+            a.dirty(false)
+        }
+    }
+}
+
+priv fn App.fail(mut a: App, why: str) needs { pdbv.win.C } {
+    a.view.message = why.clone()
+    a.screen.bell()
+    a.dirty(false)
+}
+
+/// Gets an entry from the current folder, or from the Protein Data Bank.
+priv fn App.fetch(mut a: App, text: str) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
+    let .Some(code) = pdbv.net.entry_code(text) else {
+        a.fail("${text.trim()} is not a PDB code")
+        return
+    }
+    if exists(model_name(code)) { a.switch_to(model_name(code)) }
+    else if !a.net.get(code, .Model) { a.fail("Can't use libcurl") }
+}
+
+/// Shows another file, with the same colours and sizes.
+priv fn App.switch_to(mut a: App, path: str) needs { pdbv.win.C, std.Unsafe, std.sys.Fs } {
+    match read_view(path) {
+        .Err(why) => a.fail(why),
+        .Ok(view) => {
+            view.background = a.view.background
+            view.sphere_radius = a.view.sphere_radius
+            view.near_radius = a.view.near_radius
+            view.width = a.view.width
+            view.message = "Opened $path"
+            a.view = move view
+            a.drag = .None
+            a.sketch = .None
+            a.moving = false
+            a.screen.rename(a.main, "PDB viewer looking at $path ...")
+            a.dirty(true)
+        }
+    }
 }
 
 priv fn App.dirty(mut a: App, all: bool) {
@@ -193,7 +260,13 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
         a.canvas.draw_once(cursor, flat)
     }
     if a.typing is .Some(t) {
-        let shown = if t.text != "" { t.text.clone() } else if t.prompt { "Enter residue to center" } else { "I" }
+        let shown = if t.text != "" { t.text.clone() } else {
+            match t.ask {
+                .Residue => "Enter residue to center",
+                .Code => "Enter PDB code to fetch",
+                .Note => "I",
+            }
+        }
         let (x, y) = a.screen.inside(i, a.mouse_x, a.mouse_y)
         let font = a.canvas.font("AvantGarde-Book", 14.0)
         a.canvas.text(target, font, x.to_f32(), y.to_f32(), shown, white, full)
@@ -248,7 +321,7 @@ priv fn App.draw_picture(mut a: App, i: u64, p: Picture) needs { pdbv.win.C, std
     target.resolve()
 }
 
-priv fn App.handle(mut a: App, event: pdbv.win.Event) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn App.handle(mut a: App, event: pdbv.win.Event) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     match event {
         .Expose { window } | .Resize { window } => {
             if a.screen.find(window) is .Some(i) { a.screen.windows[i].dirty = true }
@@ -333,7 +406,7 @@ priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) ne
         return
     }
     if a.typing is .Some(t) {
-        if t.prompt || button == 3 { return }
+        if t.ask != .Note || button == 3 { return }
         a.place_text(button == 2)
         return
     }
@@ -472,21 +545,23 @@ pub fn accented(accent: u8, letter: u8) -> u32 {
     if letter == base { upper } else { upper + 32 }
 }
 
-priv fn App.type_key(mut a: App, sym: u64, text: [u8]) needs { pdbv.win.C } {
+priv fn App.type_key(mut a: App, sym: u64, text: [u8]) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
     let .Some(old) = a.typing else { return }
-    let t = Typing { text: old.text.clone(), accent: old.accent, prompt: old.prompt }
+    let t = Typing { text: old.text.clone(), accent: old.accent, ask: old.ask }
     a.dirty(false)
     if sym == KEY_ESCAPE {
         a.typing = .None
         return
     }
     if sym == KEY_RETURN || sym == KEY_RETURN + 0x80 {
-        if !t.prompt {
+        if t.ask == .Note {
             a.place_text(false)
             return
         }
         a.typing = .None
-        if t.text != "" && !a.view.center_on(t.text) {
+        if t.ask == .Code {
+            if t.text.trim() != "" { a.fetch(t.text) }
+        } else if t.text != "" && !a.view.center_on(t.text) {
             a.view.message = "There is no residue ${t.text}"
         }
         return
@@ -510,7 +585,7 @@ priv fn App.type_key(mut a: App, sym: u64, text: [u8]) needs { pdbv.win.C } {
                 if b != ' ' { t.text.push_scalar(b.to_u32()) }
             }
             t.accent = 0
-        } else if !t.prompt && (b == '`' || b == '\'' || b == '^' || b == '~' || b == '"') {
+        } else if t.ask == .Note && (b == '`' || b == '\'' || b == '^' || b == '~' || b == '"') {
             t.accent = b
         } else if b >= ' ' {
             t.text.push_scalar(b.to_u32())
@@ -575,9 +650,10 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, std.Unsafe, 
         .FullScreen => a.screen.toggle_fullscreen(a.main),
         .InsertText => {
             a.view.show_text = true
-            a.typing = .Some(Typing { text: "", accent: 0, prompt: false })
+            a.typing = .Some(Typing { text: "", accent: 0, ask: .Note })
         }
-        .PromptResidue => a.typing = .Some(Typing { text: "", accent: 0, prompt: true }),
+        .PromptResidue => a.typing = .Some(Typing { text: "", accent: 0, ask: .Residue }),
+        .Fetch => a.typing = .Some(Typing { text: "", accent: 0, ask: .Code }),
         .Draw(figure, filled) => {
             let kind: u32 = match figure {
                 .Line => 0,

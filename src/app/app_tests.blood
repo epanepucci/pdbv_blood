@@ -208,3 +208,35 @@ test "dumped ranges are PDB files again" {
     assert m.len() == 18
     assert m.atoms[0].at == v.at(0) && m.atoms[17].name == "OG"
 }
+
+test "ranges with long chain names are written as mmCIF, and saved work keeps them" {
+    let v = sample(4)
+    assert !v.range_needs_cif()
+    for a in mut v.model.atoms {
+        a.chain = "AB'"
+        a.resid = "${a.resnum + 718}AB'"
+    }
+    v.model.atoms[7].resid = "720CAB'"
+    v.pick(1)
+    v.pick(13)
+    assert v.range_needs_cif()
+    let m = pdbv.chem.Model.new()
+    m.add(std.bytes.of_str(v.range_cif()))?
+    assert m.len() == 18 && m.atoms[0].at == v.at(0) && m.atoms[0].resid == "719AB'" && m.atoms[0].chain == "AB'"
+    assert m.atoms[17].name == "OG" && m.atoms[7].resid == "720CAB'"
+    let text = v.save_work()
+    assert v.load_work(text)
+    assert v.calphas.len() == 1 && v.zones[0].to == 23 && v.save_work() == text
+}
+
+test "a large molecule starts small enough to fit" {
+    let small = sample(10)
+    assert small.turn.m[0] == 1.0
+    let large = sample(60)
+    let area = pdbv.gfx.square_in(500, 500)
+    for i in [0u64, 359] {
+        let c = large.matrix(0.0).apply(large.at(i))
+        assert c.x.abs() < 1.0 && c.y.abs() < 1.0 && c.z.abs() < 1.0
+    }
+    assert large.turn.m[0] < 1.0 && area.w == 500
+}

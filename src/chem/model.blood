@@ -1,4 +1,4 @@
-/// The atoms read from PDB files, and how to find them again.
+/// The atoms read from PDB and mmCIF files, and how to find them again.
 namespace pdbv.chem
 
 pub struct Atom {
@@ -6,8 +6,10 @@ pub struct Atom {
     pub name: str
     pub kind: u32
     pub resname: str
-    /// Residue number, insertion code and chain: `123A` is residue 123 of chain A.
+    /// Residue number, insertion code and chain: `123A` is residue 123 of chain A. The chains of
+    /// large structures can have longer names.
     pub resid: str
+    pub chain: str
     pub restyp: u32
     /// Counts residues from 1 in file order, whatever the file numbers them.
     pub resnum: u64
@@ -24,11 +26,38 @@ pub struct Model {
     first: Vec<u64>
     /// Whether alternative conformations were dropped.
     pub dropped_altloc: bool
+    /// What the file says about the experiment, empty where it doesn't. The first file counts.
+    pub entry: str
+    pub method: str
+    pub cell: Option<UnitCell>
+    pub group: str
 }
 
-pub fn Model.new() -> Model { Model { atoms: [], first: [0], dropped_altloc: false } }
+pub struct BadFile { pub reason: str }
+
+pub fn Model.new() -> Model {
+    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", method: "", cell: .None, group: "" }
+}
 pub fn Model.len(m: Model) -> u64 { m.atoms.len() }
 pub fn Model.residues(m: Model) -> u64 { m.first.len() - 1 }
+
+/// The most bytes that a compressed file may unpack to.
+const LARGEST: u64 = 2_000_000_000
+
+/// What gzip packed into `data`, or `data` itself.
+pub fn unpacked(data: [u8]) -> Vec<u8> fails { BadFile } {
+    if data.len() < 2 || data[0] != 0x1f || data[1] != 0x8b { return data.to_vec() }
+    std.compress.gzip.decompress(data, LARGEST) catch { _ => fail BadFile { reason: "The compressed file is damaged" } }
+}
+
+/// Adds the atoms of a PDB or mmCIF file, which gzip may have packed.
+pub fn Model.add(mut m: Model, data: [u8]) fails { BadFile } {
+    let packed = data.len() > 1 && data[0] == 0x1f && data[1] == 0x8b
+    if packed {
+        let plain = unpacked(data)?
+        if is_cif(plain) { m.add_cif(plain) } else { m.add_pdb(plain) }
+    } else if is_cif(data) { m.add_cif(data) } else { m.add_pdb(data) }
+}
 
 /// Columns `from..to` of a line, without the spaces around them.
 priv fn columns(line: [u8], from: u64, to: u64) -> str {
@@ -73,7 +102,10 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
         at = end + 1
         let record = columns(line, 0, 6)
         let het = record.starts_with("HETATM")
-        if !het && !record.starts_with("ATOM") { continue }
+        if !het && !record.starts_with("ATOM") {
+            if m.atoms.len() == 0 { m.read_header(line, record) }
+            continue
+        }
         if line.len() < 38 { continue }
 
         let element = columns(line, 76, 78)
@@ -99,7 +131,9 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
             else { atom_kind(name) }
 
         let resid = columns(line, 22, 27)
-        resid.push_scalar(column(line, 21).to_u32())
+        let chain = ""
+        chain.push_scalar(column(line, 21).to_u32())
+        resid.push(chain)
         if m.atoms.len() == 0 || last_resid != resid {
             m.first.push(m.atoms.len())
             last_resid = resid.clone()
@@ -127,6 +161,7 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
             restyp: residue_kind(resname)
             resname
             resid
+            chain
             resnum: m.first.len() - 1
             at: v3(x, y, z)
             occ
@@ -134,6 +169,101 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
             het
         })
     }
+}
+
+/// What a PDB file says before its atoms.
+priv fn Model.read_header(mut m: Model, line: [u8], record: str) {
+    match record {
+        "HEADER" => if m.entry == "" { m.entry = columns(line, 62, 66) }
+        "EXPDTA" => if m.method == "" { m.method = columns(line, 10, 79) }
+        "CRYST1" => if m.cell is .None {
+            let n = [std.num.parse_f32(columns(line, c.0, c.1)) ?? 0.0 for c in [(6u64, 15u64), (15, 24), (24, 33), (33, 40), (40, 47), (47, 54)]]
+            let u = UnitCell { a: n[0], b: n[1], c: n[2], alpha: n[3], beta: n[4], gamma: n[5] }
+            if u.real() { m.cell = .Some(u) }
+            m.group = columns(line, 55, 66)
+        }
+        _ => ()
+    }
+}
+
+/// The columns of an mmCIF file that a model needs. The `auth` names are the ones that PDB files
+/// and papers use; the `label` ones stand in for them.
+const ATOM_TAGS: [str; 26] = [
+    "_atom_site.group_pdb", "_atom_site.type_symbol", "_atom_site.label_alt_id",
+    "_atom_site.auth_atom_id", "_atom_site.label_atom_id",
+    "_atom_site.auth_comp_id", "_atom_site.label_comp_id",
+    "_atom_site.auth_asym_id", "_atom_site.label_asym_id",
+    "_atom_site.auth_seq_id", "_atom_site.label_seq_id", "_atom_site.pdbx_pdb_ins_code",
+    "_atom_site.cartn_x", "_atom_site.cartn_y", "_atom_site.cartn_z",
+    "_atom_site.occupancy", "_atom_site.b_iso_or_equiv",
+    "_entry.id", "_exptl.method",
+    "_cell.length_a", "_cell.length_b", "_cell.length_c",
+    "_cell.angle_alpha", "_cell.angle_beta", "_cell.angle_gamma",
+    "_symmetry.space_group_name_h-m",
+]
+
+/// Adds the atoms of an mmCIF file, with the same choices as for a PDB file.
+pub fn Model.add_cif(mut m: Model, data: [u8]) {
+    let c = read_cif(data, ATOM_TAGS)
+    if m.atoms.len() == 0 {
+        m.entry = c.text(data, 17, 0)
+        m.method = c.text(data, 18, 0)
+        m.cell = c.unit_cell(data, 19)
+        m.group = c.text(data, 25, 0)
+    }
+    let altloc = ""
+    for row in 0..c.columns[12].len() {
+        let element = std.text.ascii_upper_str(c.text(data, 1, row))
+        if element == "H" || element == "D" { continue }
+        let alt = c.text(data, 2, row)
+        if alt != "" {
+            if altloc == "" {
+                altloc = alt.clone()
+                m.dropped_altloc = true
+            }
+            if alt != altloc { continue }
+        }
+        let .Some(x) = c.number(data, 12, row) else { continue }
+        let .Some(y) = c.number(data, 13, row) else { continue }
+        let .Some(z) = c.number(data, 14, row) else { continue }
+        let het = c.text(data, 0, row) == "HETATM"
+        let name = c.either(data, 3, 4, row)
+        let kind = if element.len() == 2 { if element == "SE" { ATOM_SULPHUR } else { UNKNOWN } }
+            else if het { hetatm_kind(name) }
+            else { atom_kind(name) }
+        let resname = c.either(data, 5, 6, row)
+        let chain = c.either(data, 7, 8, row)
+        if chain == "" { chain = " " }
+        let resid = "${c.either(data, 9, 10, row)}${c.text(data, 11, row)}$chain"
+        let n = m.atoms.len()
+        if n == 0 || m.atoms[n - 1].resid != resid || m.atoms[n - 1].chain != chain { m.first.push(n) }
+        m.atoms.push(Atom {
+            name
+            kind
+            restyp: residue_kind(resname)
+            resname
+            resid
+            chain
+            resnum: m.first.len() - 1
+            at: v3(x, y, z)
+            occ: c.number(data, 15, row) ?? 1.0
+            bfact: c.number(data, 16, row) ?? 0.0
+            het
+        })
+    }
+}
+
+/// The text of column `k`, or of column `other` when that says nothing.
+priv fn Cif.either(c: Cif, data: [u8], k: u64, other: u64, row: u64) -> str {
+    let s = c.text(data, k, row)
+    if s != "" { s } else { c.text(data, other, row) }
+}
+
+/// The distance from the middle to the farthest atom.
+pub fn Model.radius(m: Model, center: V3) -> f32 {
+    let r: f32 = 0.0
+    for a in m.atoms { r = std.f32.max(r, a.at.dist(center)) }
+    r
 }
 
 /// The mean position of all the atoms.

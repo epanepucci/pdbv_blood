@@ -1,6 +1,53 @@
 /// The files the program reads and writes for a view.
 namespace pdbv.app
 
+/// The name that a fetched entry gets in the current folder.
+pub fn model_name(code: str) -> str { "$code.cif.gz" }
+
+/// Keeps a fetched entry in the current folder and returns its name. A file that is there already
+/// is never written over.
+pub fn keep_model(code: str, data: [u8]) -> Result<str, str> needs { std.sys.Fs } {
+    let path = model_name(code)
+    if exists(path) { return .Ok(path) }
+    let ok = try {
+        std.sys.Fs.write_atomic(path, data)?
+        true
+    } catch { _ => false }
+    if ok { .Ok(path) } else { .Err("Can't write $path") }
+}
+
+/// Fetches an entry and waits for it, before there is a window. Returns the name of its file.
+pub fn fetch_now(code: str) -> Result<str, str> needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
+    let path = model_name(code)
+    if exists(path) {
+        std.sys.Stdio.eprintln("$path is already here")
+        return .Ok(path)
+    }
+    let net = pdbv.net.Net {}
+    if !net.get(code, .Model) { return .Err("Can't use libcurl") }
+    std.sys.Stdio.eprintln("Fetching $code from the Protein Data Bank")
+    let out: Result<str, str> = .Err("Nothing arrived")
+    while net.busy() {
+        for g in net.poll(100) { out = if g.error == "" { keep_model(code, g.data) } else { .Err(g.error.clone()) } }
+    }
+    net.close()
+    if out is .Ok(p) { std.sys.Stdio.eprintln("Saved in $p") }
+    out
+}
+
+/// Reads a file into a new view, or says why not.
+pub fn read_view(path: str) -> Result<View, str> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
+    let model = pdbv.chem.Model.new()
+    model.add(data) catch { pdbv.chem.BadFile { reason } => return .Err("$reason: $path") }
+    if model.len() == 0 { return .Err("There are no atoms in $path") }
+    let view = View.new(move model, path)
+    view.start(true, true, true)
+    // Drawings of an earlier file must not stay on the graphics card.
+    for o in mut view.objects { o.stale = true }
+    .Ok(move view)
+}
+
 /// Writes a file and says so in the view's message.
 pub fn View.write(mut v: View, path: str, data: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
     let ok = try {
@@ -34,8 +81,10 @@ pub fn View.dump_range(mut v: View) needs { std.sys.Fs, std.sys.Stdio } {
     }
     // Numbers that are taken, perhaps by an earlier run, are skipped.
     let base = stem(v.file)
-    while exists("${base}_pdbv${v.dump}.pdb") { v.dump += 1 }
-    v.write("${base}_pdbv${v.dump}.pdb", std.bytes.of_str(v.range_records()))
+    let cif = v.range_needs_cif()
+    let end = if cif { "cif" } else { "pdb" }
+    while exists("${base}_pdbv${v.dump}.$end") { v.dump += 1 }
+    v.write("${base}_pdbv${v.dump}.$end", std.bytes.of_str(if cif { v.range_cif() } else { v.range_records() }))
 }
 
 pub fn View.save(mut v: View) needs { std.sys.Fs, std.sys.Stdio } {

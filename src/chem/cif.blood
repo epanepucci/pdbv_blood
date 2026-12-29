@@ -1,0 +1,176 @@
+/// Reads CIF files, the format of the Protein Data Bank's newer files. Structures, structure
+/// factors and map coefficients all come in it.
+namespace pdbv.chem
+
+/// A value's place in the file. Quotes around it are left out, but remembered.
+@derive(Copy)
+pub struct Cell { from: u32, to: u32, quoted: bool }
+
+@derive(Copy, Eq)
+enum Kind { End, Tag, Loop, Block, Value }
+
+@derive(Copy)
+struct Token { kind: Kind, cell: Cell }
+
+/// The values of some tags. `columns[k]` has one value for each row of the k-th tag's table.
+pub struct Cif { pub columns: Vec<Vec<Cell>> }
+
+priv fn blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+/// Whether the word at `from..to` starts with `word`, ignoring case. `word` is in lower case.
+priv fn starts(data: [u8], from: u64, to: u64, word: [u8]) -> bool {
+    if to - from < word.len() { return false }
+    for i in 0..word.len() {
+        let b = data[from + i]
+        if (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) != word[i] { return false }
+    }
+    true
+}
+
+/// The token at or after `at`, which moves behind it.
+priv fn next_token(data: [u8], mut at: u64) -> Token {
+    let n = data.len()
+    let i = at
+    loop {
+        while i < n && blank(data[i]) { i += 1 }
+        if i < n && data[i] == '#' {
+            while i < n && data[i] != '\n' { i += 1 }
+        } else { break }
+    }
+    if i >= n {
+        at = n
+        return Token { kind: .End, cell: Cell { from: 0, to: 0, quoted: false } }
+    }
+    let first = data[i]
+    if first == ';' && (i == 0 || data[i - 1] == '\n') {
+        // Text over several lines, up to a line that starts with a semicolon.
+        let from = i + 1
+        let to = from
+        while to < n && !(data[to] == '\n' && to + 1 < n && data[to + 1] == ';') { to += 1 }
+        at = std.num.min(to + 2, n)
+        return Token { kind: .Value, cell: Cell { from: from.to_u32(), to: to.to_u32(), quoted: true } }
+    }
+    if first == '\'' || first == '"' {
+        // A quote only ends the value when a space follows, so `'O5''` is `O5'`.
+        let to = i + 1
+        while to < n && data[to] != '\n' && !(data[to] == first && (to + 1 >= n || blank(data[to + 1]))) { to += 1 }
+        at = std.num.min(to + 1, n)
+        return Token { kind: .Value, cell: Cell { from: (i + 1).to_u32(), to: to.to_u32(), quoted: true } }
+    }
+    let to = i
+    while to < n && !blank(data[to]) { to += 1 }
+    at = to
+    let kind: Kind = match first {
+        '_' => .Tag,
+        'l' | 'L' => if to - i == 5 && starts(data, i, to, b"loop_") { .Loop } else { .Value },
+        'd' | 'D' => if starts(data, i, to, b"data_") { .Block } else { .Value },
+        _ => .Value,
+    }
+    Token { kind, cell: Cell { from: i.to_u32(), to: to.to_u32(), quoted: false } }
+}
+
+/// Whether the data is a CIF file, which begins with the name of a block.
+pub fn is_cif(data: [u8]) -> bool {
+    let at: u64 = 0
+    next_token(data, mut at).kind == .Block
+}
+
+/// Reads the values of `tags`, which are in lower case, from the first block. A tag that the file
+/// doesn't have gets an empty column.
+pub fn read_cif(data: [u8], tags: [str]) -> Cif {
+    let out = Cif { columns: Vec.from_fn(tags.len()) { _ => [] } }
+    // Places are stored in 32 bits.
+    if data.len() >= 0xffffffff { return out }
+    let at: u64 = 0
+    let blocks: u64 = 0
+    let t = next_token(data, mut at)
+    loop {
+        match t.kind {
+            .End => break
+            .Block => {
+                blocks += 1
+                if blocks > 1 { break }
+                t = next_token(data, mut at)
+            }
+            .Tag => {
+                let k = wanted(data, t.cell, tags)
+                t = next_token(data, mut at)
+                if t.kind != .Value { continue }
+                if k is .Some(i) { out.columns[i].push(t.cell) }
+                t = next_token(data, mut at)
+            }
+            .Loop => {
+                let places: Vec<u64> = []
+                let any = false
+                t = next_token(data, mut at)
+                while t.kind == .Tag {
+                    let k = wanted(data, t.cell, tags)
+                    if k is .Some(_) { any = true }
+                    places.push(k ?? tags.len())
+                    t = next_token(data, mut at)
+                }
+                let i: u64 = 0
+                while t.kind == .Value {
+                    if any && places[i] < tags.len() { out.columns[places[i]].push(t.cell) }
+                    i += 1
+                    if i >= places.len() { i = 0 }
+                    t = next_token(data, mut at)
+                }
+            }
+            .Value => t = next_token(data, mut at)
+        }
+    }
+    out
+}
+
+priv fn wanted(data: [u8], tag: Cell, tags: [str]) -> Option<u64> {
+    let from = tag.from.to_u64()
+    let to = tag.to.to_u64()
+    for i in 0..tags.len() {
+        if tags[i].len() == to - from && starts(data, from, to, std.bytes.of_str(tags[i])) { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the file leaves the value of this cell open, with `?` or `.`.
+priv fn open(data: [u8], c: Cell) -> bool {
+    c.to == c.from || (!c.quoted && c.to - c.from == 1 && (data[c.from.to_u64()] == '?' || data[c.from.to_u64()] == '.'))
+}
+
+/// The text of row `row` of column `k`, or nothing when the file doesn't say.
+pub fn Cif.text(c: Cif, data: [u8], k: u64, row: u64) -> str {
+    if row >= c.columns[k].len() { return "" }
+    let cell = c.columns[k][row]
+    if open(data, cell) { "" } else { std.text.from_utf8_lossy(data[cell.from.to_u64()..cell.to.to_u64()]).trim() }
+}
+
+pub fn Cif.number(c: Cif, data: [u8], k: u64, row: u64) -> Option<f32> {
+    if row >= c.columns[k].len() { return .None }
+    let cell = c.columns[k][row]
+    if open(data, cell) { return .None }
+    let x = std.num.parse_f32_bytes(data[cell.from.to_u64()..cell.to.to_u64()]) catch { _ => return .None }
+    .Some(x)
+}
+
+/// A crystal's unit cell: its edges in Å and its angles in degrees.
+@derive(Copy)
+pub struct UnitCell { pub a: f32, pub b: f32, pub c: f32, pub alpha: f32, pub beta: f32, pub gamma: f32 }
+
+/// Whether this can be a real cell. Structures that aren't from crystals have one of 1 Å.
+pub fn UnitCell.real(u: UnitCell) -> bool {
+    u.a > 2.0 && u.b > 2.0 && u.c > 2.0 && u.alpha > 10.0 && u.beta > 10.0 && u.gamma > 10.0
+        && u.alpha < 170.0 && u.beta < 170.0 && u.gamma < 170.0
+}
+
+pub const CELL_TAGS: [str; 7] = [
+    "_cell.length_a", "_cell.length_b", "_cell.length_c",
+    "_cell.angle_alpha", "_cell.angle_beta", "_cell.angle_gamma",
+    "_symmetry.space_group_name_h-m",
+]
+
+/// The unit cell, when `CELL_TAGS` are the tags from `first` on.
+pub fn Cif.unit_cell(c: Cif, data: [u8], first: u64) -> Option<UnitCell> {
+    let n = [c.number(data, first + i, 0) ?? 0.0 for i in 0..6u64]
+    let u = UnitCell { a: n[0], b: n[1], c: n[2], alpha: n[3], beta: n[4], gamma: n[5] }
+    if u.real() { .Some(u) } else { .None }
+}

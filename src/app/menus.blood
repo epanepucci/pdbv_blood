@@ -79,6 +79,7 @@ pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
             item("Dump Res in Sphere", .DumpSphere),
             item("Dump Range At.1 to At.2", .DumpRange),
         ]),
+        item("Fetch from RCSB: F", .Fetch),
         item("THE END", .Quit),
         check("Chi1 Chi2", open.contains(.Chi), .TogglePlot(.Chi)),
         check("B-factor", open.contains(.Bfact), .TogglePlot(.Bfact)),

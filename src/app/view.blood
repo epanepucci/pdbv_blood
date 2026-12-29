@@ -227,6 +227,13 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
     v.build_calphas()
     v.build_backbones()
     v.build_zones()
+    v.fit()
+}
+
+/// Zooms out until a molecule that is larger than the window fits.
+pub fn View.fit(mut v: View) {
+    let r = v.model.radius(v.home)
+    if r > EDGE { v.turn = pdbv.gfx.Mat.scaling(EDGE * 0.97 / r).mul(v.turn) }
 }
 
 priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
@@ -856,6 +863,48 @@ pub fn View.sphere_records(v: View) -> str {
         let (from, to) = v.model.span(r)
         for i in from..to { out.push_str(atom_record(1, v.model.atoms[i])) }
     }
+    out.finish()
+}
+
+/// Whether the residues from At.1 to At.2 don't fit the columns of a PDB file.
+pub fn View.range_needs_cif(v: View) -> bool {
+    let r = v.picked_range(0)
+    if r.to >= v.model.len() { return false }
+    if r.to - r.from >= 99999 { return true }
+    for i in r.from..r.to + 1 {
+        let a: view pdbv.chem.Atom = v.model.atoms[i]
+        if a.chain.len() > 1 || a.resname.len() > 3 || a.resnum > 9999 { return true }
+    }
+    false
+}
+
+/// A word of a CIF file, in quotes when it has to be.
+priv fn cif_word(s: str) -> str {
+    if s.trim() == "" { return "." }
+    let first = s.byte(0)
+    let plain = !s.contains("'") && !s.contains("\"") && !s.contains(" ") && first != '_' && first != '#' && first != ';' && first != '$' && first != '['
+    if plain { s.clone() } else if s.contains("\"") { "'$s'" } else { "\"$s\"" }
+}
+
+/// The residues from At.1 to At.2 as an mmCIF file, which has room for long chain names.
+pub fn View.range_cif(v: View) -> str {
+    let r = v.picked_range(0)
+    let out = std.text.Builder.new()
+    out.push_str("data_${stem(v.file).replace(" ", "_")}\n#\nloop_\n")
+    for t in ["group_PDB", "id", "auth_atom_id", "auth_comp_id", "auth_asym_id", "auth_seq_id", "pdbx_PDB_ins_code", "Cartn_x", "Cartn_y", "Cartn_z", "occupancy", "B_iso_or_equiv"] {
+        out.push_str("_atom_site.$t\n")
+    }
+    for i in r.from..std.num.min(r.to + 1, v.model.len()) {
+        let a: view pdbv.chem.Atom = v.model.atoms[i]
+        // The residue's name is its number, an insertion code and the chain.
+        let id = a.resid[0..a.resid.len() - std.num.min(a.chain.len(), a.resid.len())].clone()
+        let letter = id.len() > 0 && id.byte(id.len() - 1) > '9'
+        let number = if letter { id[0..id.len() - 1].clone() } else { id.clone() }
+        let insertion = if letter { id[id.len() - 1..id.len()].clone() } else { "?" }
+        let place = "${pdbv.plots.fixed(a.at.x, 0, 3)} ${pdbv.plots.fixed(a.at.y, 0, 3)} ${pdbv.plots.fixed(a.at.z, 0, 3)}"
+        out.push_str("${if a.het { "HETATM" } else { "ATOM" }} ${i - r.from + 1} ${cif_word(a.name)} ${cif_word(a.resname)} ${cif_word(a.chain)} ${cif_word(number)} $insertion $place ${pdbv.plots.fixed(a.occ, 0, 2)} ${pdbv.plots.fixed(a.bfact, 0, 2)}\n")
+    }
+    out.push_str("#\n")
     out.finish()
 }
 

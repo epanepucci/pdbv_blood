@@ -5,9 +5,10 @@ test "a search needs every word" {
     assert !matches("show: trace", "side sh")
 }
 
-test "folders and PDB files" {
+test "folders and structures" {
     assert parent("/data/x/a.pdb") == "/data/x" && parent("/a.pdb") == "/" && parent("/") == "/"
-    assert is_pdb("1ABC.PDB") && is_pdb("pdb1abc.ent") && !is_pdb("a.pdb_pdbv") && !is_pdb("pdb")
+    assert is_model("1ABC.PDB") && is_model("pdb1abc.ent") && !is_model("a.pdb_pdbv") && !is_model("pdb")
+    assert is_model("3POZ.cif.gz") && is_model("x.cif") && !is_model("x.tar.gz")
 }
 
 test "one letter for each residue" {

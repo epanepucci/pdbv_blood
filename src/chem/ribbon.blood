@@ -163,9 +163,6 @@ priv fn any_across(along: V3) -> V3 {
     along.cross(other).unit()
 }
 
-/// The letter of an atom's chain, which ends the residue's name.
-priv fn chain_of(m: Model, i: u64) -> u8 { m.atoms[i].resid.byte(m.atoms[i].resid.len() - 1) }
-
 /// The ribbons of all protein chains. They break where the chain does.
 pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring) {
     let calphas: Vec<u64> = [i for i in 0..m.len() if m.atoms[i].kind == ATOM_CA]
@@ -177,15 +174,15 @@ pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring) 
         high = std.f32.max(high, m.atoms[i].bfact)
     }
     // Where each residue is in its chain, and how long that is, for the rainbow.
-    let chains: Vec<u8> = []
+    let chains: Vec<str> = []
     let from: u64 = 0
     while from < calphas.len() {
-        let chain = chain_of(m, calphas[from])
-        if !chains.contains(chain) { chains.push(chain) }
+        let chain = m.atoms[calphas[from]].chain.clone()
         let number = 0u64
         while number < chains.len() && chains[number] != chain { number += 1 }
+        if number == chains.len() { chains.push(chain.clone()) }
         let end = from + 1
-        while end < calphas.len() && chain_of(m, calphas[end]) == chain { end += 1 }
+        while end < calphas.len() && m.atoms[calphas[end]].chain == chain { end += 1 }
 
         let begin = from
         while begin < end {

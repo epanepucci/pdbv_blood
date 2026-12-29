@@ -1,0 +1,29 @@
+/// The libcurl functions that download files, and the C library's stream into memory that they
+/// write to. libcurl does the work inside `perform`, so no threads or callbacks are needed.
+namespace pdbv.net
+
+pub extern service Curl {
+    fn global_init(flags: i64) -> i32 = "curl_global_init"
+    fn easy_new() -> u64 = "curl_easy_init"
+    fn easy_free(easy: u64) = "curl_easy_cleanup"
+    fn set_number(easy: u64, option: i32, ...value: i64) -> i32 = "curl_easy_setopt"
+    fn set_handle(easy: u64, option: i32, ...value: u64) -> i32 = "curl_easy_setopt"
+    /// libcurl copies the text, which ends with a zero.
+    fn set_text(easy: u64, option: i32, ...value: std.ffi.CStr) -> i32 = "curl_easy_setopt"
+    fn get_number(easy: u64, what: i32, ...mut value: i64) -> i32 = "curl_easy_getinfo"
+    fn error_text(code: i32) -> std.ffi.CStr = "curl_easy_strerror"
+    fn multi_new() -> u64 = "curl_multi_init"
+    fn multi_free(multi: u64) = "curl_multi_cleanup"
+    fn multi_add(multi: u64, easy: u64) -> i32 = "curl_multi_add_handle"
+    fn multi_remove(multi: u64, easy: u64) = "curl_multi_remove_handle"
+    fn perform(multi: u64, mut running: i32) -> i32 = "curl_multi_perform"
+    fn poll(multi: u64, extra: u64, count: u32, ms: i32, mut ready: i32) = "curl_multi_poll"
+    /// A `CURLMsg`, or null when there is none left.
+    fn message(multi: u64, mut left: i32) -> u64 = "curl_multi_info_read"
+
+    fn calloc(count: u64, size: u64) -> u64 = "calloc"
+    fn free(at: u64) = "free"
+    fn open_memory(at: u64, size: u64) -> u64 = "open_memstream"
+    fn close_file(file: u64) -> i32 = "fclose"
+    fn copy(@ptr mut to: [u8], from: u64, n: u64) = "memcpy"
+}

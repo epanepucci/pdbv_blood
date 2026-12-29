@@ -1,0 +1,14 @@
+namespace pdbv.net
+
+test "codes of entries" {
+    assert entry_code(" 3poz ") == .Some("3POZ") && entry_code("pdb_00003poz") == .Some("3POZ")
+    assert entry_code("PDB_1000ABCD") == .Some("pdb_1000abcd")
+    for bad in ["", "3po", "3pozz", "apoz", "0abc", "3p/z", "pdb_3poz", "pdb_0000apoz", "pdb_00003po%", "../3poz"] { assert entry_code(bad) is .None }
+}
+
+test "addresses" {
+    assert address("3POZ", .Model) == "https://files.rcsb.org/download/3POZ.cif.gz"
+    assert address("pdb_1000abcd", .Model) == "https://files.rcsb.org/download/pdb_1000abcd.cif.gz"
+    assert address("3POZ", .Map) == "https://files.rcsb.org/validation/download/3poz_validation_2fo-fc_map_coef.cif.gz"
+    assert address("3POZ", .Difference) == "https://files.rcsb.org/validation/download/3poz_validation_fo-fc_map_coef.cif.gz"
+}

@@ -21,6 +21,7 @@ pub enum Msg {
     Files
     Folder(str)
     Open(str)
+    Fetch(str)
     Query(str)
     Step(i64)
     Enter
@@ -30,7 +31,7 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Text }
+pub enum Modal { None, Commands, Files, Text, Code }
 
 /// A menu at a point of the window.
 pub struct Menu { pub x: f32, pub y: f32, pub title: str, pub items: Vec<pdbv.app.Item> }
@@ -49,7 +50,7 @@ struct Held { button: ui.Button, x: f32, y: f32, moved: bool }
 struct Glide { from: pdbv.chem.V3, from_shift: pdbv.chem.V3, to: pdbv.chem.V3, to_shift: pdbv.chem.V3, start: u64 }
 
 /// Work that needs files, done after the messages.
-pub enum Task { Act(pdbv.app.Action), List(str), Open(str) }
+pub enum Task { Act(pdbv.app.Action), List(str), Open(str), Fetch(str) }
 
 const GLIDE_NS: u64 = 260_000_000
 const TOAST_NS: u64 = 4_000_000_000
@@ -198,6 +199,7 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
         .FullScreen => cmds.fullscreen(),
         .ToggleHelp | .PromptResidue => s.open_modal(.Commands, mut cmds),
         .InsertText => s.open_modal(.Text, mut cmds),
+        .Fetch => s.open_modal(.Code, mut cmds),
         .Draw(figure, filled) => {
             let kind: u32 = match figure {
                 .Line => 0,
@@ -430,6 +432,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.modal = .None
             s.todo.push(.Open(move path))
         }
+        .Fetch(code) => {
+            s.modal = .None
+            s.todo.push(.Fetch(move code))
+        }
         .Query(text) => {
             s.query = move text
             s.choice = 0
@@ -449,6 +455,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                     s.view.undo.push(pdbv.app.UNDO_TEXT)
                     s.view.note = s.view.notes.len() - 1
                     s.act(.EditText, mut cmds)
+                }
+            } else if s.modal == .Code {
+                match pdbv.net.entry_code(s.query) {
+                    .Some(code) => cmds.send(.Fetch(code)),
+                    .None => if s.query.trim() == "" { s.modal = .None } else { s.notify("${s.query.trim()} is not a PDB code", true) },
                 }
             } else if s.choice < s.found.len() {
                 s.modal = .None

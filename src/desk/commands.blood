@@ -22,6 +22,7 @@ pub fn commands(s: State) -> Vec<Choice> {
     let v: view pdbv.app.View = s.view
     let out: Vec<Choice> = [
         Choice { label: "Open file…", keys: "Ctrl O", on: false, msg: .Files }
+        command("Fetch from the Protein Data Bank (RCSB)…", "F", .Fetch)
         command("Center on the selected atom", "C", .Center)
         command("Center on the whole molecule", "Space", .ResetCenter)
         command("Measure distance", "D", .Distance)
@@ -139,6 +140,9 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
             }
         }
     }
+    if pdbv.net.entry_code(typed) is .Some(code) {
+        out.push(Choice { label: "Fetch $code from the Protein Data Bank", keys: "", on: false, msg: .Fetch(code) })
+    }
     for c in commands(s) {
         if out.len() >= MOST { break }
         if matches(c.label.lower(), query) { out.push(c.clone()) }
@@ -146,7 +150,7 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
     out
 }
 
-/// The folders and PDB files of `s.folder` that fit what was typed.
+/// The folders and structures of `s.folder` that fit what was typed.
 pub fn search_files(s: State, typed: str) -> Vec<Choice> {
     let query = typed.lower()
     let out: Vec<Choice> = []
@@ -169,10 +173,11 @@ pub fn parent(path: str) -> str {
     if cut == 0 { "/" } else { path[0..cut].clone() }
 }
 
-/// Whether a file name looks like a PDB file's.
-pub fn is_pdb(name: str) -> bool {
+/// Whether a file name looks like that of a structure.
+pub fn is_model(name: str) -> bool {
     let n = name.lower()
-    n.ends_with(".pdb") || n.ends_with(".ent")
+    let plain = if n.ends_with(".gz") { n[0..n.len() - 3].clone() } else { n }
+    plain.ends_with(".pdb") || plain.ends_with(".ent") || plain.ends_with(".cif")
 }
 
 priv fn entry(label: str, action: pdbv.app.Action) -> pdbv.app.Item {

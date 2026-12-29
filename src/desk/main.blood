@@ -14,6 +14,7 @@ struct Args {
     atoms: bool = false
     light: bool = false
     plots: bool = false
+    fetch: str = ""
 }
 
 priv fn parse(args: [str]) -> Args {
@@ -22,6 +23,7 @@ priv fn parse(args: [str]) -> Args {
     while i < args.len() {
         let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
         match args[i] {
+            "--fetch" => { a.fetch = next.clone(); i += 1 }
             "--spin" => { a.spin = std.num.parse_u64(next) ?? 0; i += 1 }
             "--shot" => { a.shot = next; i += 1 }
             "--width" => { a.w = (std.num.parse_i32(next) ?? 1360).to_f32(); i += 1 }
@@ -47,19 +49,16 @@ priv fn start_with_ribbons(mut v: pdbv.app.View) {
     v.objects[trace].visible = !v.objects[ribbon].visible
 }
 
-/// Reads a PDB file into a new view, or says why not.
+/// Reads a file into a new view, or says why not.
 priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } {
-    let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
-    let model = pdbv.chem.Model.new()
-    model.add_pdb(data)
-    if model.len() == 0 { return .Err("There are no atoms in $path") }
-    let view = pdbv.app.View.new(move model, path)
-    view.start(true, true, true)
-    start_with_ribbons(mut view)
-    // Drawings of an earlier file must not stay on the graphics card.
-    for o in mut view.objects { o.stale = true }
-    view.show_text = true
-    .Ok(move view)
+    match pdbv.app.read_view(path) {
+        .Err(why) => .Err(why),
+        .Ok(view) => {
+            start_with_ribbons(mut view)
+            view.show_text = true
+            .Ok(move view)
+        }
+    }
 }
 
 priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
@@ -72,7 +71,7 @@ priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
     for folders in [true, false] {
         for e in found {
             let is_folder = e.kind == .Dir
-            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !is_pdb(e.name)) { continue }
+            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !is_model(e.name)) { continue }
             s.files.push((e.name.clone(), is_folder))
         }
     }
@@ -97,21 +96,53 @@ priv fn save_image(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.wi
     s.tell()
 }
 
+priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
+    match read_view(path) {
+        .Err(why) => s.notify(why, true),
+        .Ok(view) => {
+            s.view = move view
+            s.hover = .None
+            s.menu = .None
+            s.first = 1
+            s.stale = true
+            s.plots_stale = true
+            s.notify("Opened $path", false)
+        }
+    }
+}
+
+/// Moves the downloads on and uses what has arrived. Returns whether the window has to change.
+priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
+    let done = net.poll(0)
+    for g in done {
+        if g.error != "" { s.notify(g.error, true) } else {
+            match pdbv.app.keep_model(g.code, g.data) {
+                .Ok(path) => s.open(path),
+                .Err(why) => s.notify(why, true),
+            }
+        }
+    }
+    if net.busy() {
+        let text = "Fetching from the Protein Data Bank: ${net.progress()}"
+        if text == s.toast { return false }
+        s.notify(text, false)
+        return true
+    }
+    done.len() > 0
+}
+
 /// Does the work that needs files.
-priv fn State.work(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper: Paper) needs { pdbv.net.Curl, pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let tasks = std.mem.take(mut s.todo)
     for t in tasks {
         match t {
             .List(folder) => s.list(folder),
-            .Open(path) => match read_view(path) {
-                .Err(why) => s.notify(why, true),
-                .Ok(view) => {
-                    s.view = move view
-                    s.hover = .None
-                    s.first = 1
-                    s.notify("Opened $path", false)
-                }
-            },
+            .Open(path) => s.open(path),
+            .Fetch(code) => {
+                let path = pdbv.app.model_name(code)
+                if pdbv.app.exists(path) { s.open(path) }
+                else if !net.get(code, .Model) { s.notify("Can't use libcurl", true) }
+            }
             .Act(action) => {
                 match action {
                     .Save => s.view.save(),
@@ -163,10 +194,23 @@ priv fn show(mut s: State, mut sh: ui.Window, plate: Plate, scale: f32) needs { 
 
 priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
 
-pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let args = parse(std.os.args())
+    if args.fetch != "" {
+        let .Some(code) = pdbv.net.entry_code(args.fetch) else {
+            std.sys.Stdio.eprintln("ERROR: ${args.fetch} is not a PDB code")
+            return 1
+        }
+        match pdbv.app.fetch_now(code) {
+            .Ok(path) => args.file = path,
+            .Err(why) => {
+                std.sys.Stdio.eprintln("ERROR: $why")
+                return 1
+            }
+        }
+    }
     if args.file == "" {
-        std.sys.Stdio.eprintln("usage: pdbv --ui [--light] FILE.pdb")
+        std.sys.Stdio.eprintln("usage: pdbv --ui [--light] FILE\n       pdbv --ui [--light] --fetch CODE")
         return 1
     }
     let view = match read_view(args.file) {
@@ -204,6 +248,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env,
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText { advance: 7.0 }
 
+    let net = pdbv.net.Net {}
     let frames: Vec<u64> = []
     let last = std.perf.now_ns()
     let again = false
@@ -218,9 +263,10 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env,
         let scale = if args.headless { 2.0 } else if sh.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 }
         let paper = Paper { scale, background: background(s.dark), light: !s.dark }
         if s.todo.len() > 0 {
-            s.work(mut stage, paper)?
+            s.work(mut stage, mut net, paper)?
             w.invalidate()
         }
+        if net.busy() && s.receive(mut net) { w.invalidate() }
         for image in s.closed { sh.release_image(image) }
         s.closed.clear()
         if args.spin > 0 {
@@ -271,6 +317,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, std.Unsafe, std.sys.Env,
         frames.sort()
         std.sys.Stdio.write_out("${stage.plate.w} x ${stage.plate.h} pixels, ${s.view.model.len()} atoms, $n frames: median ${ms(frames[n / 2])} ms, 95% ${ms(frames[n * 95 / 100])} ms\n")?
     }
+    net.close()
     sh.close()
     stage.close()
     0
