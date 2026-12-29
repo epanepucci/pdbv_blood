@@ -171,25 +171,6 @@ pub fn View.dump_range(mut v: View) needs { std.sys.Fs, std.sys.Stdio } {
     v.write("${base}_pdbv${v.dump}.$end", std.bytes.of_str(if cif { v.range_cif() } else { v.range_records() }))
 }
 
-pub fn View.save(mut v: View) needs { std.sys.Fs, std.sys.Stdio } {
-    v.write("${v.file}_pdbv", to_latin1(v.save_work()))
-}
-
-pub fn View.load(mut v: View) needs { std.sys.Fs } {
-    let path = "${v.file}_pdbv"
-    let data = std.sys.Fs.read(path) catch { _ => {
-        v.message = "Can't read $path"
-        v.bell = true
-        return
-    } }
-    if v.load_work(std.text.from_windows_1252(data)) {
-        v.message = "Loaded $path"
-    } else {
-        v.message = "$path is not a pdbv file"
-        v.bell = true
-    }
-}
-
 pub fn View.write_plot(mut v: View, plot: Plot) needs { std.sys.Fs, std.sys.Stdio } {
     if plot == .Chi {
         v.write("pdbv_chi12.dat", std.bytes.of_str(pdbv.plots.chi_report(v.model, v.chi.rows)))

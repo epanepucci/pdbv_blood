@@ -37,6 +37,66 @@ pub fn Mat.scaling(k: f32) -> Mat {
     r
 }
 
+/// Whether the matrix only turns and scales.
+pub fn Mat.turns(a: Mat) -> bool {
+    let m = a.m
+    for i in [3u64, 7, 11, 12, 13, 14] { if m[i].abs() > 0.0001 { return false } }
+    if (m[15] - 1.0).abs() > 0.0001 { return false }
+    let size = m[0] * m[0] + m[1] * m[1] + m[2] * m[2]
+    if !(size > 0.00000001) { return false }
+    for i in 0..3u64 {
+        for j in i..3u64 {
+            let dot = m[4 * i] * m[4 * j] + m[4 * i + 1] * m[4 * j + 1] + m[4 * i + 2] * m[4 * j + 2]
+            if (dot - (if i == j { size } else { 0.0 })).abs() > 0.02 * size { return false }
+        }
+    }
+    // A mirror image has a negative volume.
+    m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]) > 0.0
+}
+
+/// The rotation of a matrix that turns and scales, as a unit quaternion: x, y, z, w.
+priv fn Mat.quaternion(a: Mat) -> [f32; 4] {
+    let k = 1.0 / std.f32.sqrt(a.m[0] * a.m[0] + a.m[1] * a.m[1] + a.m[2] * a.m[2])
+    let b = Mat.scaling(k).mul(a)
+    let q: [f32; 4] = [
+        std.f32.sqrt(std.f32.max(1.0 + b.m[0] - b.m[5] - b.m[10], 0.0)) / 2.0,
+        std.f32.sqrt(std.f32.max(1.0 - b.m[0] + b.m[5] - b.m[10], 0.0)) / 2.0,
+        std.f32.sqrt(std.f32.max(1.0 - b.m[0] - b.m[5] + b.m[10], 0.0)) / 2.0,
+        std.f32.sqrt(std.f32.max(1.0 + b.m[0] + b.m[5] + b.m[10], 0.0)) / 2.0,
+    ]
+    // The largest part is safe to divide by.
+    let big: u64 = 0
+    for i in 1..4u64 { if q[i] > q[big] { big = i } }
+    let d = 1.0 / (4.0 * q[big])
+    match big {
+        0 => [q[0], (b.m[1] + b.m[4]) * d, (b.m[8] + b.m[2]) * d, (b.m[6] - b.m[9]) * d],
+        1 => [(b.m[1] + b.m[4]) * d, q[1], (b.m[6] + b.m[9]) * d, (b.m[8] - b.m[2]) * d],
+        2 => [(b.m[8] + b.m[2]) * d, (b.m[6] + b.m[9]) * d, q[2], (b.m[1] - b.m[4]) * d],
+        _ => [(b.m[6] - b.m[9]) * d, (b.m[8] - b.m[2]) * d, (b.m[1] - b.m[4]) * d, q[3]],
+    }
+}
+
+/// The rotation a part `t` of the way from `a` to `b`, without their scales.
+pub fn Mat.between(a: Mat, b: Mat, t: f32) -> Mat {
+    let p = a.quaternion()
+    let q = b.quaternion()
+    let dot = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3]
+    // The short way round.
+    let side: f32 = if dot < 0.0 { -1.0 } else { 1.0 }
+    let angle = std.f32.acos(std.f32.min(dot.abs(), 1.0))
+    let (u, w) = if angle < 0.001 { (1.0 - t, t * side) }
+        else { (std.f32.sin((1.0 - t) * angle) / std.f32.sin(angle), side * std.f32.sin(t * angle) / std.f32.sin(angle)) }
+    let c: [f32; 4] = [u * p[0] + w * q[0], u * p[1] + w * q[1], u * p[2] + w * q[2], u * p[3] + w * q[3]]
+    let n = 1.0 / std.f32.sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2] + c[3] * c[3])
+    let (x, y, z, s) = (c[0] * n, c[1] * n, c[2] * n, c[3] * n)
+    Mat { m: [
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * s), 2.0 * (x * z - y * s), 0.0,
+        2.0 * (x * y - z * s), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * s), 0.0,
+        2.0 * (x * z + y * s), 2.0 * (y * z - x * s), 1.0 - 2.0 * (x * x + y * y), 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ] }
+}
+
 @derive(Copy)
 pub enum Axis { X, Y, Z }
 

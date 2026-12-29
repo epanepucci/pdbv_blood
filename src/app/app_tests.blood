@@ -154,46 +154,10 @@ test "zooming in and out again changes nothing" {
     assert (v.turn.m[0] - 1.0).abs() < 0.0001
 }
 
-test "saved work comes back" {
-    let v = sample(4)
-    for i in [1u64, 7, 13, 19] { v.pick(i) }
-    v.act(.Distance)
-    v.act(.Torsion)
-    v.act(.Line)
-    v.act(.AddResidue)
-    v.act(.AddSide)
-    v.drawings.push(Drawing { x1: 1, y1: 2, x2: -3, y2: 4, color: 7, width: 2, style: 0, figure: 1, filled: true })
-    v.notes.push(Note { x: 10, y: 20, color: 7, text: "São  Carlos", size: 14.0, font: "Times-Roman" })
-    v.drag_turn(30.0, 10.0)
-    v.act(.SaveView(3))
-    v.custom[2].push(Part { range: Range { from: 0, to: 23, color: 1 }, kind: 1, width: 4, style: 2 })
-    let text = v.save_work()
-
-    let w = sample(4)
-    assert w.load_work(text)
-    assert w.names.len() == 4 && w.distances[0] == (19, 13) && w.torsions[0] == (19, 13, 7, 1)
-    assert w.joins[0].color == pdbv.chem.LGREEN
-    assert w.residues[0] == 4 && w.sides[0] == 4
-    assert w.drawings[0].x2 == -3 && w.drawings[0].filled
-    assert w.notes[0].text == "São  Carlos" && w.notes[0].font == "Times-Roman"
-    assert w.memories[3].used && (w.memories[3].turn.m[0] - v.turn.m[0]).abs() < 0.0001
-    assert w.objects[12].shape.mesh.runs[0].width == 4
-    assert w.save_work() == text
-}
-
-test "a damaged file leaves out what it can't use" {
-    let v = sample(2)
-    assert !v.load_work("ATOM")
-    assert v.calphas.len() == 1
-    let text = "# Number of SideChains:  |      1     \n99Z\n# Number of Residues:    |      0\n# Number of Names:       |      2\n5000\n3\n# Number of Distances:   |      900000000\n1 2\n"
-    assert v.load_work(text)
-    assert v.sides.len() == 0 && v.names.len() == 1 && v.distances.len() == 1
-}
-
 test "keys and modifiers" {
     assert key_action('a', false, false) == .Some(.SphereAtoms)
     assert key_action('a', true, false) == .Some(.SphereResidues)
-    assert key_action(KEY_PAD0 + 3, false, false) == .Some(.Toggle(13))
+    assert key_action(KEY_PAD0 + 3, false, false) is .None && key_action('b', true, false) == .Some(.Bookmark)
     assert key_action(KEY_PAD0 + 3, true, false) == .Some(.SaveView(3))
     assert key_action(KEY_F1 + 11, false, false) == .Some(.ToggleStereo)
     assert key_action('q', false, false) is .None
@@ -209,7 +173,7 @@ test "dumped ranges are PDB files again" {
     assert m.atoms[0].at == v.at(0) && m.atoms[17].name == "OG"
 }
 
-test "ranges with long chain names are written as mmCIF, and saved work keeps them" {
+test "ranges with long chain names are written as mmCIF" {
     let v = sample(4)
     assert !v.range_needs_cif()
     for a in mut v.model.atoms {
@@ -224,9 +188,6 @@ test "ranges with long chain names are written as mmCIF, and saved work keeps th
     m.add(std.bytes.of_str(v.range_cif()))?
     assert m.len() == 18 && m.atoms[0].at == v.at(0) && m.atoms[0].resid == "719AB'" && m.atoms[0].chain == "AB'"
     assert m.atoms[17].name == "OG" && m.atoms[7].resid == "720CAB'"
-    let text = v.save_work()
-    assert v.load_work(text)
-    assert v.calphas.len() == 1 && v.zones[0].to == 23 && v.save_work() == text
 }
 
 test "a large molecule starts small enough to fit" {

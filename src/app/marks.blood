@@ -1,0 +1,370 @@
+/// Bookmarks: a view of the molecule, with what is shown, the measurements and a note, in a form
+/// that can be written to a file. Atoms and residues go by name, so that a bookmark also fits
+/// another file of the same structure.
+namespace pdbv.app
+
+@derive(std.Json)
+pub struct Bookmark {
+    pub id: u64 = 0
+    pub name: str
+    pub note: str = ""
+    /// The selected atoms, newest first.
+    pub atoms: Vec<str> = []
+    pub place: Place
+    pub show: Show
+    /// The measurements, if they are kept.
+    pub measures: Option<Measures> = .None
+}
+
+@derive(std.Json)
+pub struct Place { pub center: Vec<f32>, pub shift: Vec<f32>, pub turn: Vec<f32>, pub slab: Vec<f32> }
+
+/// What is shown, and what each object is made of.
+@derive(std.Json)
+pub struct Show {
+    pub objects: Vec<str> = []
+    pub coloring: str = ""
+    pub calphas: Vec<Stretch> = []
+    pub backbones: Vec<Stretch> = []
+    pub zones: Vec<Stretch> = []
+    pub residues: Vec<str> = []
+    pub sides: Vec<str> = []
+    pub sphere: Option<Ball> = .None
+    pub map_level: f32 = 1.5
+    pub difference_level: f32 = 3.0
+    pub map_radius: f32 = 12.0
+}
+
+/// Residues from one to another. Without a name, it goes to the end of the model.
+@derive(std.Json)
+pub struct Stretch { pub from: str = "", pub to: str = "", pub color: u32 = 0 }
+
+/// What the sphere object was made from.
+@derive(std.Json)
+pub struct Ball { pub center: Vec<f32>, pub radius: f32, pub contents: str = "" }
+
+@derive(std.Json)
+pub struct Measures {
+    pub labels: Vec<str> = []
+    pub distances: Vec<Vec<str>> = []
+    pub angles: Vec<Vec<str>> = []
+    pub torsions: Vec<Vec<str>> = []
+    /// Hydrogen bonds, or neighbours.
+    pub contacts: Vec<Vec<str>> = []
+    pub lines: Vec<Line> = []
+    pub drawings: Vec<Drawing> = []
+    pub texts: Vec<Note> = []
+}
+
+@derive(std.Json)
+pub struct Line { pub from: str, pub to: str, pub color: u32 = 7, pub style: u32 = 0, pub width: u32 = 2 }
+
+const OBJECT_NAMES: [(u32, str); 10] = [
+    (OBJ_CALPHA, "c-alphas"), (OBJ_BACKBONE, "backbone"), (OBJ_ZONE, "all atoms"), (OBJ_SPHERE, "sphere"),
+    (OBJ_RESIDUES, "residues"), (OBJ_SIDES, "side chains"), (OBJ_SUPPORT, "trace"), (OBJ_RIBBON, "ribbons"),
+    (OBJ_MAP, "2fo-fc"), (OBJ_DIFFERENCE, "fo-fc"),
+]
+const COLORING_NAMES: [(pdbv.chem.Coloring, str); 4] = [(.Fold, "structure"), (.Chain, "chain"), (.Rainbow, "rainbow"), (.Bfactor, "b-factor")]
+const CONTENTS_NAMES: [(Contents, str); 3] = [(.Atoms, "atoms"), (.Residues, "residues"), (.Sides, "side chains")]
+
+/// The measurements on the screen, to bring back after a bookmark replaced them.
+@derive(Eq)
+pub struct Kept {
+    names: Vec<u64>
+    distances: Vec<(u64, u64)>
+    near: Vec<(u64, u64)>
+    torsions: Vec<(u64, u64, u64, u64)>
+    angles: Vec<(u64, u64, u64)>
+    joins: Vec<Join>
+    drawings: Vec<Drawing>
+    notes: Vec<Note>
+}
+
+/// Finds residues and atoms by name. A name that comes more than once, as in files with several
+/// models, gets a number: `12A#2`.
+struct NameTable { at: std.Map<str, Vec<u64>> }
+
+priv fn names_of(m: pdbv.chem.Model) -> NameTable {
+    let at: std.Map<str, Vec<u64>> = std.Map.new<str, Vec<u64>>()
+    for r in 1..m.residues() + 1 {
+        let (from, to) = m.span(r)
+        if from >= to { continue }
+        at.update_or_insert_str(m.atoms[from].resid, { => [r] }) { mut list => list.push(r) }
+    }
+    NameTable { at }
+}
+
+priv fn NameTable.residue(n: NameTable, m: pdbv.chem.Model, r: u64) -> str {
+    let id = m.atoms[m.span(r).0].resid.clone()
+    let list = n.at.get_view_str(id) ?? return id
+    for i in 1..list.len() { if list[i] == r { return "$id#${i + 1}" } }
+    id
+}
+
+pub fn NameTable.atom(n: NameTable, m: pdbv.chem.Model, atom: u64) -> str {
+    let r = m.atoms[atom].resnum
+    let (from, _) = m.span(r)
+    let same: u64 = 1
+    for i in from..atom { if m.atoms[i].name == m.atoms[atom].name { same += 1 } }
+    let name = "${n.residue(m, r)}/${m.atoms[atom].name}"
+    if same > 1 { "$name#$same" } else { name }
+}
+
+/// A name without its number, and the number.
+priv fn numbered(text: str) -> (str, u64) {
+    let cut = text.find("#") ?? return (text.clone(), 1)
+    (text[0..cut].clone(), std.num.parse_u64(text[cut + 1..text.len()]) ?? 0)
+}
+
+priv fn NameTable.find(n: NameTable, text: str) -> Option<u64> {
+    let (id, number) = numbered(text)
+    let list = n.at.get_view_str(id)?
+    if number >= 1 && number <= list.len() { .Some(list[number - 1]) } else { .None }
+}
+
+pub fn NameTable.find_atom(n: NameTable, m: pdbv.chem.Model, text: str) -> Option<u64> {
+    let cut = text.find("/") ?? return .None
+    let r = n.find(text[0..cut])?
+    let end = text[cut + 1..text.len()].clone()
+    let (name, number) = numbered(end)
+    let (from, to) = m.span(r)
+    let same: u64 = 0
+    for i in from..to {
+        if m.atoms[i].name != name { continue }
+        same += 1
+        if same == number { return .Some(i) }
+    }
+    .None
+}
+
+/// Several atoms, or nothing if one isn't there.
+priv fn NameTable.group(n: NameTable, m: pdbv.chem.Model, list: [str], count: u64) -> Option<Vec<u64>> {
+    if list.len() != count { return .None }
+    let out: Vec<u64> = []
+    for text in list { out.push(n.find_atom(m, text)?) }
+    .Some(out)
+}
+
+priv fn NameTable.stretch(n: NameTable, m: pdbv.chem.Model, r: Range) -> Stretch {
+    let last = m.atoms[r.to].resnum
+    Stretch {
+        from: if r.from == 0 { "" } else { n.residue(m, m.atoms[r.from].resnum) }
+        // Also when only water comes after a trace.
+        to: if last == m.residues() { "" } else { n.residue(m, last) }
+        color: r.color
+    }
+}
+
+priv fn NameTable.range(n: NameTable, m: pdbv.chem.Model, s: Stretch) -> Option<Range> {
+    let from = if s.from == "" { 1 } else { n.find(s.from)? }
+    let to = if s.to == "" { m.residues() } else { n.find(s.to)? }
+    .Some(Range { from: m.span(std.num.min(from, to)).0, to: m.span(std.num.max(from, to)).1 - 1, color: s.color })
+}
+
+priv fn xyz(p: pdbv.chem.V3) -> Vec<f32> { [p.x, p.y, p.z] }
+
+priv fn point(list: [f32]) -> Option<pdbv.chem.V3> {
+    if list.len() != 3 { return .None }
+    for x in list { if !(x.abs() < 1000000.0) { return .None } }
+    .Some(pdbv.chem.v3(list[0], list[1], list[2]))
+}
+
+/// What the name of a new bookmark starts as.
+pub fn View.mark_name(v: View) -> str {
+    if v.picked == 0 { return "View" }
+    let a: view pdbv.chem.Atom = v.model.atoms[v.picks[0]]
+    "${a.resname} ${a.resid.trim()}"
+}
+
+/// Whether there is anything on the screen that a bookmark could keep as measurements.
+pub fn View.measured(v: View) -> bool {
+    v.distances.len() + v.near.len() + v.torsions.len() + v.angles.len() + v.joins.len() + v.drawings.len() + v.notes.len() > 0
+}
+
+/// A bookmark of what the window shows, with the measurements if `keep`.
+pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
+    let m: view pdbv.chem.Model = v.model
+    let n = names_of(m)
+    let show = Show {
+        objects: [o.1.clone() for o in OBJECT_NAMES if v.objects[o.0.to_u64()].visible]
+        calphas: [n.stretch(m, r) for r in v.calphas]
+        backbones: [n.stretch(m, r) for r in v.backbones]
+        zones: [n.stretch(m, r) for r in v.zones]
+        residues: [n.residue(m, r) for r in v.residues]
+        sides: [n.residue(m, r) for r in v.sides]
+        map_level: v.map_level, difference_level: v.difference_level, map_radius: v.map_radius
+    }
+    for c in COLORING_NAMES { if c.0 == v.coloring { show.coloring = c.1.clone() } }
+    if v.objects[OBJ_SPHERE.to_u64()].visible {
+        let contents = ""
+        for c in CONTENTS_NAMES { if c.0 == v.contents { contents = c.1.clone() } }
+        show.sphere = .Some(Ball { center: xyz(v.sphere_at), radius: v.sphere_reach, contents })
+    }
+    let measures: Option<Measures> = if !keep { .None } else {
+        .Some(Measures {
+            labels: [n.atom(m, i) for i in v.names]
+            distances: [[n.atom(m, d.0), n.atom(m, d.1)] for d in v.distances]
+            angles: [[n.atom(m, a.0), n.atom(m, a.1), n.atom(m, a.2)] for a in v.angles]
+            torsions: [[n.atom(m, t.0), n.atom(m, t.1), n.atom(m, t.2), n.atom(m, t.3)] for t in v.torsions]
+            contacts: [[n.atom(m, d.0), n.atom(m, d.1)] for d in v.near]
+            lines: [Line { from: n.atom(m, j.a), to: n.atom(m, j.b), color: j.color, style: j.style, width: j.width } for j in v.joins]
+            drawings: v.drawings.clone()
+            texts: v.notes.clone()
+        })
+    }
+    Bookmark {
+        name: name.clone(), note: note.clone(), show, measures
+        atoms: [n.atom(m, v.picks[k]) for k in 0..std.num.min(v.picked, 4)]
+        place: Place { center: xyz(v.center), shift: xyz(v.shift), turn: [v.turn.m[i] for i in 0..16], slab: [v.near_plane, v.far_plane] }
+    }
+}
+
+priv fn View.kept(v: View) -> Kept {
+    Kept {
+        names: v.names.clone(), distances: v.distances.clone(), near: v.near.clone(), torsions: v.torsions.clone()
+        angles: v.angles.clone(), joins: v.joins.clone(), drawings: v.drawings.clone(), notes: v.notes.clone()
+    }
+}
+
+priv fn View.put_back(mut v: View, move k: Kept) {
+    v.names = k.names
+    v.distances = k.distances
+    v.near = k.near
+    v.torsions = k.torsions
+    v.angles = k.angles
+    v.joins = k.joins
+    v.drawings = k.drawings
+    v.notes = k.notes
+    v.note = 0
+    v.editing = false
+}
+
+/// Undoes that a bookmark replaced the measurements. Returns whether one had.
+pub fn View.unreplace(mut v: View) -> bool {
+    let (kept, undo) = v.replaced.pop() catch { _ => return false }
+    v.put_back(move kept)
+    v.undo = undo
+    true
+}
+
+priv fn View.use_measures(mut v: View, n: NameTable, m: Measures) -> u64 {
+    let lost: u64 = 0
+    let k = Kept { names: [], distances: [], near: [], torsions: [], angles: [], joins: [], drawings: m.drawings.clone(), notes: [] }
+    for text in m.labels { if n.find_atom(v.model, text) is .Some(i) { k.names.push(i) } }
+    for d in m.distances { if n.group(v.model, d, 2) is .Some(a) { k.distances.push((a[0], a[1])) } else { lost += 1 } }
+    for d in m.angles { if n.group(v.model, d, 3) is .Some(a) { k.angles.push((a[0], a[1], a[2])) } else { lost += 1 } }
+    for d in m.torsions { if n.group(v.model, d, 4) is .Some(a) { k.torsions.push((a[0], a[1], a[2], a[3])) } else { lost += 1 } }
+    for d in m.contacts { if n.group(v.model, d, 2) is .Some(a) { k.near.push((a[0], a[1])) } else { lost += 1 } }
+    for l in m.lines {
+        if n.group(v.model, [l.from.clone(), l.to.clone()], 2) is .Some(a) {
+            k.joins.push(Join { a: a[0], b: a[1], color: l.color, style: l.style, width: std.num.min(l.width, 50) })
+        } else { lost += 1 }
+    }
+    for t in m.texts {
+        k.notes.push(Note { size: if t.size >= 4.0 && t.size <= 200.0 { t.size } else { 14.0 }, x: t.x, y: t.y, color: t.color, text: t.text.clone(), font: t.font.clone() })
+    }
+    let old = v.kept()
+    if old == k { return lost }
+    v.replaced.push((move old, v.undo.clone()))
+    v.put_back(move k)
+    v.undo = [UNDO_MEASURES]
+    lost
+}
+
+priv fn View.use_ranges(mut v: View, n: NameTable, show: Show) {
+    let calphas = [r for s in show.calphas if n.range(v.model, s) is .Some(r)]
+    if calphas != v.calphas {
+        v.calphas = calphas
+        v.build_calphas()
+    }
+    let backbones = [r for s in show.backbones if n.range(v.model, s) is .Some(r)]
+    if backbones != v.backbones {
+        v.backbones = backbones
+        v.build_backbones()
+    }
+    let zones = [r for s in show.zones if n.range(v.model, s) is .Some(r)]
+    if zones != v.zones {
+        v.zones = zones
+        v.build_zones()
+    }
+    let residues = [r for s in show.residues if n.find(s) is .Some(r)]
+    if residues != v.residues {
+        v.residues = residues
+        v.build_residues()
+    }
+    let sides = [r for s in show.sides if n.find(s) is .Some(r)]
+    if sides != v.sides {
+        v.sides = sides
+        v.build_sides()
+    }
+}
+
+/// Shows what a bookmark says. Returns the maps that it shows but that aren't there yet. Atoms that
+/// this file doesn't have are left out, and the message counts the measurements lost with them.
+pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
+    let wanted: Vec<u32> = []
+    let n = names_of(v.model)
+    v.picked = 0
+    v.atom_line = ""
+    for text in b.atoms {
+        if v.picked >= 4 { break }
+        if n.find_atom(v.model, text) is .Some(i) {
+            v.picks[v.picked] = i
+            v.picked += 1
+        }
+    }
+    if v.picked > 0 { v.describe() }
+    v.auto_picks = 0
+
+    v.use_ranges(n, b.show)
+    for c in COLORING_NAMES {
+        if c.1 == b.show.coloring && c.0 != v.coloring {
+            v.coloring = c.0
+            v.ribbon_stale = true
+        }
+    }
+    v.set_level(false, b.show.map_level)
+    v.set_level(true, b.show.difference_level)
+    v.set_map_radius(b.show.map_radius)
+    for o in OBJECT_NAMES {
+        let on = b.show.objects.contains(o.1)
+        if on && v.lacks_map(o.0) { wanted.push(o.0) } else { v.objects[o.0.to_u64()].visible = on }
+    }
+    v.contoured = .None
+    if v.objects[OBJ_RIBBON.to_u64()].visible && (v.ribbon_stale || v.objects[OBJ_RIBBON.to_u64()].shape.mesh.verts.len() == 0) { v.build_ribbons() }
+    v.objects[OBJ_SPHERE.to_u64()].visible = false
+    if b.show.sphere is .Some(ball) && point(ball.center) is .Some(at) && ball.radius > 0.0 && ball.radius <= 1000.0 {
+        let contents: Contents = .Atoms
+        for c in CONTENTS_NAMES { if c.1 == ball.contents { contents = c.0 } }
+        v.make_sphere(at, ball.radius, contents)
+    }
+
+    let lost: u64 = if b.measures is .Some(m) { v.use_measures(n, m) } else { 0 }
+    let placed = v.use_place(b.place)
+    v.message = if !placed { "The view of this bookmark is damaged" }
+        else if lost == 1 { "${b.name}: 1 measurement is of atoms that this file doesn't have" }
+        else if lost > 1 { "${b.name}: $lost measurements are of atoms that this file doesn't have" }
+        else { b.name.clone() }
+    if !placed || lost > 0 { v.bell = true }
+    wanted
+}
+
+/// Returns whether the numbers make a view.
+priv fn View.use_place(mut v: View, p: Place) -> bool {
+    let .Some(center) = point(p.center) else { return false }
+    let .Some(shift) = point(p.shift) else { return false }
+    if p.turn.len() != 16 || p.slab.len() != 2 { return false }
+    let turn = pdbv.gfx.Mat.identity()
+    for i in 0..16 {
+        if !(p.turn[i].abs() < 1000000.0) { return false }
+        turn.m[i] = p.turn[i]
+    }
+    // Only a rotation and a zoom: what else a matrix can hold would bend the molecule.
+    if !turn.turns() || !(p.slab[0] > -20000.0 && p.slab[0] < p.slab[1] && p.slab[1] < 20000.0) { return false }
+    v.center = center
+    v.shift = shift
+    v.turn = turn
+    v.near_plane = p.slab[0]
+    v.far_plane = p.slab[1]
+    true
+}

@@ -2,7 +2,16 @@
 namespace pdbv.desk
 
 /// A line of the palette.
-pub struct Choice { pub label: str, pub keys: str, pub on: bool, pub msg: Msg }
+pub struct Choice {
+    pub label: str
+    pub keys: str
+    pub on: bool
+    pub msg: Msg
+    /// More about it, in a fainter colour.
+    pub more: str = ""
+    /// Whether it can't be used, as a file that is gone.
+    pub faint: bool = false
+}
 
 priv fn command(label: str, keys: str, action: pdbv.app.Action) -> Choice {
     Choice { label: label.clone(), keys: keys.clone(), on: false, msg: .Do(action) }
@@ -23,6 +32,9 @@ pub fn commands(s: State) -> Vec<Choice> {
     let out: Vec<Choice> = [
         Choice { label: "Open file…", keys: "Ctrl O", on: false, msg: .Files }
         command("Fetch from the Protein Data Bank (RCSB)…", "F", .Fetch)
+        Choice { label: "Recent files…", keys: "", on: false, msg: .Recent }
+        command("Bookmark this view…", "Ctrl B", .Bookmark)
+        Choice { label: "Bookmarks", keys: "", on: s.marks, msg: .Marks }
         command("Center on the selected atom", "C", .Center)
         command("Show the whole molecule", "Space", .ResetCenter)
         command("Measure distance", "D", .Distance)
@@ -63,10 +75,6 @@ pub fn commands(s: State) -> Vec<Choice> {
         out.push(command("Electron density: lower Fo-Fc level", "", .MapLevel(true, -0.1)))
         out.push(command("Electron density: larger radius", "", .MapRadius(2.0)))
         out.push(command("Electron density: smaller radius", "", .MapRadius(-2.0)))
-    }
-    for i in 10..pdbv.app.OBJ_CUSTOM_END.to_u64() {
-        // Objects that only a saved file can bring.
-        if v.custom[i - 10].len() > 0 { out.push(switch("Show: object $i", "", v.objects[i].visible, .Toggle(i.to_u32()))) }
     }
     out.push(switch("Show: text", "F8", v.show_text, .ToggleText))
     out.push(Choice { label: "Display settings", keys: "", on: s.settings, msg: .Settings })
@@ -116,17 +124,11 @@ pub fn commands(s: State) -> Vec<Choice> {
         out.push(command("All atoms: ${e.0}", "", .Zones(e.1)))
     }
     out.push(command("Save image", "", .SaveImage))
-    out.push(command("Save work in ${v.file}_pdbv", "", .Save))
-    out.push(command("Load work from ${v.file}_pdbv", "", .Load))
     out.push(command("Write the residues from At.1 to At.2 to a file", "", .DumpRange))
     out.push(command("Write chi angles to a file", "", .PlotFile(.Chi)))
     out.push(command("Write B-factors to a file", "", .PlotFile(.Bfact)))
     out.push(command("Print the residues in the sphere", "", .DumpSphere))
     out.push(command("Print the rotation matrix", "Enter", .PrintMatrix))
-    for i in 0..10u32 {
-        out.push(command("Remember this view as $i", "", .SaveView(i)))
-        if v.memories[i.to_u64()].used { out.push(command("Go to view $i", "", .RestoreView(i))) }
-    }
     out.push(command("Quit", "Ctrl Q", .Quit))
     out
 }
@@ -135,6 +137,11 @@ pub fn commands(s: State) -> Vec<Choice> {
 pub fn matches(text: str, query: str) -> bool {
     for word in query.split(" ") { if word != "" && !text.contains(word) { return false } }
     true
+}
+
+/// A bookmark, with the start of its note.
+priv fn mark_choice(b: pdbv.app.Bookmark) -> Choice {
+    Choice { label: "Bookmark: ${b.name}", keys: "", on: false, msg: .Do(.GoTo(b.id)), more: pdbv.app.shorten(b.note.replace("\n", " "), 46, false) }
 }
 
 /// The most lines a search gives.
@@ -161,6 +168,9 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
     if pdbv.net.entry_code(typed) is .Some(code) {
         out.push(Choice { label: "Fetch $code from the Protein Data Bank", keys: "", on: false, msg: .Fetch(code) })
     }
+    if query.trim() != "" {
+        for b in s.shelf.marks { if matches("bookmark: ${b.name} ${b.note}".lower(), query) { out.push(mark_choice(b)) } }
+    }
     for c in commands(s) {
         if out.len() >= MOST { break }
         if matches(c.label.lower(), query) { out.push(c.clone()) }
@@ -168,11 +178,36 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
     out
 }
 
-/// The folders and structures of `s.folder` that fit what was typed.
-pub fn search_files(s: State, typed: str) -> Vec<Choice> {
+/// The recent files that fit what was typed, up to `most` of them.
+pub fn search_recent(s: State, typed: str, most: u64) -> Vec<Choice> {
     let query = typed.lower()
     let out: Vec<Choice> = []
-    if query == "" && s.folder != "/" { out.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)) }) }
+    for r in s.recents.list {
+        if out.len() >= most { break }
+        if !matches("${r.path} ${r.title}".lower(), query) { continue }
+        let name = r.path[(r.path.rfind("/") ?? 0) + 1..r.path.len()].clone()
+        out.push(Choice {
+            label: pdbv.app.shorten(name, 26, false), on: false, msg: .Open(r.path.clone()), faint: !r.here
+            keys: if r.here { pdbv.app.shorten(parent(r.path), 24, true) } else { "not there any more" }
+            more: pdbv.app.shorten(r.title, 34, false)
+        })
+    }
+    if most > SOME && query == "" {
+        out.push(Choice { label: "Open a file from a folder…", keys: "Ctrl O", on: false, msg: .Files })
+        if s.recents.list.len() > 0 { out.push(Choice { label: "Clear recent files", keys: "", on: false, msg: .Do(.ForgetFiles) }) }
+    }
+    out
+}
+
+/// How many recent files come before a folder.
+const SOME: u64 = 4
+
+/// The recent files, and the folders and structures of `s.folder`, that fit what was typed.
+pub fn search_files(s: State, typed: str) -> Vec<Choice> {
+    let query = typed.lower()
+    let out = search_recent(s, typed, SOME)
+    if query == "" && s.recents.list.len() > SOME { out.push(Choice { label: "All recent files…", keys: "", on: false, msg: .Recent }) }
+    if query == "" && s.folder != "/" { out.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)), more: "up from ${pdbv.app.shorten(s.folder, 50, true)}" }) }
     for f in s.files {
         if out.len() >= MOST { break }
         if !matches(f.0.lower(), query) { continue }
@@ -207,6 +242,7 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
     let out: Vec<pdbv.app.Item> = []
     if on_atom {
         out.push(entry("Center here", .Center))
+        out.push(entry("Bookmark…", .Bookmark))
         out.push(entry("Show residue", .AddResidue))
         out.push(entry("Show side chain", .AddSide))
         out.push(entry("Show atoms around", .SphereAtoms))
@@ -220,6 +256,7 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
         out.push(pdbv.app.Item { label: "Stereo", action: .Some(.ToggleStereo), mark: if s.view.stereo { .On } else { .Off } })
         out.push(entry("Clear measurements", .ClearMeasures))
         out.push(entry("Clear labels", .ClearNames))
+        out.push(entry("Bookmark this view…", .Bookmark))
         out.push(entry("Save image", .SaveImage))
     }
     out.push(entry("All commands…", .ToggleHelp))

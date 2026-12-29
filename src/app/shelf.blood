@@ -1,0 +1,318 @@
+/// The files with the bookmarks of each structure, and with the names of recently opened files.
+namespace pdbv.app
+
+/// A file of bookmarks.
+@derive(std.Json)
+struct Book {
+    version: u32 = 1
+    /// The PDB code of the structure, or its path.
+    structure: str = ""
+    /// The number of the next bookmark. None is used twice.
+    next: u64 = 1
+    bookmarks: Vec<Bookmark> = []
+}
+
+/// The bookmarks of the open structure.
+pub struct Shelf {
+    /// Where all files of bookmarks are, and the one of this structure.
+    pub folder: str
+    path: str = ""
+    structure: str = ""
+    pub marks: Vec<Bookmark> = []
+    /// The last one that was deleted here, to bring it back.
+    pub removed: Option<Bookmark> = .None
+    /// Why the file can't be used, or nothing.
+    pub trouble: str = ""
+}
+
+enum Change { Add(Bookmark), Replace(Bookmark), Remove(u64) }
+
+priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("HOME") ?? "." }
+
+pub fn bookmark_folder() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${home()}/.local/share"}/pdbv/bookmarks"
+}
+
+/// A number for a text, always the same one (FNV-1a).
+priv fn digest(text: str) -> str {
+    let h: u64 = 0xcbf29ce484222325
+    for b in std.bytes.of_str(text) { h = std.u64.wrapping_mul(h ^ b.to_u64(), 0x100000001b3) }
+    let out = ""
+    for i in 0..16u64 { out.push_scalar(std.bytes.of_str("0123456789abcdef")[(h >> (60 - 4 * i)) & 15].to_u32()) }
+    out
+}
+
+/// The name of the file for a structure without a PDB code.
+priv fn book_name(path: str) -> str {
+    let name = ""
+    for b in std.bytes.of_str(stem(path)) {
+        if name.len() >= 40 { break }
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
+        name.push_scalar(if plain { b.to_u32() } else { 95 })
+    }
+    "$name-${digest(path)}"
+}
+
+priv fn read_book(path: str) -> Result<Book, str> needs { std.sys.Fs } {
+    if !exists(path) { return .Ok(Book {}) }
+    let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't read the bookmarks in $path") }
+    let book = std.json.decode_bytes<Book>(data) catch { _ => return .Err("The bookmarks in $path are damaged. Repair or move the file to make new ones.") }
+    if book.version > 1 { return .Err("The bookmarks in $path are from a newer pdbv") }
+    .Ok(move book)
+}
+
+/// Reads the bookmarks of the structure in `v`.
+pub fn Shelf.open(mut s: Shelf, v: View) needs { std.sys.Fs } {
+    s.marks = []
+    s.removed = .None
+    s.trouble = ""
+    s.path = ""
+    if v.model.len() == 0 { return }
+    if v.code() is .Some(code) {
+        s.structure = code.clone()
+        s.path = "${s.folder}/$code.json"
+    } else {
+        s.structure = std.sys.Fs.resolve(v.file) catch { _ => v.file.clone() }
+        s.path = "${s.folder}/${book_name(s.structure)}.json"
+    }
+    match read_book(s.path) {
+        .Ok(book) => s.marks = book.bookmarks.clone(),
+        .Err(why) => s.trouble = why,
+    }
+}
+
+/// Changes the file. It is read again first, because another window may have added bookmarks.
+/// Returns why it can't.
+priv fn Shelf.change(mut s: Shelf, change: Change) -> Option<str> needs { std.sys.Fs } {
+    if s.path == "" { return .Some("Open a structure first") }
+    let path = s.path.clone()
+    let structure = s.structure.clone()
+    let folder = s.folder.clone()
+    let done: Result<Vec<Bookmark>, str> = try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.with_lock("$folder/.lock", .Exclusive) { =>
+            match read_book(path) {
+                .Err(why) => .Err(why),
+                .Ok(book) => {
+                    book.structure = structure.clone()
+                    book.apply(change)
+                    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode_pretty(book)))?
+                    .Ok(book.bookmarks.clone())
+                }
+            }
+        }?
+    } catch { _ => .Err("Can't write the bookmarks in $folder") }
+    match done {
+        .Ok(marks) => {
+            s.marks = marks
+            s.trouble = ""
+            .None
+        }
+        .Err(why) => {
+            s.trouble = why.clone()
+            .Some(why)
+        }
+    }
+}
+
+priv fn Book.apply(mut b: Book, change: Change) {
+    match change {
+        .Add(m) => {
+            let new = m.clone()
+            new.id = b.next
+            b.next += 1
+            b.bookmarks.push(new)
+        }
+        .Replace(m) => {
+            for i in 0..b.bookmarks.len() {
+                if b.bookmarks[i].id == m.id {
+                    b.bookmarks[i] = m.clone()
+                    return
+                }
+            }
+            b.bookmarks.push(m.clone())
+        }
+        .Remove(id) => b.bookmarks.retain { m => m.id != id },
+    }
+}
+
+pub fn Shelf.find(s: Shelf, id: u64) -> Option<Bookmark> {
+    for m in s.marks { if m.id == id { return .Some(m.clone()) } }
+    .None
+}
+
+priv fn Shelf.named(s: Shelf, name: str) -> Option<Bookmark> {
+    for m in s.marks { if m.name == name { return .Some(m.clone()) } }
+    .None
+}
+
+/// Makes a change and says how it went, in the view's message.
+priv fn Shelf.tell(mut s: Shelf, mut v: View, change: Change, done: str) -> bool needs { std.sys.Fs } {
+    if s.change(change) is .Some(why) {
+        v.message = why
+        v.bell = true
+        return false
+    }
+    v.message = done.clone()
+    true
+}
+
+pub fn Shelf.add(mut s: Shelf, mut v: View, name: str, note: str, keep: bool) needs { std.sys.Fs } {
+    let title = if name.trim() == "" { v.mark_name() } else { name.trim() }
+    let b = v.bookmark(title, note, keep)
+    let _ = s.tell(mut v, .Add(b), "Bookmark $title saved")
+}
+
+/// Changes the name and the note, and drops the measurements without `keep`.
+pub fn Shelf.edit(mut s: Shelf, mut v: View, id: u64, name: str, note: str, keep: bool) needs { std.sys.Fs } {
+    let .Some(b) = s.find(id) else { return }
+    if name.trim() != "" { b.name = name.trim() }
+    b.note = note.clone()
+    if !keep { b.measures = .None }
+    let done = "Bookmark ${b.name} saved"
+    let _ = s.tell(mut v, .Replace(b), done)
+}
+
+/// Gives a bookmark the view of now, and the measurements of now if it has any.
+pub fn Shelf.renew(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
+    let .Some(old) = s.find(id) else { return }
+    let b = v.bookmark(old.name, old.note, old.measures is .Some(_))
+    b.id = id
+    let _ = s.tell(mut v, .Replace(b), "Bookmark ${old.name} has this view now")
+}
+
+pub fn Shelf.remove(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
+    let .Some(old) = s.find(id) else { return }
+    if s.tell(mut v, .Remove(id), "Bookmark ${old.name} deleted") { s.removed = .Some(old) }
+}
+
+pub fn Shelf.bring_back(mut s: Shelf, mut v: View) needs { std.sys.Fs } {
+    let old: Bookmark = if s.removed is .Some(b) { b.clone() } else { return }
+    let done = "Bookmark ${old.name} is back"
+    if s.tell(mut v, .Replace(old), done) { s.removed = .None }
+}
+
+/// The ten views of the keypad are bookmarks with these names.
+priv fn pad_name(n: u32) -> str { "View $n" }
+
+pub fn Shelf.save_view(mut s: Shelf, mut v: View, n: u32) needs { std.sys.Fs } {
+    if s.named(pad_name(n)) is .Some(old) { s.renew(mut v, old.id) } else { s.add(mut v, pad_name(n), "", false) }
+}
+
+/// The bookmark that an action goes to, or nothing, which it says.
+pub fn Shelf.goal(s: Shelf, mut v: View, action: Action) -> Option<Bookmark> {
+    let found = match action {
+        .GoTo(id) => s.find(id),
+        .RestoreView(n) => s.named(pad_name(n)),
+        _ => .None,
+    }
+    if found is .None && action is .RestoreView(n) {
+        v.message = "${pad_name(n)} isn't saved yet"
+        v.bell = true
+    }
+    found
+}
+
+/// Does what an action says about bookmarks, except going to one. Returns whether it was one.
+pub fn Shelf.perform(mut s: Shelf, mut v: View, action: Action) -> bool needs { std.sys.Fs } {
+    match action {
+        .SaveView(n) => s.save_view(mut v, n),
+        .RenewMark(id) => s.renew(mut v, id),
+        .RemoveMark(id) => s.remove(mut v, id),
+        .BringBackMark => s.bring_back(mut v),
+        _ => return false,
+    }
+    true
+}
+
+/// A file that was opened before.
+pub struct Recent {
+    pub path: str
+    pub title: str = ""
+    /// Whether it is still there.
+    pub here: bool = true
+}
+
+pub struct Recents { pub folder: str, pub list: Vec<Recent> = [] }
+
+/// How many files are remembered.
+const RECENT: u64 = 15
+
+/// The files in the list: a line for each, with the path and the title.
+priv fn read_recent(text: str) -> Vec<Recent> {
+    let out: Vec<Recent> = []
+    for line in text.lines() {
+        if out.len() >= RECENT { break }
+        let cut = line.find("\t") ?? line.len()
+        if cut == 0 { continue }
+        out.push(Recent { path: line[0..cut].clone(), title: line[std.num.min(cut + 1, line.len())..line.len()].clone() })
+    }
+    out
+}
+
+priv fn recent_text(list: [Recent]) -> str {
+    let out = ""
+    for r in list { out.push("${r.path}\t${r.title}\n") }
+    out
+}
+
+/// Puts a file on top of the list.
+priv fn put_first(list: [Recent], new: Recent) -> Vec<Recent> {
+    let out: Vec<Recent> = [new.clone()]
+    for r in list { if r.path != new.path && out.len() < RECENT { out.push(r.clone()) } }
+    out
+}
+
+/// Reads the list, and looks which files are still there.
+pub fn Recents.load(mut r: Recents) needs { std.sys.Fs } {
+    let data = std.sys.Fs.read("${r.folder}/recent") catch { _ => {
+        r.list = []
+        return
+    } }
+    r.list = read_recent(std.text.from_utf8_lossy(data))
+    for f in mut r.list { f.here = exists(f.path) }
+}
+
+/// Reads the list again, changes it and writes it. A list that can't be written does no harm.
+priv fn Recents.change(mut r: Recents, change: ([Recent]) -> Vec<Recent>) needs { std.sys.Fs } {
+    let folder = r.folder.clone()
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.with_lock("$folder/.lock", .Exclusive) { =>
+            r.load()
+            r.list = change(r.list)
+            std.sys.Fs.write_atomic("$folder/recent", std.bytes.of_str(recent_text(r.list)))?
+        }?
+    } catch { _ => () }
+}
+
+/// Remembers that a file was opened.
+pub fn Recents.add(mut r: Recents, file: str, title: str) needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(file) catch { _ => return }
+    // Such a name wouldn't fit on its line.
+    if path.contains("\n") || path.contains("\t") { return }
+    let plain = title.replace("\t", " ").replace("\n", " ")
+    r.change { list => put_first(list, Recent { path: path.clone(), title: plain.clone() }) }
+}
+
+/// Takes a file that is gone off the list.
+pub fn Recents.forget(mut r: Recents, path: str) needs { std.sys.Fs } { r.change { list => [f.clone() for f in list if f.path != path] } }
+
+pub fn Recents.clear(mut r: Recents) needs { std.sys.Fs } { r.change { _ => [] } }
+
+/// The end of a text that is too long, or its start.
+pub fn shorten(text: str, most: u64, keep_end: bool) -> str {
+    let count: u64 = 0
+    for b in std.bytes.of_str(text) { if b & 0xc0 != 0x80 { count += 1 } }
+    if count <= most { return text.clone() }
+    let out = ""
+    let i: u64 = 0
+    let n: u64 = 0
+    while i < text.len() {
+        let wide = std.text.scalar_len(text.byte(i))
+        if if keep_end { n + most > count } else { n + 1 < most } { out.push(text[i..i + wide]) }
+        i += wide
+        n += 1
+    }
+    if keep_end { "…$out" } else { "$out…" }
+}

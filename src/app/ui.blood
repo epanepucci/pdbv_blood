@@ -15,7 +15,7 @@ const CLICK: i32 = 5
 
 /// What typed text is for: a note, a residue to center on, or an entry to fetch.
 @derive(Copy, Eq)
-enum Ask { Note, Residue, Code }
+enum Ask { Note, Residue, Code, Mark }
 
 /// Text being typed, which follows the pointer. `accent` waits for its letter.
 struct Typing { text: str, accent: u8, ask: Ask }
@@ -39,12 +39,14 @@ pub struct App {
     moving: bool
     quit: bool
     net: pdbv.net.Net
+    pub shelf: Shelf
+    pub recents: Recents
 }
 
 /// The size a label's fixed-width font has, and the one of the menus.
 const SMALL: f32 = 13.0
 
-pub fn App.open(move view: View, cache: str, samples: i32, vsync: bool) -> App needs { pdbv.win.C, std.Unsafe } fails { pdbv.win.NoScreen, pdbv.win.BadShader } {
+pub fn App.open(move view: View, move shelf: Shelf, move recents: Recents, cache: str, samples: i32, vsync: bool) -> App needs { pdbv.win.C, std.Unsafe } fails { pdbv.win.NoScreen, pdbv.win.BadShader } {
     let screen = pdbv.win.Screen.open(vsync)?
     let main = screen.add(.Main, "PDB viewer looking at ${view.file} ...", 0, 0, 800, 800)
     let canvas = pdbv.win.Canvas.new(samples)?
@@ -52,7 +54,7 @@ pub fn App.open(move view: View, cache: str, samples: i32, vsync: bool) -> App n
     for _ in 0..OBJ_COUNT { stored.push(pdbv.win.Stored.new()) }
     App {
         screen, canvas, view, main, stored, mouse_x: 0, mouse_y: 0,
-        drag: .None, typing: .None, sketch: .None, moving: false, quit: false, net: pdbv.net.Net { cache: cache.clone() },
+        drag: .None, typing: .None, sketch: .None, moving: false, quit: false, net: pdbv.net.Net { cache: cache.clone() }, shelf, recents,
     }
 }
 
@@ -120,13 +122,19 @@ priv fn App.fetch(mut a: App, text: str) needs { pdbv.win.C, pdbv.net.Curl, std.
 /// Shows another file, with the same colours and sizes.
 priv fn App.switch_to(mut a: App, path: str) needs { pdbv.win.C, std.Unsafe, std.sys.Fs } {
     match read_view(path) {
-        .Err(why) => a.fail(why),
+        .Err(why) => {
+            if !exists(path) { a.recents.forget(path) }
+            a.fail(why)
+        }
         .Ok(view) => {
             view.background = a.view.background
             view.dress_like(a.view)
             view.width = a.view.width
             view.message = "Opened $path"
             a.view = move view
+            a.shelf.open(a.view)
+            if a.shelf.trouble != "" { a.view.message = a.shelf.trouble.clone() }
+            a.recents.add(path, a.view.model.title)
             a.drag = .None
             a.sketch = .None
             a.moving = false
@@ -272,6 +280,7 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
             match t.ask {
                 .Residue => "Enter residue to center",
                 .Code => "Enter PDB code to fetch",
+                .Mark => "Enter a name for the bookmark (${a.view.mark_name()})",
                 .Note => "I",
             }
         }
@@ -481,7 +490,10 @@ priv fn App.right_click(mut a: App, window: u64) needs { pdbv.win.C, pdbv.net.Cu
         .Rama => plot_menu(a.view, .Rama),
         .Chi => plot_menu(a.view, .Chi),
         .Bfact => plot_menu(a.view, .Bfact),
-        _ => main_menu(a.view, a.open_plots()),
+        _ => {
+            a.recents.load()
+            main_menu(a.view, a.open_plots(), a.shelf, a.recents)
+        }
     }
     if a.menu(items) is .Some(action) { a.perform(action)? }
 }
@@ -590,6 +602,9 @@ priv fn App.type_key(mut a: App, sym: u64, text: [u8]) needs { pdbv.win.C, pdbv.
         a.typing = .None
         if t.ask == .Code {
             if t.text.trim() != "" { a.fetch(t.text) }
+        } else if t.ask == .Mark {
+            a.shelf.add(mut a.view, t.text, "", a.view.measured())
+            a.ring()
         } else if t.text != "" && !a.view.center_on(t.text) {
             a.view.message = "There is no residue ${t.text}"
         }
@@ -700,17 +715,25 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, pdbv.net.Cur
         .Toggle(object) => if a.view.lacks_map(object) { a.view.ask_map(object, mut a.net) } else { a.view.act(action) },
         .DumpSphere => std.sys.Stdio.write_out(a.view.sphere_records())?,
         .DumpRange => a.view.dump_range(),
-        .Save => a.view.save(),
-        .Load => a.view.load(),
+        .Bookmark => a.typing = .Some(Typing { text: "", accent: 0, ask: .Mark }),
+        .GoTo(_) | .RestoreView(_) => if a.shelf.goal(mut a.view, action) is .Some(b) {
+            for object in a.view.go_to(b) { a.view.ask_map(object, mut a.net) }
+        },
+        .SaveView(_) | .RenewMark(_) | .RemoveMark(_) | .BringBackMark => { let _ = a.shelf.perform(mut a.view, action) }
+        .Reopen(i) => if i < a.recents.list.len() { a.switch_to(a.recents.list[i].path.clone()) },
+        .ForgetFiles => a.recents.clear(),
         .SaveImage => a.save_image(),
         .PlotFile(p) => a.view.write_plot(p),
         _ => a.view.act(action),
     }
-    if a.view.bell {
-        a.screen.bell()
-        a.view.bell = false
-    }
+    a.ring()
     a.dirty(true)
+}
+
+/// Rings the bell if something went wrong.
+priv fn App.ring(mut a: App) needs { pdbv.win.C } {
+    if a.view.bell { a.screen.bell() }
+    a.view.bell = false
 }
 
 /// The main window as an SGI image, without the help.

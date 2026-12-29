@@ -88,16 +88,24 @@ priv fn save_image(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.wi
 
 priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
     match read_view(path) {
-        .Err(why) => s.notify(why, true),
+        .Err(why) => {
+            // A file that is gone needn't stay on the list.
+            if !pdbv.app.exists(path) { s.recents.forget(path) }
+            s.notify(why, true)
+        }
         .Ok(view) => {
             view.dress_like(s.view)
             s.view = move view
+            s.shelf.open(s.view)
+            s.recents.add(path, s.view.model.title)
             s.hover = .None
             s.menu = .None
             s.first = 1
             s.stale = true
             s.plots_stale = true
-            s.notify("Opened $path", false)
+            s.glide = .None
+            s.zoom_left = 0.0
+            if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) } else { s.notify("Opened $path", false) }
         }
     }
 }
@@ -131,7 +139,18 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
     let tasks = std.mem.take(mut s.todo)
     for t in tasks {
         match t {
-            .List(folder) => s.list(folder),
+            .List(folder) => {
+                s.recents.load()
+                s.list(folder)
+            }
+            .Recent => {
+                s.recents.load()
+                s.refresh()
+            }
+            .Mark(id, name, note, keep) => {
+                if id is .Some(k) { s.shelf.edit(mut s.view, k, name, note, keep) } else { s.shelf.add(mut s.view, name, note, keep) }
+                s.tell()
+            }
             .Open(path) => s.open(path),
             .Fetch(code) => {
                 let path = pdbv.app.model_name(code)
@@ -141,8 +160,12 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
             .Act(action) => {
                 match action {
                     .Toggle(object) => s.view.ask_map(object, mut net),
-                    .Save => s.view.save(),
-                    .Load => s.view.load(),
+                    .SaveView(_) | .RenewMark(_) | .RemoveMark(_) | .BringBackMark => { let _ = s.shelf.perform(mut s.view, action) }
+                    .Reopen(i) => if i < s.recents.list.len() { s.open(s.recents.list[i].path.clone()) },
+                    .ForgetFiles => {
+                        s.recents.clear()
+                        s.notify("The list of recent files is empty", false)
+                    }
                     .DumpRange => s.view.dump_range(),
                     .PlotFile(p) => s.view.write_plot(p),
                     .PrintMatrix => std.sys.Stdio.write_out(s.view.matrix_report())?,
@@ -205,23 +228,19 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
             }
         }
     }
-    if args.file == "" {
-        std.sys.Stdio.eprintln("usage: pdbv --ui [--light] FILE\n       pdbv --ui [--light] --fetch CODE")
-        return 1
-    }
-    let view = match read_view(args.file) {
+    let view = if args.file == "" { pdbv.app.View.new(pdbv.chem.Model.new(), "") } else { match read_view(args.file) {
         .Ok(view) => move view,
         .Err(why) => {
             std.sys.Stdio.eprintln("ERROR: $why")
             return 1
         }
-    }
+    } }
     view.recall_settings()
     let before = view.settings_text()
     if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
 
     // The window comes first: it cannot open while another OpenGL context is current.
-    let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1190.0, min_h_pt: 480.0 } }
+    let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1210.0, min_h_pt: 480.0 } }
     let sh = ui.Window.open(args.w, args.h, "pdbv", .Dark, mode)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("ERROR: cannot open a window. This build may lack wgpu-native; see the README.")
@@ -239,8 +258,22 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
     }
     let s = State.new(move view)
     s.dark = !args.light
-    s.folder = parent(std.sys.Fs.resolve(args.file) catch { _ => "/" })
-    if args.plots { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
+    s.shelf = pdbv.app.Shelf { folder: pdbv.app.bookmark_folder() }
+    s.recents = pdbv.app.Recents { folder: pdbv.app.settings_folder() }
+    if args.file == "" {
+        // Without a file, the recent ones are the first thing to choose from.
+        s.folder = std.sys.Fs.resolve(".") catch { _ => "/" }
+        s.recents.load()
+        s.modal = if s.recents.list.len() > 0 { .Recent } else { .Files }
+        if s.modal == .Files { s.todo.push(.List(s.folder.clone())) }
+        s.refresh()
+    } else {
+        s.folder = parent(std.sys.Fs.resolve(args.file) catch { _ => "/" })
+        s.shelf.open(s.view)
+        if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) }
+        s.recents.add(args.file, s.view.model.title)
+    }
+    if args.plots && args.file != "" { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
     let plates: Vec<Plate> = [Plate.new(), Plate.new(), Plate.new()]
     let w = ui.Scene.open<Msg>(512, args.w, args.h)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
@@ -253,6 +286,8 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
     let moving = false
     let open = true
     while open {
+        // The last frame has been made, so the window and the state agree on the text.
+        if s.modal == .Mark { s.follow_caret(w.focused(), w.eph.caret, w.eph.selection) }
         open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, 32u64)
             sh.poll_inputs_with(if args.spin > 0 || moving { 0 } else { 12 }, mut into, mut w, mut s, text, draw, on)
@@ -284,7 +319,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
             if s.stale || again || resized {
                 s.w = r.w
                 s.h = r.h
-                s.cells = ((r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) + (if s.settings { PANEL } else { 0.0 }) - 28.0) / CELL).to_u64()
+                s.cells = ((r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) + (if s.settings || s.marks { PANEL } else { 0.0 }) - 28.0) / CELL).to_u64()
                 stage.draw(mut s.view, (r.w * scale).to_i32(), (r.h * scale).to_i32(), paper, rings(s))
                 show(mut s, mut sh, stage.plate, scale)
                 // Once more, to show the newest image.

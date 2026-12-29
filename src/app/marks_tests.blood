@@ -1,0 +1,176 @@
+namespace pdbv.app
+
+priv fn busy() -> View {
+    let v = sample(4)
+    for i in [1u64, 7, 13, 19] { v.pick(i) }
+    v.act(.Distance)
+    v.act(.Angle)
+    v.act(.Torsion)
+    v.act(.Line)
+    v.act(.AddResidue)
+    v.act(.AddSide)
+    v.act(.SphereSides)
+    v.act(.Ribbons(.Rainbow))
+    v.near.push((3, 18))
+    v.drawings.push(Drawing { x1: 1, y1: 2, x2: -3, y2: 4, color: 7, width: 2, style: 0, figure: 1, filled: true })
+    v.notes.push(Note { x: 10, y: 20, color: 7, text: "São  \"Carlos\"", size: 14.0, font: "Times-Roman" })
+    v.act(.Center)
+    v.drag_turn(30.0, 10.0)
+    v.zoom(true)
+    v.slab(false)
+    v
+}
+
+priv fn again(b: Bookmark) -> Bookmark fails { std.json.Bad } { std.json.decode<Bookmark>(std.json.encode_pretty(b))? }
+
+test "a bookmark brings everything back" {
+    let v = busy()
+    let b = again(v.bookmark("here", "two\nlines", true))?
+    assert b.note == "two\nlines" && b.atoms[0] == "4A/CA" && b.show.zones[0].to == ""
+    let w = sample(4)
+    assert w.go_to(b).len() == 0 && w.message == "here" && !w.bell
+    assert w.picked == 4 && w.picks == v.picks && w.names == v.names
+    assert w.distances == v.distances && w.angles == v.angles && w.torsions == v.torsions && w.near == v.near
+    assert w.joins == v.joins && w.drawings == v.drawings && w.notes == v.notes
+    assert w.residues == v.residues && w.sides == v.sides && w.zones == v.zones && w.calphas == v.calphas
+    assert w.center.dist(v.center) < 0.0001 && w.near_plane == v.near_plane && w.coloring == .Rainbow
+    for i in 0..16 { assert (w.turn.m[i] - v.turn.m[i]).abs() < 0.0001 }
+    for i in 0..OBJ_COUNT { assert w.objects[i].visible == v.objects[i].visible && w.objects[i].shape.mesh.verts.len() == v.objects[i].shape.mesh.verts.len() }
+}
+
+test "a plain bookmark leaves the measurements alone, and undo brings back replaced ones" {
+    let v = busy()
+    let w = sample(4)
+    w.pick(0)
+    w.pick(5)
+    w.act(.Distance)
+    let _ = w.go_to(v.bookmark("a", "", false))
+    assert w.distances == [(5, 0)]
+    let full = v.bookmark("b", "", true)
+    let _ = w.go_to(full)
+    // Going there again doesn't need a second undo.
+    let _ = w.go_to(full)
+    assert w.distances == [(19, 13)]
+    w.act(.Undo)
+    assert w.distances == [(5, 0)] && w.torsions.len() == 0
+    w.act(.Undo)
+    assert w.distances.len() == 0
+}
+
+test "a bookmark leaves out atoms that a file doesn't have" {
+    let b = busy().bookmark("x", "", true)
+    let w = sample(3)
+    let _ = w.go_to(b)
+    assert w.bell && w.message.contains("measurements are of atoms")
+    assert w.distances.len() == 0 && w.picked == 3 && w.names.len() == 3 && w.residues.len() == 0
+    assert w.zones[0].to == w.model.len() - 1
+}
+
+test "a bookmark with a damaged view changes only what is right" {
+    let v = sample(2)
+    let turn = v.turn.m[0]
+    let good = v.bookmark("x", "", false)
+    for bad in [[0.0f32; 16], [1.0f32; 16]] {
+        let b = good.clone()
+        b.place.turn = [x for x in bad]
+        let _ = v.go_to(b)
+        assert v.bell && v.turn.m[0] == turn
+        v.bell = false
+    }
+    let b = good.clone()
+    b.place.slab = [5.0, -5.0]
+    b.show.sphere = .Some(Ball { center: [1.0], radius: -3.0 })
+    b.atoms = ["", "/", "#", "9Z/CA", "1A/CA#0", "1A/CA#7", "1A#2/CA"]
+    let _ = v.go_to(b)
+    assert v.bell && v.picked == 0 && !v.objects[OBJ_SPHERE.to_u64()].visible
+}
+
+test "names that come twice are told apart" {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str("${chain(2)}${chain(2)}"))
+    let n = names_of(m)
+    assert n.atom(m, 1) == "1A/CA" && n.atom(m, 13) == "1A#2/CA"
+    for i in 0..m.len() { assert n.find_atom(m, n.atom(m, i)) == .Some(i) }
+}
+
+test "bookmarks are kept in files, one for each structure" {
+    provide { std.sys.MemFs } {
+        let v = busy()
+        let s = Shelf { folder: "/data/pdbv/bookmarks" }
+        s.open(v)
+        assert s.marks.len() == 0 && s.trouble == ""
+        s.add(mut v, " one ", "a note", true)
+        s.add(mut v, "", "", false)
+        assert v.message == "Bookmark SER 4A saved" && s.marks.len() == 2 && s.marks[0].name == "one"
+
+        // Another window with the same structure doesn't lose them.
+        let other = Shelf { folder: "/data/pdbv/bookmarks" }
+        other.open(v)
+        s.add(mut v, "three", "", false)
+        other.add(mut v, "four", "", false)
+        assert other.marks.len() == 4 && other.marks[3].id == 4
+
+        s.edit(mut v, 1, "uno", "b", false)
+        assert s.marks[0].name == "uno" && s.marks[0].note == "b" && s.marks[0].measures is .None && s.marks.len() == 4
+        s.remove(mut v, 1)
+        assert s.find(1) is .None
+        s.bring_back(mut v)
+        assert s.find(1) is .Some(_) && s.removed is .None
+
+        v.near_plane = -7.0
+        s.renew(mut v, 2)
+        assert s.find(2) is .Some(b) && b.place.slab[0] == -7.0 && b.name == "SER 4A"
+
+        s.save_view(mut v, 3)
+        s.save_view(mut v, 3)
+        assert s.marks.len() == 5 && s.goal(mut v, .RestoreView(3)) is .Some(_)
+        assert s.goal(mut v, .RestoreView(4)) is .None && v.bell
+
+        let w = sample(4)
+        w.file = "elsewhere/test.pdb"
+        other.open(w)
+        assert other.marks.len() == 0
+        w.model.entry = "3POZ"
+        other.open(w)
+        other.add(mut w, "x", "", false)
+        assert exists("/data/pdbv/bookmarks/3POZ.json")
+    }
+}
+
+test "a damaged file of bookmarks is never written over" {
+    provide { std.sys.MemFs } {
+        let v = sample(2)
+        v.model.entry = "3POZ"
+        let s = Shelf { folder: "/b" }
+        std.sys.Fs.make_dir_all("/b")?
+        for text in ["{\"bookmarks\": [", "{\"version\": 2}", ""] {
+            std.sys.Fs.write_atomic("/b/3POZ.json", std.bytes.of_str(text))?
+            s.open(v)
+            assert s.trouble != "" && s.marks.len() == 0
+            s.add(mut v, "x", "", false)
+            assert v.bell && std.text.from_utf8_lossy(std.sys.Fs.read("/b/3POZ.json")?) == text
+        }
+    }
+}
+
+test "recent files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        for i in 0..20u64 { std.sys.Fs.write_atomic("/d/$i.pdb", [1])? }
+        let r = Recents { folder: "/c/pdbv" }
+        for i in 0..20u64 { r.add("/d/$i.pdb", "Title\t$i") }
+        r.add("/d/9.pdb", "Again")
+        let s = Recents { folder: "/c/pdbv" }
+        s.load()
+        assert s.list.len() == 15 && s.list[0].path == "/d/9.pdb" && s.list[0].title == "Again" && s.list[1].title == "Title 19"
+        s.forget("/d/9.pdb")
+        assert s.list.len() == 14 && s.list[0].path == "/d/19.pdb"
+        s.clear()
+        r.load()
+        assert r.list.len() == 0
+    }
+}
+
+test "long texts are cut between characters" {
+    assert shorten("abc", 3, false) == "abc" && shorten("São Carlos", 4, false) == "São…" && shorten("/a/são", 4, true) == "…são"
+}

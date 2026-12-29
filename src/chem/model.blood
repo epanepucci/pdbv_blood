@@ -28,6 +28,7 @@ pub struct Model {
     pub dropped_altloc: bool
     /// What the file says about the experiment, empty where it doesn't. The first file counts.
     pub entry: str
+    pub title: str
     pub method: str
     /// The resolution in Å.
     pub resolution: Option<f32>
@@ -40,7 +41,7 @@ pub struct Model {
 pub struct BadFile { pub reason: str }
 
 pub fn Model.new() -> Model {
-    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", method: "", resolution: .None, cell: .None, group: "", frac: .None }
+    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", title: "", method: "", resolution: .None, cell: .None, group: "", frac: .None }
 }
 pub fn Model.len(m: Model) -> u64 { m.atoms.len() }
 pub fn Model.residues(m: Model) -> u64 { m.first.len() - 1 }
@@ -179,6 +180,11 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
 priv fn Model.read_header(mut m: Model, line: [u8], record: str) {
     match record {
         "HEADER" => if m.entry == "" { m.entry = columns(line, 62, 66) }
+        "TITLE " => {
+            // The next lines start with a space.
+            let more = columns(line, 10, 80)
+            m.title = if m.title == "" { more } else { "${m.title} $more" }
+        }
         "EXPDTA" => if m.method == "" { m.method = columns(line, 10, 79) }
         "REMARK" => if m.resolution is .None {
             let text = columns(line, 7, 80)
@@ -232,7 +238,7 @@ pub fn Model.bfact_range(m: Model) -> (f32, f32) {
 
 /// The columns of an mmCIF file that a model needs. The `auth` names are the ones that PDB files
 /// and papers use; the `label` ones stand in for them.
-const ATOM_TAGS: [str; 39] = [
+const ATOM_TAGS: [str; 40] = [
     "_atom_site.group_pdb", "_atom_site.type_symbol", "_atom_site.label_alt_id",
     "_atom_site.auth_atom_id", "_atom_site.label_atom_id",
     "_atom_site.auth_comp_id", "_atom_site.label_comp_id",
@@ -247,7 +253,7 @@ const ATOM_TAGS: [str; 39] = [
     "_atom_sites.fract_transf_matrix[1][1]", "_atom_sites.fract_transf_matrix[1][2]", "_atom_sites.fract_transf_matrix[1][3]", "_atom_sites.fract_transf_vector[1]",
     "_atom_sites.fract_transf_matrix[2][1]", "_atom_sites.fract_transf_matrix[2][2]", "_atom_sites.fract_transf_matrix[2][3]", "_atom_sites.fract_transf_vector[2]",
     "_atom_sites.fract_transf_matrix[3][1]", "_atom_sites.fract_transf_matrix[3][2]", "_atom_sites.fract_transf_matrix[3][3]", "_atom_sites.fract_transf_vector[3]",
-    "_refine.ls_d_res_high",
+    "_refine.ls_d_res_high", "_struct.title",
 ]
 
 /// Adds the atoms of an mmCIF file, with the same choices as for a PDB file.
@@ -256,6 +262,7 @@ pub fn Model.add_cif(mut m: Model, data: [u8]) {
     if m.atoms.len() == 0 {
         m.entry = c.text(data, 17, 0)
         m.method = c.text(data, 18, 0)
+        m.title = std.text.trim(c.text(data, 39, 0).replace("\n", " "))
         m.cell = c.unit_cell(data, 19)
         m.resolution = resolution_of(c.number(data, 38, 0) ?? 0.0)
         m.group = c.text(data, 25, 0)

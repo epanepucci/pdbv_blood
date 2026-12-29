@@ -17,7 +17,7 @@ pdbv is written in [Blood](https://github.com/anomalyco/blood) and has no C code
 
 ## Developed by Claude
 
-The Blood version was developed by [Claude](https://claude.com/claude-code), Anthropic's AI model, working in Claude Code. The Blood code, its tests and this documentation were written by Claude, under the direction of the author, who decided what the program should do and tried it out. The work was based on the original C program, whose design, commands and file format live on here.
+The Blood version was developed by [Claude](https://claude.com/claude-code), Anthropic's AI model, working in Claude Code. The Blood code, its tests and this documentation were written by Claude, under the direction of the author, who decided what the program should do and tried it out. The work was based on the original C program, whose design and commands live on here.
 
 ## Collaborate
 
@@ -62,6 +62,8 @@ It opens PDB files and mmCIF files, also when gzip has packed them. Large struct
 
 F asks for a PDB code, such as `3POZ` or `pdb_00003poz`, and fetches the entry from the RCSB. The file is kept in the current folder, for example as `3POZ.cif.gz`. If it is already there, that file is opened. Only the code is sent.
 
+Both windows remember the last 15 files, in `~/.config/pdbv/recent`. In the new one they come first in the dialog of Ctrl O, and `pdbv --ui` without a file starts with them. The classic menu has "Open recent".
+
 ## Electron density
 
 M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map Fo-Fc: green (+3 sigma) where the model lacks something, red (-3 sigma) where it has too much. The menu of the classic window and the side panel of the new one change the levels, and how far the contours reach.
@@ -76,7 +78,7 @@ M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map F
 
 G shows the protein as ribbons: flat bands for helices, arrows for strands and a tube for the rest. They can be coloured by structure, chain, position in the chain (rainbow) or B-factor.
 
-The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
+The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons.
 
 ## Display settings
 
@@ -89,7 +91,19 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 - How strongly things fade with depth, and how strong the highlights are.
 - How far the sphere around a selection reaches, and how far neighbours are looked for.
 
-The settings stay when another file is opened, and both windows remember them after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Saved work doesn't record them, and `-r` and `-n` only count for one run.
+The settings stay when another file is opened, and both windows remember them after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Bookmarks don't record them, and `-r` and `-n` only count for one run.
+
+## Bookmarks
+
+Ctrl B keeps the view you see: the selected atoms, center, orientation, zoom and slab, and which objects are shown. The dialog asks for a name, whether to keep the measurements as well (with labels, hydrogen bonds, drawings and texts), and for a note.
+
+- "Bookmarks" in the toolbar of the new window lists those of the open structure. A click goes there. "Edit" changes the name and the note, and "Update" replaces the view by the one you see. Ctrl K finds bookmarks by name or note.
+- The classic window has them in its menu, where Ctrl B asks for a name only. It shows notes but can't change them.
+- A bookmark with measurements replaces those on the screen; U brings the old ones back. One without leaves them alone.
+- Electron density that a bookmark shows is fetched if it isn't there yet.
+- On the keypad of the classic window, Ctrl and a digit makes a bookmark such as "View 3", and Shift and the digit goes there.
+
+They are JSON files in `~/.local/share/pdbv/bookmarks`, one for each structure. The PDB code decides, so `3poz.pdb` and `3POZ.cif.gz` have the same bookmarks. Files without a code go by their path, and lose their bookmarks when they are moved. Atoms go by name; measurements of atoms that a file doesn't have are left out, which the program says.
 
 ## The sphere
 
@@ -138,7 +152,7 @@ The averages come from the 157,261 X-ray structures with protein in the Protein 
 
 ## The new interface
 
-`pdbv --ui FILE.pdb` runs the same program inside Blood's `ui` package. `--light` starts it in light colours.
+`pdbv --ui [FILE]` runs the same program inside Blood's `ui` package. `--light` starts it in light colours.
 
 - The toolbar measures between the selected atoms, opens the plots and changes the colours. A button is dim until enough atoms are selected.
 - Rest the pointer on a button, switch or slider to see what it does and its keys.
@@ -153,8 +167,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 
 ## Files it writes
 
-- `<file>_pdbv`: saved work, next to the structure. The original program can read it, and the
-  other way round.
+- In your home folder: `~/.local/share/pdbv/bookmarks` (bookmarks), `~/.config/pdbv` (display settings and recent files) and `~/.cache/pdbv` (maps).
 - In the current directory: `pdbv_N.rgb` (image), `<name>_pdbvN.pdb` (range of residues; `.cif` when chain names are too long for a PDB file),
   `<code>.cif.gz` (fetched entries),
   `pdbv_chi12.dat` and `pdbv_bfactor.dat`.
@@ -167,11 +180,12 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - `src/plots`: Ramachandran, chi and B-factor data
 - `src/gfx`: matrices and meshes
 - `src/win`: the C functions, windows and events, OpenGL, fonts
-- `src/app`: the viewer's state and actions, menus, saved files, the classic window
+- `src/app`: the viewer's state and actions, menus, bookmarks, the classic window
 - `src/desk`: the new interface
 
 ## Differences from the original
 
+- Bookmarks take the place of saved work. `_pdbv` files are neither read nor written, and the ten custom objects that only such a file could define are gone.
 - The mouse buttons do other things; see the table above.
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
 - The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.

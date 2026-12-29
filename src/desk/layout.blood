@@ -14,6 +14,8 @@ const WIDEST: f32 = 30.0
 /// How many lines of the palette are shown at a time.
 const LINES: u64 = 11
 
+/// The lines of a note, which count from 0.
+pub fn NOTE() -> ui.Id { ui.key("window").child("modal").child("card").child("note") }
 pub fn FIELD() -> ui.Id { ui.key("window").child("modal").child("card").child("query") }
 pub fn STAGE() -> ui.Id { ui.key("window").child("main").child("body").child("stage") }
 
@@ -84,17 +86,18 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         tool(mut v, "undo", "Undo", false, s.view.undo.len() > 0, t, .Do(.Undo))
         tool(mut v, "clear", "Clear", false, true, t, .Do(.ClearMeasures))
         v.space()
-        tool(mut v, "rama", "Ramachandran", s.has_plot(.Rama), true, t, .Do(.TogglePlot(.Rama)))
+        tool(mut v, "rama", "Rama", s.has_plot(.Rama), true, t, .Do(.TogglePlot(.Rama)))
         tool(mut v, "chi", "Chi", s.has_plot(.Chi), true, t, .Do(.TogglePlot(.Chi)))
         tool(mut v, "bfact", "B-factors", s.has_plot(.Bfact), true, t, .Do(.TogglePlot(.Bfact)))
         bar(mut v, "b4", t)
+        tool(mut v, "marks", "Bookmarks", s.marks, true, t, .Marks)
         tool(mut v, "display", "Display", s.settings, true, t, .Settings)
         tool(mut v, "theme", if s.dark { "Light" } else { "Dark" }, false, true, t, .Theme)
         let find = v.style(ui.Style {
             pad: ui.Insets.xy(12.0, 6.0), radius: 7.0, border_w: 1.0, border: .Some(t.border), bg: .Some(t.bg)
             color: .Some(t.muted), font: ui.Font { size_pt: 13.0 }, hover_bg: .Some(t.text.with_alpha(0.09))
         })
-        v.button_styled("find", "Search   Ctrl K", find, .Commands)
+        v.button_styled("find", "Search  Ctrl K", find, .Commands)
     }
 }
 
@@ -157,7 +160,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     let dim = small(mut v, t.muted)
     v.scroll("panel", ui.Box { w: .Fixed(PANEL), h: .Fixed(h), gap: 3.0, style }) { mut v =>
         let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD }, pad: ui.Insets.xy(8.0, 0.0) })
-        v.text("file", pdbv.app.stem(v0.file), title)
+        v.text("file", if v0.model.len() == 0 { "No structure" } else { pdbv.app.stem(v0.file) }, title)
         v.row("counts", ui.Box { pad: ui.Insets { left: 8.0, bottom: 10.0 } }) { mut v =>
             v.text("atoms", "${v0.model.len()} atoms, ${v0.model.residues()} residues", dim)
         }
@@ -230,6 +233,78 @@ priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         heading(mut v, "distances", "  DISTANCES", t)
         knobs(v0, mut v, [.Around, .Near], t, dim)
     }
+}
+
+/// The bookmarks of the open structure, right of the molecule.
+priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 14.0 } })
+    let dim = small(mut v, t.muted)
+    v.scroll("marks", ui.Box { w: .Fixed(PANEL), h: .Fixed(h), gap: 8.0, style }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+            v.text("title", "Bookmarks", ink(mut v, t, 13.0, true))
+            v.space()
+            tool(mut v, "new", "New", false, s.view.model.len() > 0, t, .NewMark)
+            tool(mut v, "close", "×", false, true, t, .Marks)
+        }
+        if s.shelf.removed is .Some(b) {
+            v.row("removed", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                v.text("text", "Deleted ${pdbv.app.shorten(b.name, 16, false)}", dim)
+                v.space()
+                tool(mut v, "back", "Undo", false, true, t, .Do(.BringBackMark))
+            }
+        }
+        if s.shelf.trouble != "" {
+            v.col("trouble", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, s.shelf.trouble, dim, 100) }
+        } else if s.shelf.marks.len() == 0 {
+            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, "Ctrl B keeps the view you see, with its measurements and a note.", dim, 100) }
+        }
+        let card = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(t.text.with_alpha(0.07)) })
+        for b in s.shelf.marks {
+            v.col_ix(b.id, ui.Box { gap: 4.0, style: card }) { mut v =>
+                v.on_click(.Do(.GoTo(b.id)))
+                v.text("name", pdbv.app.shorten(b.name, 26, false), ink(mut v, t, 13.0, true))
+                if b.note != "" { v.col("note", ui.Box { gap: 1.0 }) { mut v => paragraph(mut v, b.note, dim, 6) } }
+                if b.measures is .Some(_) { v.text("kept", "with measurements", small(mut v, t.subtle)) }
+                v.row("tools", ui.Box { gap: 2.0 }) { mut v =>
+                    tool(mut v, "edit", "Edit", false, true, t, .EditMark(b.id))
+                    tool(mut v, "renew", "Update", false, true, t, .Do(.RenewMark(b.id)))
+                    tool(mut v, "remove", "Delete", false, true, t, .Do(.RemoveMark(b.id)))
+                }
+            }
+        }
+    }
+}
+
+/// Text over several lines, at most `most` of them, as wide as a panel.
+priv fn paragraph(mut v: ui.View<Msg>, text: str, style: ui.StyleId, most: u64) {
+    let lines = wrap(text, 33)
+    for i in 0..std.num.min(lines.len(), most) {
+        v.row_ix(i, ui.Box { h: .Fixed(16.0) }) { mut v => v.text("line", if i + 1 == most && lines.len() > most { "${lines[i]} …" } else { lines[i].clone() }, style) }
+    }
+}
+
+/// Breaks a text between words into lines of at most `most` characters.
+pub fn wrap(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let now = ""
+        for word in line.split(" ") {
+            let next = if now == "" { word.clone() } else { "$now $word" }
+            if now != "" && pdbv.app.shorten(next, most, false) != next {
+                out.push(now)
+                now = word.clone()
+            } else { now = next }
+            // A word that is too long for a line gets broken.
+            while pdbv.app.shorten(now, most, false) != now {
+                let start = pdbv.app.shorten(now, most, false)
+                let cut = start.len() - "…".len()
+                out.push(now[0..cut].clone())
+                now = now[cut..now.len()].clone()
+            }
+        }
+        out.push(now)
+    }
+    out
 }
 
 priv fn knobs(v0: pdbv.app.View, mut v: ui.View<Msg>, list: [pdbv.app.Knob], t: ui.Theme, dim: ui.StyleId) {
@@ -408,6 +483,11 @@ priv fn menu(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
 
 /// A line of a menu or of the palette.
 priv fn line(mut v: ui.View<Msg>, i: u64, label: str, right: str, chosen: bool, t: ui.Theme, move msg: Msg) {
+    line_with(mut v, i, label, "", right, false, chosen, t, move msg)
+}
+
+/// A line with more about it after the label.
+priv fn line_with(mut v: ui.View<Msg>, i: u64, label: str, more: str, right: str, faint: bool, chosen: bool, t: ui.Theme, move msg: Msg) {
     let style = v.style(ui.Style {
         pad: ui.Insets.xy(10.0, 0.0), radius: 6.0
         bg: .Some(if chosen { t.accent.with_alpha(0.22) } else { ui.Color.clear() })
@@ -415,7 +495,8 @@ priv fn line(mut v: ui.View<Msg>, i: u64, label: str, right: str, chosen: bool, 
     })
     v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 10.0, style }) { mut v =>
         v.on_click(move msg)
-        v.text("label", label, ink(mut v, t, 13.0, false))
+        v.text("label", label, if faint { v.style(ui.Style { color: .Some(t.subtle), font: ui.Font { size_pt: 13.0 } }) } else { ink(mut v, t, 13.0, false) })
+        if more != "" { v.text("more", more, small(mut v, t.muted)) }
         v.space()
         v.text("right", right, small(mut v, t.subtle))
     }
@@ -434,6 +515,8 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         v.col("card", ui.Box { w: .Fixed(560.0), gap: 4.0, style: card }) { mut v =>
             let hint = match s.modal {
                 .Files => "Open a PDB or mmCIF file",
+                .Recent => "Recent files",
+                .Mark => "Name of the bookmark",
                 .Code => "PDB code, for example 3POZ",
                 .Text => "Text to add",
                 _ => "Type a command or a residue, for example 718A",
@@ -443,9 +526,7 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
             v.on_key(.Down, ui.Mods {}, .Step(1))
             v.on_key(.Up, ui.Mods {}, .Step(-1))
             v.on_key(.Enter, ui.Mods {}, .Enter)
-            if s.modal == .Files {
-                v.row("folder", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v => v.text("path", s.folder, small(mut v, t.subtle)) }
-            }
+            if s.modal == .Mark { form(s, mut v, t) }
             if s.modal == .Code {
                 v.row("how", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                     v.text("text", "Enter gets the entry from the Protein Data Bank (RCSB) and keeps it in the current folder.", small(mut v, t.subtle))
@@ -454,7 +535,7 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
                 v.row("how", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                     v.text("text", "Enter, then click where the text goes.", small(mut v, t.subtle))
                 }
-            } else if s.found.len() == 0 {
+            } else if s.found.len() == 0 && s.modal != .Mark {
                 v.row("nothing", ui.Box { pad: ui.Insets.xy(10.0, 8.0) }) { mut v => v.text("text", "Nothing found", small(mut v, t.subtle)) }
             }
             // Scrolls so that the chosen line stays in sight.
@@ -462,9 +543,40 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
             for i in top..std.num.min(top + LINES, s.found.len()) {
                 let c: view Choice = s.found[i]
                 let right = if c.on { "on   ${c.keys}" } else { c.keys.clone() }
-                line(mut v, i, c.label, right, i == s.choice, t, .Choose(i))
+                line_with(mut v, i, c.label, c.more, right, c.faint, i == s.choice, t, .Choose(i))
             }
         }
+    }
+}
+
+/// The rest of a bookmark's dialog: the measurements, the note and the buttons.
+priv fn form(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+    if s.form.any { toggle(mut v, "keep", "Keep the measurements", s.form.keep, t, .KeepMeasures) }
+    v.row("note-title", ui.Box { pad: ui.Insets { left: 8.0, top: 6.0 } }) { mut v => heading(mut v, "text", "NOTE: WHAT TO REMEMBER ABOUT IT", t) }
+    let paper = v.style(ui.Style { bg: .Some(t.bg), radius: 7.0, pad: ui.Insets.xy(4.0, 6.0) })
+    let plain = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 13.0 }, pad: ui.Insets.xy(8.0, 2.0) })
+    let end = std.num.min(s.form.top + NOTE_LINES, s.form.lines.len())
+    v.key(.Enter, ui.Mods { cmd: true }, .SaveMark)
+    v.col("note", ui.Box { h: .Fixed(NOTE_LINES.to_f32() * 24.0 + 12.0), style: paper }) { mut v =>
+        // A click below the text goes to its last line.
+        v.on_click(.NoteKey(std.num.max(end, 1) - 1, .Down))
+        for i in s.form.top..end {
+            v.row_ix(i, ui.Box { h: .Fixed(24.0) }) { mut v =>
+                let f: view ui.TextField = s.form.lines[i]
+                v.text_field("line", "", f, ui.FieldSpec { h: .Fixed(24.0), style: plain }) { move c => .Note(i, move c) }
+                v.on_key(.Enter, ui.Mods {}, .NoteKey(i, .Enter))
+                v.on_key(.Enter, ui.Mods { cmd: true }, .SaveMark)
+                v.on_key(.Up, ui.Mods {}, .NoteKey(i, .Up))
+                v.on_key(.Down, ui.Mods {}, .NoteKey(i, .Down))
+                v.on_key(.Backspace, ui.Mods {}, .NoteKey(i, .Back))
+            }
+        }
+    }
+    v.row("buttons", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, top: 4.0 } }) { mut v =>
+        v.text("hint", if end < s.form.lines.len() || s.form.top > 0 { "Lines ${s.form.top + 1} to $end of ${s.form.lines.len()}" } else { "Ctrl Enter saves from the note." }, small(mut v, t.subtle))
+        v.space()
+        tool(mut v, "cancel", "Cancel", false, true, t, .Dismiss)
+        tool(mut v, "save", "Save", true, true, t, .SaveMark)
     }
 }
 
@@ -507,7 +619,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let w = std.f32.max(v.width(), 400.0)
     let h = std.f32.max(v.height(), 300.0)
     let docked = if s.docks.len() > 0 { DOCK } else { 0.0 }
-    let side = if s.settings { PANEL } else { 0.0 }
+    let side = if s.settings || s.marks { PANEL } else { 0.0 }
     let stage_w = std.f32.max(w - PANEL - side - docked, 100.0)
     let stage_h = std.f32.max(h - TOOLBAR - STRIP, 100.0)
     escape(mut v)
@@ -524,6 +636,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 panel(s, mut v, t, stage_h)
                 stage(s, mut v, t, stage_w, stage_h)
                 if s.settings { settings(s, mut v, t, stage_h) }
+                if s.marks { marks(s, mut v, t, stage_h) }
                 if s.docks.len() > 0 { dock(s, mut v, t, PANEL + stage_w + side, stage_h) }
             }
             strip(s, mut v, t)

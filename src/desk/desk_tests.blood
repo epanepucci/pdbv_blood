@@ -61,7 +61,7 @@ test "a protein starts as its trace, and other models as atoms" {
 
 test "files wait for the main loop, and Escape closes the innermost thing" {
     let s = sample()
-    let _ = on(mut s, .Do(.Save), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Do(.SaveImage), ui.Cmds.new<Msg>())
     assert s.todo.len() == 1
     let _ = on(mut s, .Commands, ui.Cmds.new<Msg>())
     let _ = on(mut s, .Query("gly 2"), ui.Cmds.new<Msg>())
@@ -127,4 +127,69 @@ test "a tooltip comes when the pointer rests, and goes when it leaves or clicks"
     // What has no tooltip stays quiet.
     let _ = s.point_at(ui.key("other"), 10_000_000_000)
     assert !s.point_at(ui.key("other"), 20_000_000_000) && s.shown is .None
+}
+
+test "the dialog of a bookmark" {
+    let s = sample()
+    let _ = on(mut s, .Residue(2), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Do(.Bookmark), ui.Cmds.new<Msg>())
+    assert s.modal == .Mark && s.query == "GLY 2A" && s.form.lines.len() == 1 && !s.form.any
+    s.form.lines[0].set("one two")
+    s.form.lines[0].select(3, 4)
+    let _ = on(mut s, .NoteKey(0, .Enter), ui.Cmds.new<Msg>())
+    assert s.form.note() == "one\ntwo" && s.form.lines[1].selection.caret == 0
+    let _ = on(mut s, .NoteKey(0, .Back), ui.Cmds.new<Msg>())
+    assert s.form.note() == "on\ntwo"
+    s.form.lines[0].set("one")
+    let _ = on(mut s, .NoteKey(1, .Back), ui.Cmds.new<Msg>())
+    assert s.form.note() == "onetwo" && s.form.lines[0].selection.caret == 3
+    for i in 0..9u64 { let _ = on(mut s, .NoteKey(i, .Enter), ui.Cmds.new<Msg>()) }
+    assert s.form.lines.len() == 10 && s.form.top == 4
+    let _ = on(mut s, .Enter, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .SaveMark, ui.Cmds.new<Msg>())
+    assert s.modal == .None && s.todo.len() == 1 && s.todo[0] is .Mark(_, name, note, keep) && name == "GLY 2A" && !keep && note.starts_with("one\ntwo") == false
+}
+
+test "a glide to a bookmark turns the molecule and ends exactly there" {
+    let s = sample()
+    s.view.pick(1)
+    s.view.drag_turn(200.0, 90.0)
+    s.view.zoom(true)
+    let b = s.view.bookmark("there", "", false)
+    b.id = 7
+    let t = sample()
+    t.shelf.marks.push(b.clone())
+    let _ = on(mut t, .Do(.GoTo(7)), ui.Cmds.new<Msg>())
+    assert (t.view.turn.m[0] - 1.0).abs() < 0.0001 && t.view.picked == 1
+    let _ = t.tick(std.perf.now_ns() + GLIDE_NS)
+    for i in 0..16 { assert (t.view.turn.m[i] - s.view.turn.m[i]).abs() < 0.0001 }
+}
+
+test "without a structure only opening one works" {
+    let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
+    for a in [pdbv.app.Action.Center, .SphereAtoms, .TogglePlot(.Rama), .Zones(.All), .Bookmark, .SaveView(1), .Toggle(3), .Scan] {
+        let _ = on(mut s, .Do(a), ui.Cmds.new<Msg>())
+        assert s.toast_bad && s.modal == .None && s.todo.len() == 0 && s.docks.len() == 0
+        s.toast_bad = false
+    }
+    let _ = on(mut s, .Residue(1), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Down(.Left, 5.0, 5.0), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Up, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands, ui.Cmds.new<Msg>())
+    assert s.modal == .Commands && s.found.len() > 0
+}
+
+test "notes wrap between words" {
+    assert wrap("one two three", 7) == ["one two", "three"] && wrap("a\n\nb", 9) == ["a", "", "b"]
+    assert wrap("abcdefgh", 5) == ["abcd", "efgh"]
+}
+
+test "bookmarks and recent files are found by name, note and title" {
+    let s = sample()
+    let b = s.view.bookmark("Gatekeeper", "contact with the inhibitor", false)
+    b.id = 3
+    s.shelf.marks.push(b)
+    assert search(s, "inhibitor")[0].msg is .Do(.GoTo(3))
+    s.recents.list.push(pdbv.app.Recent { path: "/data/3poz.cif", title: "Kinase", here: false })
+    assert search_recent(s, "kin", 9).len() == 1 && search_recent(s, "", 9)[0].faint && search_files(s, "")[0].label == "3poz.cif"
 }

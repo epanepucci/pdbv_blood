@@ -81,16 +81,26 @@ pub enum Action {
     SphereRadius(f32)
     Scan
     ScanStep(i32)
+    /// The bookmarks that the keypad makes and goes to.
     SaveView(u32)
     RestoreView(u32)
+    /// Asks for the name of a new bookmark.
+    Bookmark
+    /// These go by the bookmark's number.
+    GoTo(u64)
+    RenewMark(u64)
+    RemoveMark(u64)
+    /// Undoes the last `RemoveMark`.
+    BringBackMark
+    /// Opens a file of the list of recent ones, or empties the list.
+    Reopen(u64)
+    ForgetFiles
     Background(u32)
     Calphas(Edit)
     Backbones(Edit)
     Zones(Edit)
     DumpSphere
     DumpRange
-    Save
-    Load
     SaveImage
     TogglePlot(Plot)
     ShowAll(Plot, bool)
@@ -122,7 +132,7 @@ pub const KEY_F1: u64 = 0xffbe
 pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     if key >= KEY_PAD0 && key < KEY_PAD0 + 10 {
         let n = (key - KEY_PAD0).to_u32()
-        return .Some(if ctrl { .SaveView(n) } else if shift { .RestoreView(n) } else { .Toggle(n + 10) })
+        return if ctrl { .Some(.SaveView(n)) } else if shift { .Some(.RestoreView(n)) } else { .None }
     }
     if key >= KEY_F1 && key < KEY_F1 + 12 {
         let n = (key - KEY_F1).to_u32() + 1
@@ -147,7 +157,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         'x' => .Rotate(.X),
         'y' => .Rotate(.Y),
         'z' => .Rotate(.Z),
-        'b' => .Rotate(.Both),
+        'b' => if ctrl { .Bookmark } else { .Rotate(.Both) },
         'a' => if ctrl { .SphereResidues } else if shift { .SphereSides } else { .SphereAtoms },
         'r' => if ctrl { .RemoveResidue } else { .AddResidue },
         's' => if ctrl { .RemoveSide } else { .AddSide },
@@ -179,7 +189,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     .Some(a)
 }
 
-pub const HELP: [str; 51] = [
+pub const HELP: [str; 52] = [
     "       D - Distance from At.1 to At.2",
     "       T - Torsion between At.1, At.2, At.3 and At.4",
     "       V - Angle between At.1, At.2 and At.3",
@@ -204,6 +214,7 @@ pub const HELP: [str; 51] = [
     "       Y - Rotation on Y axis",
     "       Z - Rotation on Z axis",
     "       B - Rotation on XY axis",
+    "<ctrl B> - Bookmark this view (wait for prompt)",
     "       I - Insert new TEXT",
     "<ctrl I> - Edit SELECTED TEXT",
     "   <TAB> - Change SELECTED TEXT",

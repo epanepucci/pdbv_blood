@@ -2,7 +2,7 @@
 /// file, so all of it can be tested.
 namespace pdbv.app
 
-/// The objects, by the function key that toggles them. 10 to 19 are the custom objects.
+/// The objects, by the function key that toggles them.
 pub const OBJ_CALPHA: u32 = 1
 pub const OBJ_BACKBONE: u32 = 2
 pub const OBJ_ZONE: u32 = 3
@@ -12,12 +12,10 @@ pub const OBJ_SIDES: u32 = 6
 pub const OBJ_SUPPORT: u32 = 7
 /// Toggled by G, because F8 is the text.
 pub const OBJ_RIBBON: u32 = 8
-pub const OBJ_CUSTOM: u32 = 10
-pub const OBJ_CUSTOM_END: u32 = 20
 /// The electron density: 2Fo-Fc, and the difference map Fo-Fc.
-pub const OBJ_MAP: u32 = 20
-pub const OBJ_DIFFERENCE: u32 = 21
-pub const OBJ_COUNT: u64 = 22
+pub const OBJ_MAP: u32 = 9
+pub const OBJ_DIFFERENCE: u32 = 10
+pub const OBJ_COUNT: u64 = 11
 
 /// The colours of the density; the difference map has one for what is missing in the model and one
 /// for what is too much.
@@ -44,18 +42,14 @@ pub struct Object {
 
 /// Atoms `from..=to`. `color` is a colour for a trace; for zones, 0 colours by atom and
 /// anything else by residue.
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Range { pub from: u64, pub to: u64, pub color: u32 }
 
-/// A range of a custom object, which also has a line width and style.
-@derive(Copy)
-pub struct Part { pub range: Range, pub kind: u32, pub width: u32, pub style: u32 }
-
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Join { pub a: u64, pub b: u64, pub color: u32, pub style: u32, pub width: u32 }
 
 /// A line, box or circle in window pixels, counted from the bottom left.
-@derive(Copy)
+@derive(Copy, Eq, std.Json)
 pub struct Drawing {
     pub x1: i32
     pub y1: i32
@@ -69,23 +63,18 @@ pub struct Drawing {
 }
 
 /// Text the user placed on the window.
+@derive(Eq, std.Json)
 pub struct Note { pub x: i32, pub y: i32, pub color: u32, pub text: str, pub size: f32, pub font: str }
 
-/// What an undo takes back. The numbers are the ones in saved files.
+/// What an undo takes back.
 pub const UNDO_DISTANCE: u32 = 0
 pub const UNDO_TORSION: u32 = 1
 pub const UNDO_LINE: u32 = 2
 pub const UNDO_TEXT: u32 = 5
 pub const UNDO_DRAWING: u32 = 6
 pub const UNDO_ANGLE: u32 = 7
-
-@derive(Copy)
-pub struct Memory {
-    pub used: bool
-    pub center: pdbv.chem.V3
-    pub shift: pdbv.chem.V3
-    pub turn: pdbv.gfx.Mat
-}
+/// A bookmark replaced the measurements.
+pub const UNDO_MEASURES: u32 = 8
 
 /// A piece of text at a point of the model.
 pub struct Label { pub at: pdbv.chem.V3, pub text: str, pub color: u32 }
@@ -134,7 +123,6 @@ pub struct View {
     pub zones: Vec<Range>
     pub residues: Vec<u64>
     pub sides: Vec<u64>
-    pub custom: Vec<Vec<Part>>
 
     pub coloring: pdbv.chem.Coloring = .Fold
     /// The fold of each residue, found when ribbons are first shown.
@@ -161,7 +149,8 @@ pub struct View {
     pub drawings: Vec<Drawing>
     pub notes: Vec<Note>
     pub undo: Vec<u32>
-    pub memories: Vec<Memory>
+    /// The measurements before each bookmark that replaced them, and what could be undone then.
+    pub replaced: Vec<(Kept, Vec<u32>)> = []
 
     pub center: pdbv.chem.V3
     pub home: pdbv.chem.V3
@@ -176,7 +165,10 @@ pub struct View {
     pub stereo_angle: f32 = 5.0
     pub depth_cue: bool = true
     pub style: pdbv.chem.Style = pdbv.chem.Style {}
+    /// What the sphere object was made from.
     contents: Contents = .Atoms
+    sphere_at: pdbv.chem.V3
+    sphere_reach: f32 = 10.0
     /// Whether the ribbon was made with other settings.
     ribbon_stale: bool = false
     pub background: u32 = 0
@@ -227,7 +219,6 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
         zones: []
         residues: []
         sides: []
-        custom: Vec.from_fn(10) { _ => [] }
         picks: [0, 0, 0, 0]
         picked: 0
         names: []
@@ -239,8 +230,8 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
         drawings: []
         notes: []
         undo: []
-        memories: Vec.filled(10, Memory { used: false, center: zero, shift: zero, turn: pdbv.gfx.Mat.identity() })
         center: home
+        sphere_at: home
         home
         shift: zero
         turn: pdbv.gfx.Mat.identity()
@@ -259,7 +250,7 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
     let traced = v.model.last_calpha() is .Some(_)
     v.objects[OBJ_SUPPORT.to_u64()].visible = traced
     v.objects[OBJ_ZONE.to_u64()].visible = !traced
-    if calpha { v.calphas.push(Range { from: 0, to: last, color: pdbv.chem.LGREEN }) }
+    if calpha { v.calphas.push(Range { from: 0, to: end, color: pdbv.chem.LGREEN }) }
     if backbone { v.backbones.push(Range { from: 0, to: end, color: 0 }) }
     if zone { v.zones.push(Range { from: 0, to: end, color: 0 }) }
     v.build_calphas()
@@ -293,11 +284,7 @@ pub fn View.focus(mut v: View, atom: u64) {
     v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
     let r: f32 = 0.0
     for i in from..to { r = std.f32.max(r, v.at(i).dist(v.center)) }
-    let s = pdbv.chem.Shape.new()
-    s.sphere(v.model, v.center, r + v.sphere_radius)
-    v.contents = .Atoms
-    v.put(OBJ_SPHERE, move s)
-    v.show(OBJ_SPHERE)
+    v.make_sphere(v.center, r + v.sphere_radius, .Atoms)
     v.set_scale(EDGE / (r + v.sphere_radius))
 }
 
@@ -340,21 +327,6 @@ pub fn View.build_sides(mut v: View) {
     v.put(OBJ_SIDES, move s)
 }
 
-pub fn View.build_custom(mut v: View, n: u64) {
-    let s = pdbv.chem.Shape.new()
-    for p in v.custom[n] {
-        s.mesh.pen(p.width, p.style)
-        let r = p.range
-        match p.kind {
-            OBJ_CALPHA => s.calpha(v.model, r.from, r.to, r.color),
-            OBJ_BACKBONE => s.backbone(v.model, r.from, r.to),
-            OBJ_ZONE => s.zone(v.model, r.from, r.to, r.color != 0),
-            _ => (),
-        }
-    }
-    v.put(OBJ_CUSTOM + n.to_u32(), move s)
-}
-
 /// Ribbons are only made when they are wanted, because they are large.
 pub fn View.build_ribbons(mut v: View) {
     if v.folds.len() == 0 { v.folds = v.model.folds() }
@@ -368,21 +340,21 @@ pub fn View.build_ribbons(mut v: View) {
     v.put(OBJ_RIBBON, move s)
 }
 
-pub fn View.build_sphere(mut v: View) {
+/// Makes the sphere object from what is within `reach` of a point.
+pub fn View.make_sphere(mut v: View, at: pdbv.chem.V3, reach: f32, contents: Contents) {
     let s = pdbv.chem.Shape.new()
-    s.sphere(v.model, v.at(v.picks[0]), v.sphere_radius)
-    v.contents = .Atoms
+    if contents == .Atoms { s.sphere(v.model, at, reach) } else { s.residues(v.model, v.model.residues_near(at, reach), contents == .Sides) }
+    v.sphere_at = at
+    v.sphere_reach = reach
+    v.contents = contents
     v.put(OBJ_SPHERE, move s)
     v.show(OBJ_SPHERE)
 }
 
+pub fn View.build_sphere(mut v: View) { v.make_sphere(v.at(v.picks[0]), v.sphere_radius, .Atoms) }
+
 priv fn View.build_sphere_of(mut v: View, side_chains: bool) {
-    let list = v.model.residues_near(v.at(v.picks[0]), v.sphere_radius)
-    let s = pdbv.chem.Shape.new()
-    s.residues(v.model, list, side_chains)
-    v.contents = if side_chains { .Sides } else { .Residues }
-    v.put(OBJ_SPHERE, move s)
-    v.show(OBJ_SPHERE)
+    v.make_sphere(v.at(v.picks[0]), v.sphere_radius, if side_chains { .Sides } else { .Residues })
 }
 
 /// Makes the sphere again around At.1, with the same contents, if it is shown.
@@ -528,7 +500,7 @@ pub fn View.pick(mut v: View, atom: u64) {
 }
 
 /// Shows At.1's details in the top line.
-priv fn View.describe(mut v: View) {
+pub fn View.describe(mut v: View) {
     let a = v.model.atoms.get_view(v.picks[0]) ?? return
     let place = "${pdbv.plots.fixed(a.at.x, 8, 3)}${pdbv.plots.fixed(a.at.y, 8, 3)}${pdbv.plots.fixed(a.at.z, 8, 3)}"
     v.atom_line = "${a.name} ${a.resname} ${a.resid} ($place) B=${pdbv.plots.fixed(a.bfact, 6, 2)}"
@@ -748,22 +720,6 @@ pub fn View.act(mut v: View, action: Action) {
             v.message = "${v.scan.len()} ${v.model.atoms[a1].resname} residues; step with , and ."
         }
         .ScanStep(by) => v.scan_step(by),
-        .SaveView(i) => {
-            v.memories[i.to_u64()] = Memory { used: true, center: v.center, shift: v.shift, turn: v.turn }
-            v.message = "View saved in memory $i"
-        }
-        .RestoreView(i) => {
-            let m = v.memories[i.to_u64()]
-            if m.used {
-                v.center = m.center
-                v.shift = m.shift
-                v.turn = m.turn
-            } else {
-                v.message = "Memory $i not saved yet"
-                v.bell = true
-            }
-        }
-
         .ShowAll(p, on) => match p {
             .Rama => for r in mut v.rama.rows { r.show = on },
             .Chi => for r in mut v.chi.rows { r.show = on },
@@ -855,6 +811,7 @@ priv fn View.take_back(mut v: View) {
             UNDO_TEXT => drop_last(mut v.notes),
             UNDO_DRAWING => drop_last(mut v.drawings),
             UNDO_ANGLE => drop_last(mut v.angles),
+            UNDO_MEASURES => v.unreplace(),
             _ => false,
         }
         if done { return }

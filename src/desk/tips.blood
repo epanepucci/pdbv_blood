@@ -98,6 +98,7 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.add("rama", what_plot(.Rama), "")
     g.add("chi", what_plot(.Chi), "")
     g.add("bfact", what_plot(.Bfact), "")
+    g.add("marks", "Views that were kept, with measurements and notes", "")
     g.add("display", "Settings for spheres, lines, ribbons and light", "")
     g.add("theme", if s.dark { "Switch to light colours" } else { "Switch to dark colours" }, "")
     g.add("find", "Search all commands and residues", "Ctrl K")
@@ -140,6 +141,20 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
         g.base = settings.child(k.name())
         let tip = what_knob(k)
         g.add("slider", tip.text, tip.keys)
+    }
+
+    let marks = main.child("body").child("marks")
+    g.base = marks.child("head")
+    g.act("new", "Keep the view you see", .Bookmark)
+    g.add("close", "Close the bookmarks", "")
+    g.base = marks.child("removed")
+    g.add("back", "Bring the bookmark back", "")
+    for b in s.shelf.marks {
+        if marks.index(b.id) == id { g.found = .Some(Tip { text: "Go to this view", keys: "" }) }
+        g.base = marks.index(b.id).child("tools")
+        g.add("edit", "Change the name and the note", "")
+        g.add("renew", "Replace it by the view you see", "")
+        g.add("remove", "Delete the bookmark", "")
     }
 
     for i in 0..s.docks.len() {

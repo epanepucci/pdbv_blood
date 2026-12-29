@@ -8,6 +8,18 @@ pub enum Msg {
     About
     /// Opens or closes the display settings.
     Settings
+    /// Opens or closes the list of bookmarks.
+    Marks
+    /// Opens the dialog for a new bookmark, or for changing one.
+    NewMark
+    EditMark(u64)
+    KeepMeasures
+    /// Typing in a line of the note, and the keys that go from line to line.
+    Note(u64, ui.FieldChange)
+    NoteKey(u64, NoteKey)
+    SaveMark
+    /// Opens the list of all recent files.
+    Recent
     /// How much of a slider is filled.
     Slider(Dial, f32)
     /// The mouse over the molecule, in points from its top left.
@@ -45,7 +57,26 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Text, Code }
+pub enum Modal { None, Commands, Files, Recent, Text, Code, Mark }
+
+@derive(Copy, Eq)
+pub enum NoteKey { Enter, Back, Up, Down }
+
+/// The dialog of a bookmark. Its name is in `State.query`.
+pub struct Form {
+    /// The bookmark that is changed, or nothing for a new one.
+    pub id: Option<u64> = .None
+    /// Whether the measurements are kept, and whether there are any.
+    pub keep: bool = false
+    pub any: bool = false
+    pub lines: Vec<ui.TextField> = []
+    /// The first line that is shown.
+    pub top: u64 = 0
+}
+
+/// The lines of a note that the dialog shows, and the most that a note has.
+pub const NOTE_LINES: u64 = 6
+const NOTE_MOST: u64 = 200
 
 /// A menu at a point of the window.
 pub struct Menu { pub x: f32, pub y: f32, pub title: str, pub items: Vec<pdbv.app.Item> }
@@ -64,6 +95,8 @@ struct Held { button: ui.Button, x: f32, y: f32, moved: bool }
 struct Glide {
     from: pdbv.chem.V3, from_shift: pdbv.chem.V3, from_scale: f32
     to: pdbv.chem.V3, to_shift: pdbv.chem.V3, to_scale: f32
+    /// The rotation at both ends, if it changes.
+    turns: Option<(pdbv.gfx.Mat, pdbv.gfx.Mat)>
     start: u64
 }
 
@@ -72,7 +105,11 @@ struct Glide {
 struct Grab { dock: u64, x: f32, y: f32, moved: bool }
 
 /// Work that needs files, done after the messages.
-pub enum Task { Act(pdbv.app.Action), List(str), Open(str), Fetch(str) }
+pub enum Task {
+    Act(pdbv.app.Action), List(str), Open(str), Fetch(str), Recent
+    /// Saves a bookmark: a new one or the one with this number, its name, note, and whether to keep measurements.
+    Mark(Option<u64>, str, str, bool)
+}
 
 const GLIDE_NS: u64 = 260_000_000
 const TOAST_NS: u64 = 4_000_000_000
@@ -82,6 +119,11 @@ pub struct State {
     pub dark: bool = true
     /// Whether the display settings are open.
     pub settings: bool = false
+    /// Whether the bookmarks are open. They take the place of the display settings.
+    pub marks: bool = false
+    pub shelf: pdbv.app.Shelf = pdbv.app.Shelf { folder: "" }
+    pub recents: pdbv.app.Recents = pdbv.app.Recents { folder: "" }
+    pub form: Form = Form {}
     /// The molecule, in bands from the top.
     pub bands: Vec<Band> = []
     pub docks: Vec<Dock> = []
@@ -158,13 +200,22 @@ priv fn State.glide_from(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3
     let to = s.view.center
     let to_shift = s.view.shift
     let to_scale = s.view.scale()
+    s.glide_turning(center, shift, scale, .None)
+}
+
+priv fn State.glide_turning(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3, scale: f32, turn: Option<pdbv.gfx.Mat>) {
+    let to = s.view.center
+    let to_shift = s.view.shift
+    let to_scale = s.view.scale()
+    let to_turn = s.view.turn
     let zooms = (to_scale / scale - 1.0).abs() > 0.0001
-    if center.dist(to) < 0.001 && shift.dist(to_shift) < 0.001 && !zooms { return }
+    if center.dist(to) < 0.001 && shift.dist(to_shift) < 0.001 && !zooms && turn is .None { return }
     // This zoom takes the place of what the wheel still had to do.
     if zooms { s.zoom_left = 0.0 }
-    s.glide = .Some(Glide { from: center, from_shift: shift, from_scale: scale, to, to_shift, to_scale, start: std.perf.now_ns() })
+    s.glide = .Some(Glide { from: center, from_shift: shift, from_scale: scale, to, to_shift, to_scale, turns: if turn is .Some(from) { .Some((from, to_turn)) } else { .None }, start: std.perf.now_ns() })
     s.view.center = center
     s.view.shift = shift
+    if turn is .Some(from) { s.view.turn = from }
     s.view.set_scale(scale)
 }
 
@@ -173,6 +224,7 @@ pub fn State.settle(mut s: State) {
     if s.glide is .Some(g) {
         s.view.center = g.to
         s.view.shift = g.to_shift
+        if g.turns is .Some(t) { s.view.turn = t.1 }
         s.view.set_scale(g.to_scale)
         s.glide = .None
     }
@@ -194,6 +246,7 @@ pub fn State.tick(mut s: State, now: u64) -> bool {
             let eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
             s.view.center = between(g.from, g.to, eased)
             s.view.shift = between(g.from_shift, g.to_shift, eased)
+            if g.turns is .Some(t) { s.view.turn = pdbv.gfx.Mat.between(t.0, t.1, eased) }
             s.view.set_scale(g.from_scale * std.f32.pow(g.to_scale / g.from_scale, eased))
         }
         s.stale = true
@@ -244,7 +297,28 @@ priv fn State.picked(mut s: State) {
 
 /// Does what an action says. Those that need files wait in `todo`.
 pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) {
+    if s.view.model.len() == 0 {
+        // Only these make sense without a molecule.
+        let fine = match action {
+            .Quit | .FullScreen | .ToggleHelp | .Fetch | .Reopen(_) | .ForgetFiles | .Balls(_) | .Turn(_, _) | .PlainStyle => true,
+            _ => false,
+        }
+        if !fine {
+            s.notify("Open a structure first", true)
+            return
+        }
+    }
     match action {
+        .Bookmark => s.open_form(.None, mut cmds),
+        .GoTo(_) | .RestoreView(_) => {
+            s.settle()
+            if s.shelf.goal(mut s.view, action) is .Some(b) { s.visit(b) }
+            s.tell()
+        }
+        .SaveView(_) | .RenewMark(_) | .RemoveMark(_) | .BringBackMark | .Reopen(_) | .ForgetFiles => {
+            s.finish()
+            s.todo.push(.Act(action))
+        }
         .Quit => cmds.quit(),
         .FullScreen => cmds.fullscreen(),
         .ToggleHelp | .PromptResidue => s.open_modal(.Commands, mut cmds),
@@ -269,7 +343,7 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
             }
             s.plots_stale = true
         }
-        .Save | .Load | .SaveImage | .PrintMatrix | .DumpSphere | .DumpRange | .PlotFile(_) => {
+        .SaveImage | .PrintMatrix | .DumpSphere | .DumpRange | .PlotFile(_) => {
             s.settle()
             s.todo.push(.Act(action))
         }
@@ -291,6 +365,128 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
     }
 }
 
+/// Glides to a bookmark. Maps that it shows and that are missing get fetched.
+priv fn State.visit(mut s: State, b: pdbv.app.Bookmark) {
+    s.zoom_left = 0.0
+    let center = s.view.center
+    let shift = s.view.shift
+    let scale = s.view.scale()
+    let turn = s.view.turn
+    for object in s.view.go_to(b) { s.todo.push(.Act(.Toggle(object))) }
+    s.glide_turning(center, shift, scale, .Some(turn))
+    s.hover = .None
+    if s.view.picked > 0 { s.follow() }
+    s.stale = true
+    s.plots_stale = true
+}
+
+/// Ends all movement at its goal, so that what is seen can be kept.
+priv fn State.finish(mut s: State) {
+    s.settle()
+    if s.zoom_left != 0.0 {
+        s.view.turn = pdbv.gfx.Mat.scaling(std.f32.exp(s.zoom_left)).mul(s.view.turn)
+        s.zoom_left = 0.0
+        s.stale = true
+    }
+}
+
+/// Opens the dialog for a new bookmark, or for the one with this number.
+priv fn State.open_form(mut s: State, id: Option<u64>, mut cmds: ui.Cmds<Msg>) {
+    let form = Form { id }
+    let name = s.view.mark_name()
+    let note = ""
+    if id is .Some(k) {
+        let .Some(b) = s.shelf.find(k) else { return }
+        name = b.name.clone()
+        note = b.note.clone()
+        form.any = b.measures is .Some(_)
+    } else {
+        s.finish()
+        form.any = s.view.measured()
+    }
+    form.keep = form.any
+    for line in note.split("\n") { form.lines.push(field(line)) }
+    s.open_modal(.Mark, mut cmds)
+    s.form = move form
+    s.query = name
+}
+
+priv fn field(text: str) -> ui.TextField {
+    let f = ui.TextField {}
+    f.set(text)
+    f
+}
+
+/// What the dialog's note says, without empty lines at the end.
+pub fn Form.note(f: Form) -> str {
+    let out = ""
+    for i in 0..f.lines.len() { out.push("${if i > 0 { "\n" } else { "" }}${f.lines[i].value}") }
+    out.trim_end()
+}
+
+/// Splits a line at the caret, goes to another one, or deletes backwards. That joins a line with the
+/// one above when the caret is at its start.
+priv fn State.note_key(mut s: State, i: u64, key: NoteKey, mut cmds: ui.Cmds<Msg>) {
+    if i >= s.form.lines.len() { return }
+    let goal = i
+    match key {
+        .Enter => {
+            if s.form.lines.len() >= NOTE_MOST { return }
+            let text = s.form.lines[i].value.clone()
+            let a = s.form.lines[i].selection.anchor
+            let c = s.form.lines[i].selection.caret
+            let rest = field(text[std.num.max(a, c)..text.len()])
+            rest.select(0, 0)
+            s.form.lines[i].set(text[0..std.num.min(a, c)])
+            let _ = try s.form.lines.insert(i + 1, move rest)
+            goal = i + 1
+        }
+        .Back => {
+            let selection = s.form.lines[i].selection
+            if i == 0 || selection.anchor != 0 || selection.caret != 0 {
+                let _ = s.form.lines[i].apply_change(ui.FieldChange { operation: .Backspace, selection, time_ns: std.perf.now_ns() })
+                return
+            }
+            let above = s.form.lines[i - 1].value.clone()
+            let joined = field("$above${s.form.lines[i].value}")
+            joined.select(above.len(), above.len())
+            s.form.lines[i - 1] = move joined
+            let _ = try s.form.lines.remove(i)
+            goal = i - 1
+        }
+        .Up => {
+            if i == 0 {
+                cmds.focus(FIELD())
+                return
+            }
+            goal = i - 1
+        }
+        .Down => if i + 1 < s.form.lines.len() { goal = i + 1 },
+    }
+    s.show_line(goal)
+    cmds.focus(NOTE().index(goal).child("line"))
+}
+
+/// Learns where the caret is in the line that is being typed in. The toolkit only tells it along with
+/// changes of the text, but splitting and joining lines depend on it.
+pub fn State.follow_caret(mut s: State, focus: ui.Id, caret: Option<ui.engine.Caret>, selection: Option<ui.engine.Selection>) {
+    for i in s.form.top..std.num.min(s.form.top + NOTE_LINES, s.form.lines.len()) {
+        if NOTE().index(i).child("line") != focus { continue }
+        let (anchor, at) = if selection is .Some(x) && x.field == focus { (x.anchor.to_u64(), x.head.to_u64()) }
+            else if caret is .Some(c) && c.field == focus { (c.at.to_u64(), c.at.to_u64()) }
+            else { return }
+        let now = s.form.lines[i].selection
+        if now.anchor != anchor || now.caret != at { s.form.lines[i].select(anchor, at) }
+        return
+    }
+}
+
+/// Brings a line of the note into sight.
+priv fn State.show_line(mut s: State, i: u64) {
+    if i < s.form.top { s.form.top = i }
+    if i >= s.form.top + NOTE_LINES { s.form.top = i + 1 - NOTE_LINES }
+}
+
 priv fn State.open_modal(mut s: State, modal: Modal, mut cmds: ui.Cmds<Msg>) {
     s.modal = modal
     s.menu = .None
@@ -305,6 +501,7 @@ pub fn State.refresh(mut s: State) {
     s.found = match s.modal {
         .Commands => search(s, s.query),
         .Files => search_files(s, s.query),
+        .Recent => search_recent(s, s.query, 100),
         _ => [],
     }
     s.choice = std.num.min(s.choice, std.num.max(s.found.len(), 1) - 1)
@@ -434,7 +631,26 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Settings => {
             s.settings = !s.settings
+            s.marks = false
             s.menu = .None
+        }
+        .Marks => {
+            s.marks = !s.marks
+            s.settings = false
+            s.menu = .None
+        }
+        .NewMark => s.act(.Bookmark, mut cmds)
+        .EditMark(id) => s.open_form(.Some(id), mut cmds)
+        .KeepMeasures => s.form.keep = !s.form.keep
+        .Note(i, change) => if i < s.form.lines.len() { let _ = s.form.lines[i].apply_change(change) }
+        .NoteKey(i, key) => s.note_key(i, key, mut cmds)
+        .SaveMark => {
+            s.modal = .None
+            s.todo.push(.Mark(s.form.id, s.query.clone(), s.form.note(), s.form.keep && s.form.any))
+        }
+        .Recent => {
+            s.open_modal(.Recent, mut cmds)
+            s.todo.push(.Recent)
         }
         .Slider(dial, filled) => {
             let k = std.f32.clamp(filled, 0.0, 1.0)
@@ -535,7 +751,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.choice = 0
             s.refresh()
         }
-        .Step(by) => {
+        .Step(by) => if s.modal == .Mark {
+            // From the name to the note.
+            if by > 0 { cmds.focus(NOTE().index(s.form.top).child("line")) }
+        } else {
             let n = s.found.len().to_i64()
             if n > 0 { s.choice = ((s.choice.to_i64() + by + n) % n).to_u64() }
         }
@@ -550,6 +769,8 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                     s.view.note = s.view.notes.len() - 1
                     s.act(.EditText, mut cmds)
                 }
+            } else if s.modal == .Mark {
+                cmds.send(.SaveMark)
             } else if s.modal == .Code {
                 match pdbv.net.entry_code(s.query) {
                     .Some(code) => cmds.send(.Fetch(code)),

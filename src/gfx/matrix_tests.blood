@@ -1,0 +1,18 @@
+namespace pdbv.gfx
+
+test "turning from one matrix to another" {
+    let a = Mat.scaling(2.0).mul(Mat.rotation(170.0, .X))
+    let b = Mat.rotation(100.0, .Y).mul(Mat.rotation(-150.0, .Z))
+    for i in 0..16u64 {
+        assert (Mat.between(a, b, 0.0).m[i] * (if i < 15 { 2.0 } else { 1.0 }) - a.m[i]).abs() < 0.001
+        assert (Mat.between(a, b, 1.0).m[i] - b.m[i]).abs() < 0.001
+        assert (Mat.between(a, a, 0.4).m[i] * (if i < 15 { 2.0 } else { 1.0 }) - a.m[i]).abs() < 0.001
+    }
+    let half = Mat.between(Mat.identity(), Mat.rotation(90.0, .Y), 0.5)
+    let want = Mat.rotation(45.0, .Y)
+    for i in 0..16 { assert (half.m[i] - want.m[i]).abs() < 0.001 }
+    assert Mat.between(a, b, 0.3).turns() && a.turns() && !Mat.translation(1.0, 0.0, 0.0).turns()
+    let mirror = Mat.identity()
+    mirror.m[0] = -1.0
+    assert !mirror.turns()
+}

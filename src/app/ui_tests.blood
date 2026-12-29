@@ -10,12 +10,6 @@ test "dumps are named after the file" {
     assert stem("/data/1abc.final.pdb") == "1abc" && stem("x") == "x" && stem("../a.pdb") == "a"
 }
 
-test "saved text is Latin-1" {
-    let b = to_latin1("São")
-    assert b.len() == 3 && b[1] == 0xe3
-    assert std.text.from_windows_1252(b) == "São"
-}
-
 test "SGI images are planar with a 512 byte header" {
     let b = sgi_image(2, 1, [1, 2, 3, 255, 4, 5, 6, 255])
     assert b.len() == 518 && b[0] == 1 && b[1] == 0xda && b[7] == 2 && b[9] == 1

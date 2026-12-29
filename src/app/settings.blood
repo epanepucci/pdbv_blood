@@ -1,7 +1,7 @@
 /// The display settings between runs: a small text file with a line for each that was changed.
 namespace pdbv.app
 
-priv fn settings_folder() -> str needs { std.sys.Env } {
+pub fn settings_folder() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
     "$base/pdbv"
 }

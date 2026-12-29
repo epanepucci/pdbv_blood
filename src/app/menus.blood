@@ -44,7 +44,32 @@ priv fn display_menu(v: View) -> Vec<Item> {
     out
 }
 
-pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
+/// The bookmarks, each with its note and what can be done with it.
+priv fn mark_menu(shelf: Shelf) -> Vec<Item> {
+    let out: Vec<Item> = [item("Add: ctrl-B", .Bookmark)]
+    if shelf.removed is .Some(b) { out.push(item("Undo: delete ${shorten(b.name, 24, false)}", .BringBackMark)) }
+    for b in shelf.marks {
+        // More would not fit on the screen.
+        if out.len() >= 30 { break }
+        let about: Vec<Item> = []
+        if b.note != "" { for text in b.note.split("\n") { if about.len() < 12 { about.push(Item { label: shorten(text, 60, false), title: true }) } } }
+        about.push(item(if b.measures is .Some(_) { "Go there, with its measurements" } else { "Go there" }, .GoTo(b.id)))
+        about.push(item("Replace by this view", .RenewMark(b.id)))
+        about.push(item("Delete", .RemoveMark(b.id)))
+        out.push(sub(shorten(b.name, 40, false), about))
+    }
+    out
+}
+
+priv fn recent_menu(recents: Recents) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in 0..recents.list.len() { if recents.list[i].here { out.push(item(shorten(recents.list[i].path, 60, true), .Reopen(i))) } }
+    if out.len() == 0 { out.push(Item { label: "No recent files", title: true }) }
+    if recents.list.len() > 0 { out.push(item("Clear this list", .ForgetFiles)) }
+    out
+}
+
+pub fn main_menu(v: View, open: Vec<Plot>, shelf: Shelf, recents: Recents) -> Vec<Item> {
     let names = ["C-alpha", "BackBone", "Zone", "Sphere", "Residue", "SideChain", "Support C-alpha"]
     let objects = [check("F${i + 1} : ${names[i]}", v.objects[i + 1].visible, .Toggle(i.to_u32() + 1)) for i in 0..7]
     let colors = [item(pdbv.chem.COLOR_NAMES[i], .Background(i.to_u32())) for i in 0..12]
@@ -94,8 +119,8 @@ pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
         ]),
         sub("Text", [item("Insert: I", .InsertText), item("Edit: ctrl-I", .EditText), item("Delete", .DeleteText)]),
         sub("Background", colors),
-        item("Save in ${v.file}_pdbv", .Save),
-        item("Load from ${v.file}_pdbv", .Load),
+        sub("Bookmarks", mark_menu(shelf)),
+        sub("Open recent", recent_menu(recents)),
         item("Save Image in pdbv_${v.image}.rgb", .SaveImage),
         check("Depthcue: F9", v.depth_cue, .ToggleDepth),
         sub("Display", display_menu(v)),
