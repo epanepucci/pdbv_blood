@@ -43,7 +43,6 @@ pub fn all_rama(m: pdbv.chem.Model) -> Vec<Rama> {
 }
 
 /// A point of the chi plot.
-@derive(Copy)
 pub struct Chi {
     pub pick: u64
     pub resnum: u64
@@ -52,49 +51,50 @@ pub struct Chi {
     pub chi1: f32
     /// 185, just outside the plot's frame, when the side chain is too short to have a chi2.
     pub chi2: f32
+    /// All angles of the side chain, up to four.
+    pub angles: Vec<f32>
+    /// Nothing when atoms are missing.
+    pub verdict: Option<Verdict>
 }
 
 pub const NO_CHI2: f32 = 185.0
 
-priv fn is_gamma(t: u32) -> bool {
-    (t >= pdbv.chem.ATOM_CG && t <= pdbv.chem.ATOM_CG2) || t == pdbv.chem.ATOM_OG
-        || t == pdbv.chem.ATOM_OG1 || t == pdbv.chem.ATOM_SG
-}
-
-priv fn is_delta(t: u32) -> bool {
-    (t >= pdbv.chem.ATOM_CD && t <= pdbv.chem.ATOM_CD2) || t == pdbv.chem.ATOM_OD1
-        || t == pdbv.chem.ATOM_OD2 || t == pdbv.chem.ATOM_ND1 || t == pdbv.chem.ATOM_ND2
-        || t == pdbv.chem.ATOM_SD
-}
-
-/// Chi1 and chi2 of every side chain. Where the chain forks, the smaller angle is used.
+/// The angles of every side chain, and whether they are usual together.
 pub fn all_chi(m: pdbv.chem.Model) -> Vec<Chi> {
     let out: Vec<Chi> = []
+    // The tables of the residues that there are; the large ones take a moment to unpack.
+    let grids: Vec<Option<RotaGrid>> = Vec.from_fn(pdbv.chem.RESIDUE_NAMES.len()) { _ => .None }
+    let made: Vec<bool> = Vec.filled(pdbv.chem.RESIDUE_NAMES.len(), false)
     for r in 1..m.residues() + 1 {
-        let (from, to) = m.span(r)
+        let (from, _) = m.span(r)
         let restyp = m.atoms[from].restyp
-        if !pdbv.chem.is_protein(restyp) || restyp == pdbv.chem.RES_GLY || restyp == pdbv.chem.RES_ALA { continue }
-        let .Some(n) = m.find(r, pdbv.chem.ATOM_N) else { continue }
-        let .Some(ca) = m.find(r, pdbv.chem.ATOM_CA) else { continue }
-        let .Some(cb) = m.find(r, pdbv.chem.ATOM_CB) else { continue }
-        let gamma: Option<u64> = .None
-        let chi1: f32 = 0.0
-        for i in from..to {
-            if !is_gamma(m.atoms[i].kind) { continue }
-            let d = m.dihedral(n, ca, cb, i)
-            if gamma is .None || d.abs() < chi1.abs() {
-                gamma = .Some(i)
-                chi1 = d
-            }
+        if !pdbv.chem.is_protein(restyp) { continue }
+        let (angles, all) = chi_angles(m, r)
+        if angles.len() == 0 { continue }
+        let ca = m.find(r, pdbv.chem.ATOM_CA) ?? continue
+        let k = restyp.to_u64() - 1
+        if !made[k] {
+            grids[k] = RotaGrid.new(pdbv.chem.RESIDUE_NAMES[k])
+            made[k] = true
         }
-        let .Some(g) = gamma else { continue }
-        let chi2 = NO_CHI2
-        for i in from..to {
-            if !is_delta(m.atoms[i].kind) { continue }
-            let d = m.dihedral(ca, cb, g, i)
-            if chi2 == NO_CHI2 || d.abs() < chi2.abs() { chi2 = d }
+        let verdict: Option<Verdict> = .None
+        if all && grids[k] is .Some(g) { verdict = .Some(g.verdict(angles)) }
+        let chi2 = if angles.len() > 1 { angles[1] } else { NO_CHI2 }
+        out.push(Chi { pick: ca, resnum: r, restyp, show: true, chi1: angles[0], chi2, angles, verdict })
+    }
+    out
+}
+
+/// How many side chains are favoured, allowed and outliers.
+pub fn chi_counts(rows: [Chi]) -> (u64, u64, u64) {
+    let out: (u64, u64, u64) = (0, 0, 0)
+    for r in rows {
+        match r.verdict {
+            .Some(.Favored) => out.0 += 1,
+            .Some(.Allowed) => out.1 += 1,
+            .Some(.Outlier) => out.2 += 1,
+            .None => (),
         }
-        out.push(Chi { pick: ca, resnum: r, restyp, show: false, chi1, chi2 })
     }
     out
 }

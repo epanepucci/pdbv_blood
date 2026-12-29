@@ -149,6 +149,7 @@ pub fn chi_picture(v: View) -> Picture {
     let p = empty(pdbv.gfx.Mat.ortho(-220.0, 220.0, -220.0, 220.0, -1.0, 1.0))
     let white = pdbv.chem.rgb(pdbv.chem.WHITE)
     let l = v.chi.lens
+    let selected = if v.picked > 0 { v.model.atoms[v.picks[0]].resnum } else { 0 }
     p.mesh.pen(2, 0)
     for c in v.chi.rows {
         if if v.chi.only == 0 { !c.show } else { c.restyp != v.chi.only } { continue }
@@ -157,7 +158,8 @@ pub fn chi_picture(v: View) -> Picture {
         let y = if c.chi2 == pdbv.plots.NO_CHI2 { c.chi2 } else { l.put_y(c.chi2) }
         if !p.bounds.has(x, if c.chi2 == pdbv.plots.NO_CHI2 { 0.0 } else { y }) { continue }
         p.picks.push((c.pick, x, y))
-        plus(mut p.mesh, x, y)
+        if c.verdict is .Some(.Outlier) { p.mesh.ellipse(x, y, 3.5, 3.5, true, OUTLIER_COLOR) } else { plus(mut p.mesh, x, y) }
+        if c.resnum == selected { p.mesh.ellipse(x, y, 7.0, 7.0, false, white) }
     }
     frame(mut p, l)
     for x in [-120.0f32, 0.0, 120.0] {
@@ -166,10 +168,20 @@ pub fn chi_picture(v: View) -> Picture {
             seen_line(mut p, l, x, y - 20.0, x, y + 20.0, white)
         }
     }
-    p.texts.push(PlotText { x: -110.0, y: 190.0, text: "Chi 1 vs Chi 2 Plot", size: 14.0, color: white })
-    if v.picked > 0 {
-        let a = v.model.atoms.get_view(v.picks[0]) ?? return p
-        p.texts.push(PlotText { x: -180.0, y: -214.0, text: "${a.resname} ${a.resid}", size: LABEL, color: white })
+    p.texts.push(PlotText { x: -180.0, y: 204.0, text: "Chi 1 vs Chi 2 Plot", size: 14.0, color: white })
+    let c = pdbv.plots.chi_counts(v.chi.rows)
+    let n = c.0 + c.1 + c.2
+    if n > 0 {
+        let text = "Favored ${pdbv.plots.percent(c.0, n)}%   Allowed ${pdbv.plots.percent(c.1, n)}%   Outliers ${pdbv.plots.percent(c.2, n)}% (${c.2} of $n)"
+        p.texts.push(PlotText { x: -180.0, y: 191.0, text, size: LABEL, color: white })
+    }
+    for r in v.chi.rows {
+        if r.resnum != selected { continue }
+        let a: view pdbv.chem.Atom = v.model.atoms[r.pick]
+        let text = std.text.Builder.from_str("${a.resname} ${a.resid}:")
+        for x in r.angles { text.push_str(" ${pdbv.plots.fixed(x, 0, 0)}") }
+        text.push_str(match r.verdict { .Some(k) => ", ${k.name()}", .None => ", atoms are missing" })
+        p.texts.push(PlotText { x: -180.0, y: -214.0, text: text.finish(), size: LABEL, color: white })
     }
     p
 }

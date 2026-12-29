@@ -694,7 +694,7 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, pdbv.net.Cur
         }
         .TogglePlot(p) => {
             // It opens with every residue, also after "Clear".
-            if p == .Rama && !a.open_plots().contains(.Rama) { a.view.act(.ShowAll(.Rama, true)) }
+            if !a.open_plots().contains(p) { a.view.act(.ShowAll(p, true)) }
             a.toggle_plot(p)
         }
         .Toggle(object) => if a.view.lacks_map(object) { a.view.ask_map(object, mut a.net) } else { a.view.act(action) },

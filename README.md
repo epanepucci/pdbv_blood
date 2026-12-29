@@ -74,6 +74,15 @@ The regions come from the [Top8000 reference data](https://github.com/rlabduke/r
 - Outliers are red dots, glycines cyan dots and the rest yellow crosses. Click one to select it; the text below the plot gives its angles and verdict.
 - With all classes in one plot, the regions behind are the general ones, so a glycine may lie outside them and still be favored. "Residues" in the plot's menu shows one class with its own regions.
 
+## Chi plot
+
+Each point is a side chain, by its first two angles; those with only one are in a row above the frame. The large crosses are where atoms eclipse each other, which side chains avoid.
+
+- Red dots are rotamer outliers: combinations of angles that fewer than 0.3% of good side chains have. Up to four angles count, so an outlier can lie among good points. The text below the plot gives them all.
+- The limits and the data are those of MolProbity and the validation reports of the Protein Data Bank (Top8000, as above).
+- The angles are the standard ones. A side chain with missing atoms gets no verdict, and glycine and alanine have no angles.
+- "Only" in the menu shows one kind of residue.
+
 ## B-factor plot
 
 The plot shows the mean B-factor of each residue; its menu adds the side chains, C-alphas and backbone. Click a point to select the residue.
@@ -122,6 +131,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
 - The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.
 - A click in a plot always moves the molecule there. Centering on the whole molecule also resets the zoom.
+- The chi plot has the standard angles. The original takes the smallest one where a side chain forks.
 - `-b` colours the main window too.
 - The chi and B-factor plots handle residues numbered 1000 and up.
 - Dumps and images skip file names that already exist.

@@ -1,0 +1,57 @@
+namespace pdbv.plots
+
+test "rotamers agree with the Top8000 data" {
+    // Verdicts from the original grids.
+    let exact: Vec<(str, Vec<f32>, Verdict)> = [
+        ("ARG", [-65.0, 180.0, 180.0, 85.0], .Favored),
+        ("ARG", [-60.0, -60.0, 100.0, -130.0], .Allowed),
+        ("ARG", [60.0, 60.0, 60.0, 60.0], .Outlier),
+        ("LYS", [-67.0, 180.0, 180.0, 180.0], .Favored),
+        ("LYS", [40.0, 40.0, 0.0, 0.0], .Outlier),
+        ("GLU", [-65.0, -65.0, -30.0], .Favored),
+        ("GLU", [-65.0, -65.0, 150.0], .Favored),
+        ("MET", [-65.0, -65.0, -70.0], .Favored),
+        ("PHE", [-65.0, 85.0], .Favored),
+        ("PHE", [-65.0, -95.0], .Favored),
+        ("PHE", [60.0, 0.0], .Outlier),
+        ("ASP", [-70.0, -15.0], .Favored),
+        ("LEU", [-65.0, 175.0], .Favored),
+        ("LEU", [-92.5, 37.5], .Outlier),
+        ("LEU", [180.0, 65.0], .Favored),
+        ("VAL", [175.0], .Favored),
+        ("VAL", [-60.0], .Favored),
+        ("VAL", [-120.0], .Outlier),
+        ("PRO", [28.0], .Favored),
+        ("PRO", [100.0], .Outlier),
+        ("SER", [147.0], .Allowed),
+    ]
+    for e in exact {
+        let g = RotaGrid.new(e.0) ?? fail std.NotFound {}
+        assert g.verdict(e.1) == e.2
+    }
+    assert RotaGrid.new("GLY") is .None && RotaGrid.new("ALA") is .None
+    for n in pdbv.chem.RESIDUE_NAMES { assert n == "GLY" || n == "ALA" || RotaGrid.new(n) is .Some(_) }
+}
+
+/// A valine whose side chain turns by `degrees` about CA-CB, without CG1 if not `whole`.
+priv fn valine(degrees: f32, whole: bool) -> pdbv.chem.Model {
+    let (s, c) = std.f32.sin_cos(degrees * std.f32.PI / 180.0)
+    let lines = std.text.Builder.new()
+    let names: Vec<(str, f32, f32, f32)> = [("N  ", 1.4, 0.0, -0.5), ("CA ", 0.0, 0.0, 0.0), ("CB ", 0.0, 0.0, 1.5), ("CG1", 1.4 * c, 1.4 * s, 2.0)]
+    for a in names {
+        if a.0 == "CG1" && !whole { continue }
+        lines.push_str("ATOM      1  ${a.0} VAL A   1    ${fixed(a.1, 8, 3)}${fixed(a.2, 8, 3)}${fixed(a.3, 8, 3)}  1.00 10.00\n")
+    }
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(lines.finish()))
+    m
+}
+
+test "side chains of a model are judged" {
+    let good = all_chi(valine(175.0, true))
+    assert good.len() == 1 && (good[0].chi1.abs() - 175.0).abs() < 0.2 && good[0].verdict == .Some(.Favored) && good[0].show
+    assert good[0].chi2 == NO_CHI2
+    let bad = all_chi(valine(-120.0, true))
+    assert bad[0].verdict == .Some(.Outlier) && chi_counts(bad).2 == 1
+    assert all_chi(valine(175.0, false)).len() == 0
+}

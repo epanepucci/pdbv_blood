@@ -252,7 +252,7 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
                 for d in s.docks { if d.plot == plot { s.closed.push(d.image) } }
                 s.docks.retain { d => d.plot != plot }
             } else {
-                if plot == .Rama { s.view.act(.ShowAll(.Rama, true)) }
+                s.view.act(.ShowAll(plot, true))
                 s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 })
             }
             s.plots_stale = true
