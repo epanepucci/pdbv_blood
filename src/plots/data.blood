@@ -10,6 +10,8 @@ pub struct Rama {
     pub show: bool
     pub phi: f32
     pub psi: f32
+    pub class: RamaClass
+    pub verdict: Verdict
 }
 
 /// The longest C-N distance that still counts as a peptide bond.
@@ -18,6 +20,7 @@ const PEPTIDE: f32 = 2.0
 /// Phi and psi of every residue that is bonded to a neighbour on both sides.
 pub fn all_rama(m: pdbv.chem.Model) -> Vec<Rama> {
     let out: Vec<Rama> = []
+    let grids = [RamaGrid.new(c.0) for c in RAMA_CLASSES]
     for r in 2..m.residues() {
         let (from, _) = m.span(r)
         if !pdbv.chem.is_protein(m.atoms[from].restyp) { continue }
@@ -28,13 +31,13 @@ pub fn all_rama(m: pdbv.chem.Model) -> Vec<Rama> {
         let .Some(n1) = m.find(r + 1, pdbv.chem.ATOM_N) else { continue }
         if m.atoms[c0].at.dist(m.atoms[n].at) > PEPTIDE { continue }
         if m.atoms[c].at.dist(m.atoms[n1].at) > PEPTIDE { continue }
-        out.push(Rama {
-            pick: ca
-            resnum: r
-            show: false
-            phi: m.dihedral(c0, n, ca, c)
-            psi: m.dihedral(n, ca, c, n1)
-        })
+        let omega: Option<f32> = if m.find(r - 1, pdbv.chem.ATOM_CA) is .Some(ca0) { .Some(m.dihedral(ca0, c0, n, ca)) } else { .None }
+        let class = rama_class(m.atoms[ca].resname, m.atoms[n1].resname, omega)
+        let phi = m.dihedral(c0, n, ca, c)
+        let psi = m.dihedral(n, ca, c, n1)
+        let verdict: Verdict = .Outlier
+        for g in grids { if g.class == class { verdict = g.verdict(phi, psi) } }
+        out.push(Rama { pick: ca, resnum: r, show: false, phi, psi, class, verdict })
     }
     out
 }

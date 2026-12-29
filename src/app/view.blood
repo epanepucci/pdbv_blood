@@ -86,8 +86,10 @@ pub struct Label { pub at: pdbv.chem.V3, pub text: str, pub color: u32 }
 
 pub struct RamaPlot {
     pub rows: Vec<pdbv.plots.Rama>
-    pub procheck: bool = true
-    pub theory: bool = true
+    pub regions: bool = true
+    /// The regions of `only`, or of the general class. They are made when it changes.
+    pub grid: pdbv.plots.RamaGrid
+    pub only: Option<pdbv.plots.RamaClass> = .None
     pub connect: bool = false
     pub axis: bool = true
     pub monitor: bool = false
@@ -203,7 +205,7 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
     let bfact = pdbv.plots.all_bfact(model)
     let bfact_plot = BfactPlot { rows: bfact, mean: model.mean_bfact(), range: model.bfact_range() }
     View {
-        rama: RamaPlot { rows: pdbv.plots.all_rama(model) }
+        rama: RamaPlot { rows: pdbv.plots.all_rama(model), grid: pdbv.plots.RamaGrid.new(.General) }
         chi: ChiPlot { rows: pdbv.plots.all_chi(model) }
         bfact: bfact_plot
         model
@@ -714,13 +716,16 @@ pub fn View.act(mut v: View, action: Action) {
             .Bfact => (),
         },
         .Rama(option) => match option {
-            .Procheck => v.rama.procheck = !v.rama.procheck,
-            .Theory => v.rama.theory = !v.rama.theory,
+            .Regions => v.rama.regions = !v.rama.regions,
             .Connect => v.rama.connect = !v.rama.connect,
             .Axis => v.rama.axis = !v.rama.axis,
             .Monitor => v.rama.monitor = !v.rama.monitor,
         },
         .RamaColors(set) => v.rama.colors = set,
+        .RamaOnly(class) => {
+            v.rama.only = class
+            v.rama.grid = pdbv.plots.RamaGrid.new(class ?? .General)
+        }
         .ChiOnly(kind) => v.chi.only = kind,
         .ChiMonitor => v.chi.monitor = !v.chi.monitor,
         .Curve(c) => match c {

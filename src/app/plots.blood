@@ -20,11 +20,8 @@ pub struct Picture {
     pub matrix: pdbv.gfx.Mat
 }
 
-/// Grey levels of the PROCHECK regions, in the order of `pdbv.plots.REGIONS`.
-const SHADES: [[u32; 12]; 2] = [
-    [150, 135, 120, 105, 90, 75, 60, 45, 30, 15, 0, 0],
-    [0, 30, 30, 60, 60, 90, 90, 120, 120, 150, 150, 150],
-]
+/// Grey levels of the favoured region, the allowed one and the rest, in both sets of colours.
+const SHADES: [[u32; 3]; 2] = [[25, 85, 140], [120, 60, 0]]
 
 priv fn empty(matrix: pdbv.gfx.Mat) -> Picture {
     Picture { mesh: pdbv.gfx.Mesh.new(), texts: [], picks: [], matrix }
@@ -48,41 +45,43 @@ priv fn plus(mut m: pdbv.gfx.Mesh, x: f32, y: f32) {
     m.line2(x, y - 2.0, x, y + 2.0, yellow)
 }
 
-priv fn outline(mut m: pdbv.gfx.Mesh, points: [(f32, f32)], color: u32) {
-    for i in 1..points.len() {
-        let a = points[i - 1]
-        let b = points[i]
-        if a.0 != pdbv.plots.PEN_UP && b.0 != pdbv.plots.PEN_UP { m.line2(a.0, a.1, b.0, b.1, pdbv.chem.rgb(color)) }
+/// The regions, in cells of one degree.
+priv fn regions(mut m: pdbv.gfx.Mesh, g: pdbv.plots.RamaGrid, shades: [u32; 3]) {
+    for i in 0..360 {
+        let psi = i.to_f32() - 180.0
+        let from: u64 = 0
+        let last = g.verdict(-179.5, psi + 0.5)
+        for j in 1..361 {
+            let next = if j < 360 { g.verdict(j.to_f32() - 179.5, psi + 0.5) } else { last }
+            if next == last && j < 360 { continue }
+            let shade = match last { .Favored => shades[0], .Allowed => shades[1], .Outlier => shades[2] }
+            m.rect(from.to_f32() - 180.0, psi, j.to_f32() - 180.0, psi + 1.0, true, pdbv.chem.grey(shade))
+            from = j
+            last = next
+        }
     }
 }
+
+const OUTLIER_COLOR: u32 = 0x3c3cff
 
 pub fn rama_picture(v: View) -> Picture {
     let p = empty(pdbv.gfx.Mat.ortho(-220.0, 220.0, -220.0, 220.0, -1.0, 1.0))
     let white = pdbv.chem.rgb(pdbv.chem.WHITE)
-    if v.rama.procheck {
-        let shades = SHADES[(v.rama.colors & 1).to_u64()]
-        for i in 0..36 {
-            for j in 0..36 {
-                let letter = pdbv.plots.PROCHECK[i][j..j + 1]
-                let shade = shades[pdbv.plots.REGIONS.find(letter) ?? 0]
-                let x = j.to_f32() * 10.0 - 180.0
-                let y = 170.0 - i.to_f32() * 10.0
-                p.mesh.rect(x, y, x + 10.0, y + 10.0, true, pdbv.chem.grey(shade))
-            }
-        }
-    }
-    if v.rama.theory {
-        p.mesh.pen(2, 0)
-        outline(mut p.mesh, pdbv.plots.CORE, pdbv.chem.GREEN)
-        outline(mut p.mesh, pdbv.plots.ALLOWED, pdbv.chem.RED)
-    }
+    if v.rama.regions { regions(mut p.mesh, v.rama.grid, SHADES[(v.rama.colors & 1).to_u64()]) }
     p.mesh.pen(1, 0)
     let last: Option<(f32, f32)> = .None
     for r in v.rama.rows {
-        if !r.show { continue }
+        if v.rama.only is .Some(c) { if r.class != c { continue } } else if !r.show { continue }
         p.picks.push((r.pick, r.phi, r.psi))
-        if v.model.atoms[r.pick].restyp == pdbv.chem.RES_GLY {
+        if r.verdict == .Outlier {
+            p.mesh.ellipse(r.phi, r.psi, 3.5, 3.5, true, OUTLIER_COLOR)
+        } else if r.class == .Glycine {
             p.mesh.ellipse(r.phi, r.psi, 2.0, 2.0, true, pdbv.chem.rgb(pdbv.chem.CYAN))
+        } else if v.rama.regions {
+            // Filled, so that light paper doesn't make them dark: the regions behind them stay dark.
+            let yellow = pdbv.chem.rgb(pdbv.chem.YELLOW)
+            p.mesh.rect(r.phi - 2.5, r.psi - 0.6, r.phi + 2.5, r.psi + 0.6, true, yellow)
+            p.mesh.rect(r.phi - 0.6, r.psi - 2.5, r.phi + 0.6, r.psi + 2.5, true, yellow)
         } else {
             plus(mut p.mesh, r.phi, r.psi)
         }
@@ -96,13 +95,23 @@ pub fn rama_picture(v: View) -> Picture {
         p.mesh.line2(0.0, -180.0, 0.0, 180.0, white)
         p.mesh.line2(-180.0, 0.0, 180.0, 0.0, white)
     }
-    p.texts.push(PlotText { x: -110.0, y: 185.0, text: "Ramachandran Plot", size: 14.0, color: white })
+    p.texts.push(PlotText { x: -180.0, y: 204.0, text: "Ramachandran Plot", size: 14.0, color: white })
+    if v.rama.regions {
+        let name = (v.rama.only ?? .General).name()
+        p.texts.push(PlotText { x: 180.0, y: 204.0, text: "Regions: $name", size: LABEL, color: white, align: 1.0 })
+    }
+    let n = v.rama.rows.len()
+    if n > 0 {
+        let c = pdbv.plots.rama_counts(v.rama.rows)
+        let text = "Favored ${pdbv.plots.percent(c.0, n)}%   Allowed ${pdbv.plots.percent(c.1, n)}%   Outliers ${pdbv.plots.percent(c.2, n)}% (${c.2} of $n)"
+        p.texts.push(PlotText { x: -180.0, y: 188.0, text, size: LABEL, color: white })
+    }
     if v.picked > 0 {
         let a = v.model.atoms.get_view(v.picks[0]) ?? return p
         for r in v.rama.rows {
             if r.resnum != a.resnum { continue }
-            let text = "${a.resname} ${a.resid}: ${pdbv.plots.fixed(r.phi, 7, 2)} ${pdbv.plots.fixed(r.psi, 7, 2)}"
-            p.texts.push(PlotText { x: -210.0, y: -210.0, text, size: 10.0, color: white })
+            let text = "${a.resname} ${a.resid}: ${pdbv.plots.fixed(r.phi, 0, 1)} ${pdbv.plots.fixed(r.psi, 0, 1)}, ${r.verdict.name()} (${r.class.name().lower()})"
+            p.texts.push(PlotText { x: -180.0, y: -204.0, text, size: LABEL, color: white })
         }
     }
     p

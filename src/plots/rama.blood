@@ -1,0 +1,86 @@
+/// Which backbone angles are usual, for each class of residue.
+namespace pdbv.plots
+
+/// The classes of residue with regions of their own.
+@derive(Copy, std.Eq)
+pub enum RamaClass { General, Glycine, IleVal, PreProline, TransProline, CisProline }
+
+pub const RAMA_CLASSES: [(RamaClass, str); 6] = [
+    (.General, "General"), (.Glycine, "Glycine"), (.IleVal, "Ile and Val"),
+    (.PreProline, "Before proline"), (.TransProline, "Trans proline"), (.CisProline, "Cis proline"),
+]
+
+pub fn RamaClass.name(c: RamaClass) -> str {
+    for k in RAMA_CLASSES { if k.0 == c { return k.1.clone() } }
+    ""
+}
+
+@derive(Copy, std.Eq)
+pub enum Verdict { Favored, Allowed, Outlier }
+
+pub fn Verdict.name(v: Verdict) -> str {
+    match v { .Favored => "favored", .Allowed => "allowed", .Outlier => "outlier" }
+}
+
+/// The part of good residues with rarer angles than these: 0.02 is the edge of the favoured region.
+pub struct RamaGrid { cells: Vec<f32>, class: RamaClass }
+
+priv fn table(c: RamaClass) -> [str; 180] {
+    match c {
+        .General => GENERAL_GRID, .Glycine => GLYCINE_GRID, .IleVal => ILE_VAL_GRID,
+        .PreProline => PRE_PRO_GRID, .TransProline => TRANS_PRO_GRID, .CisProline => CIS_PRO_GRID,
+    }
+}
+
+pub fn RamaGrid.new(class: RamaClass) -> RamaGrid {
+    let values: Vec<f32> = Vec.filled(256, 0.0)
+    for k in 0..LEVELS.len() {
+        values[LEVELS.byte(k).to_u64()] = 0.0001 * std.f32.pow(1000.0, k.to_f32() / (LEVELS.len() - 1).to_f32())
+    }
+    let cells: Vec<f32> = Vec.filled(180 * 180, 0.0)
+    let rows = table(class)
+    for i in 0..180 { for j in 0..rows[i].len() { cells[i * 180 + j] = values[rows[i].byte(j).to_u64()] } }
+    RamaGrid { cells, class }
+}
+
+/// The value at angles in degrees, between the middles of the cells.
+pub fn RamaGrid.at(g: RamaGrid, phi: f32, psi: f32) -> f32 {
+    let x = (phi + 539.0) / 2.0
+    let y = (psi + 539.0) / 2.0
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let a = x - i.to_f32()
+    let b = y - j.to_f32()
+    let i0 = i % 180 * 180
+    let i1 = (i + 1) % 180 * 180
+    let j0 = j % 180
+    let j1 = (j + 1) % 180
+    (g.cells[i0 + j0] * (1.0 - a) + g.cells[i1 + j0] * a) * (1.0 - b) + (g.cells[i0 + j1] * (1.0 - a) + g.cells[i1 + j1] * a) * b
+}
+
+/// The verdict with MolProbity's limits.
+pub fn RamaGrid.verdict(g: RamaGrid, phi: f32, psi: f32) -> Verdict {
+    let v = g.at(phi, psi)
+    let least: f32 = match g.class { .General => 0.0005, .CisProline => 0.002, _ => 0.001 }
+    if v >= 0.02 { .Favored } else if v >= least { .Allowed } else { .Outlier }
+}
+
+/// The class of a residue, from its name, the next one's, and the angle omega before it.
+pub fn rama_class(name: str, next: str, omega: Option<f32>) -> RamaClass {
+    if name == "GLY" { return .Glycine }
+    if name == "PRO" { return if omega is .Some(w) && w.abs() < 90.0 { .CisProline } else { .TransProline } }
+    if next == "PRO" { return .PreProline }
+    if name == "ILE" || name == "VAL" { .IleVal } else { .General }
+}
+
+/// The part `k` of `n` in per cent.
+pub fn percent(k: u64, n: u64) -> str { fixed(k.to_f32() * 100.0 / std.num.max(n, 1).to_f32(), 0, 1) }
+
+/// How many residues are favoured, allowed and outliers.
+pub fn rama_counts(rows: [Rama]) -> (u64, u64, u64) {
+    let out: (u64, u64, u64) = (0, 0, 0)
+    for r in rows {
+        match r.verdict { .Favored => out.0 += 1, .Allowed => out.1 += 1, .Outlier => out.2 += 1 }
+    }
+    out
+}

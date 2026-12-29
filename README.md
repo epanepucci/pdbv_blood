@@ -59,6 +59,14 @@ G shows the protein as ribbons, and the new interface starts with them: flat ban
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
 
+## Ramachandran plot
+
+The regions come from the [Top8000 reference data](https://github.com/rlabduke/reference_data) of the Richardson Lab at Duke University (CC BY 4.0), with MolProbity's limits. The validation reports of the Protein Data Bank use the same. There are six classes of residue with regions of their own: glycine, isoleucine and valine, residues before a proline, trans and cis prolines, and all others.
+
+- The line above the plot counts the favored, allowed and outlier residues of the whole structure. Each one is judged by its own class.
+- Outliers are red dots, glycines cyan dots and the rest yellow crosses. Click one to select it; the text below the plot gives its angles and verdict.
+- With all classes in one plot, the regions behind are the general ones, so a glycine may lie outside them and still be favored. "Residues" in the plot's menu shows one class with its own regions.
+
 ## B-factor plot
 
 The plot shows the mean B-factor of each residue; its menu adds the side chains, C-alphas and backbone. Click a point to select the residue.
@@ -105,6 +113,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 
 - The mouse buttons do other things; see the table above.
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
+- The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.
 - `-b` colours the main window too.
 - The chi and B-factor plots handle residues numbered 1000 and up.
 - Dumps and images skip file names that already exist.

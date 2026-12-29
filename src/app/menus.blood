@@ -116,13 +116,19 @@ pub fn text_menu() -> Vec<Item> {
     ]
 }
 
+priv fn rama_classes(v: View) -> Vec<Item> {
+    let out: Vec<Item> = [check("All classes", v.rama.only is .None, .RamaOnly(.None))]
+    for c in pdbv.plots.RAMA_CLASSES { out.push(check(c.1, v.rama.only == .Some(c.0), .RamaOnly(.Some(c.0)))) }
+    out
+}
+
 pub fn plot_menu(v: View, plot: Plot) -> Vec<Item> {
     match plot {
         .Rama => [
             item("All molecule", .ShowAll(.Rama, true)),
             item("Clear", .ShowAll(.Rama, false)),
-            check("Procheck", v.rama.procheck, .Rama(.Procheck)),
-            check("Theoretical", v.rama.theory, .Rama(.Theory)),
+            sub("Residues", rama_classes(v)),
+            check("Regions", v.rama.regions, .Rama(.Regions)),
             check("Connect", v.rama.connect, .Rama(.Connect)),
             check("Color 1", v.rama.colors == 0, .RamaColors(0)),
             check("Color 2", v.rama.colors == 1, .RamaColors(1)),

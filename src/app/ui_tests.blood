@@ -37,6 +37,11 @@ test "plots hold what the view shows, and can be picked" {
     assert rama_picture(v).picks.len() == 0
     v.act(.ShowAll(.Rama, true))
     assert rama_picture(v).picks.len() == 3
+    let general: u64 = 0
+    for r in v.rama.rows { if r.class == .General { general += 1 } }
+    v.act(.RamaOnly(.Some(.General)))
+    assert rama_picture(v).picks.len() == general
+    v.act(.RamaOnly(.None))
     let r = v.rama.rows[1]
     let p = rama_picture(v)
     let at = area.to_pixels(p.matrix.apply(pdbv.chem.v3(r.phi, r.psi, 0.0)))
