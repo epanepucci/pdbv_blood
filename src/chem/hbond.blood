@@ -1,0 +1,151 @@
+/// Hydrogen bonds between any atoms, by the rules of Baker and Hubbard (1984). Files of X-ray
+/// structures have no hydrogens, so they are placed where the atoms around fix them.
+namespace pdbv.chem
+
+/// The distances between the two atoms.
+const HBOND_LEAST: f32 = 2.3
+const HBOND_MOST: f32 = 3.5
+/// The longest distance from a hydrogen to the acceptor, and the least angle at the hydrogen.
+const HYDROGEN_MOST: f32 = 2.5
+const HYDROGEN_ANGLE: f32 = 120.0
+/// The least angle at the acceptor, and at a donor whose hydrogen can turn.
+const HEAVY_ANGLE: f32 = 90.0
+/// The longest covalent bond of an oxygen or nitrogen here, and the length of N-H.
+const COVALENT: f32 = 1.8
+const NH: f32 = 1.01
+
+/// Whether an atom can give a hydrogen, and whether it can take one.
+@derive(Copy, Eq)
+pub struct Role { pub gives: bool, pub takes: bool }
+
+const GIVES: Role = Role { gives: true, takes: false }
+const TAKES: Role = Role { gives: false, takes: true }
+const BOTH: Role = Role { gives: true, takes: true }
+const NEITHER: Role = Role { gives: false, takes: false }
+
+/// What an oxygen or nitrogen can do. In ligands the file doesn't say, so they can do both.
+pub fn role(resname: str, name: str, protein: bool) -> Role {
+    let first = if name.len() > 0 { name.byte(0) } else { ' ' }
+    // Sodium and nickel are named like nitrogens.
+    if (first != 'O' && first != 'N') || name == resname { return NEITHER }
+    if protein {
+        if name == "N" { return if resname == "PRO" { NEITHER } else { GIVES } }
+        if name == "O" || name == "OXT" { return TAKES }
+    }
+    match (resname, name) {
+        ("ARG", _) | ("LYS", _) | ("TRP", _) | ("ASN", "ND2") | ("GLN", "NE2") => GIVES,
+        ("ASP", _) | ("GLU", _) | ("ASN", _) | ("GLN", _) => TAKES,
+        // Either nitrogen of histidine can have the hydrogen.
+        ("HIS", _) | ("SER", _) | ("THR", _) | ("TYR", _) => BOTH,
+        ("A", _) | ("DA", _) | ("G", _) | ("DG", _) | ("C", _) | ("DC", _) | ("U", _) | ("DU", _) | ("DT", _) => match name {
+            "N6" | "N4" | "N2" => GIVES,
+            "N1" => if resname == "G" || resname == "DG" { GIVES } else { TAKES },
+            "N3" => if resname == "U" || resname == "DU" || resname == "DT" { GIVES } else { TAKES },
+            "O2'" => BOTH,
+            _ => TAKES,
+        },
+        _ => BOTH,
+    }
+}
+
+/// An oxygen or nitrogen with what is bonded to it.
+struct Polar { at: V3, role: Role, around: Vec<V3>, hydrogens: Vec<V3> }
+
+/// The atoms bonded to atom `i`.
+priv fn Model.bonded_to(m: Model, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = m.atoms[i].at
+    for k in 0..m.len() {
+        let dx = m.atoms[k].at.x - at.x
+        if k != i && dx < COVALENT && dx > -COVALENT && m.atoms[k].at.dist(at) < COVALENT { out.push(k) }
+    }
+    out
+}
+
+/// Whether the hydrogens of a nitrogen are fixed by the atoms around it, which are in one plane.
+priv fn flat(resname: str, name: str) -> bool {
+    match (resname, name) {
+        ("LYS", "NZ") => false,
+        ("ARG", _) | ("ASN", "ND2") | ("GLN", "NE2") | ("HIS", _) | ("TRP", _) => true,
+        ("A", _) | ("DA", _) | ("G", _) | ("DG", _) | ("C", _) | ("DC", _) | ("U", _) | ("DU", _) | ("DT", _) => true,
+        _ => false,
+    }
+}
+
+priv fn Model.polar(m: Model, i: u64) -> Polar {
+    let a: view Atom = m.atoms[i]
+    let protein = m.find(a.resnum, ATOM_CA) is .Some(_)
+    let out = Polar { at: a.at, role: role(a.resname, a.name, protein), around: [], hydrogens: [] }
+    if out.role == NEITHER { return out }
+    let near = m.bonded_to(i)
+    for k in near { out.around.push(m.atoms[k].at) }
+    if !out.role.gives || a.name.byte(0) != 'N' { return out }
+    let main = protein && a.name == "N"
+    if !main && !flat(a.resname, a.name) { return out }
+    if near.len() == 2 {
+        // N-H points away from both neighbours.
+        let away = a.at.sub(out.around[0]).unit().add(a.at.sub(out.around[1]).unit()).unit()
+        out.hydrogens.push(a.at.add(away.times(NH)))
+    } else if near.len() == 1 && !main {
+        // The two of NH2 are in the plane of what its neighbour is bonded to.
+        let x = out.around[0]
+        let along = a.at.sub(x).unit()
+        for k in m.bonded_to(near[0]) {
+            if k == i { continue }
+            let y = m.atoms[k].at.sub(x)
+            let side = y.sub(along.times(y.dot(along))).unit()
+            for s in [-1.0f32, 1.0] { out.hydrogens.push(a.at.add(along.times(0.5 * NH)).add(side.times(s * 0.866 * NH))) }
+            break
+        }
+    }
+    out
+}
+
+/// Whether `d` can give a hydrogen to `a`.
+priv fn gives(d: Polar, a: Polar) -> bool {
+    if !d.role.gives || !a.role.takes { return false }
+    for x in a.around { if angle_at(x, a.at, d.at) < HEAVY_ANGLE { return false } }
+    if d.hydrogens.len() == 0 {
+        for x in d.around { if angle_at(x, d.at, a.at) < HEAVY_ANGLE { return false } }
+        return true
+    }
+    for h in d.hydrogens {
+        if h.dist(a.at) <= HYDROGEN_MOST && angle_at(d.at, h, a.at) >= HYDROGEN_ANGLE { return true }
+    }
+    false
+}
+
+/// The hydrogen bonds of residue `r` with others: its own atom, and the other one.
+pub fn Model.hydrogen_bonds(m: Model, r: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (from, to) = m.span(r)
+    for i in from..to {
+        if !is_oxygen(m.atoms[i].kind) && !is_nitrogen(m.atoms[i].kind) { continue }
+        let mine = m.polar(i)
+        if mine.role == NEITHER { continue }
+        for k in 0..m.len() {
+            let b: view Atom = m.atoms[k]
+            let dx = b.at.x - mine.at.x
+            if dx > HBOND_MOST || dx < -HBOND_MOST || b.resnum == r { continue }
+            if !is_oxygen(b.kind) && !is_nitrogen(b.kind) { continue }
+            let d = b.at.dist(mine.at)
+            if d < HBOND_LEAST || d > HBOND_MOST || m.along_chain(i, k) { continue }
+            let other = m.polar(k)
+            if gives(mine, other) || gives(other, mine) { out.push((i, k)) }
+        }
+    }
+    out
+}
+
+/// Whether these are main chain atoms of residues next to each other, which are always close.
+priv fn Model.along_chain(m: Model, i: u64, k: u64) -> bool {
+    let a: view Atom = m.atoms[i]
+    let b: view Atom = m.atoms[k]
+    let first = std.num.min(a.resnum, b.resnum)
+    if std.num.max(a.resnum, b.resnum) != first + 1 || a.chain != b.chain { return false }
+    let main = (a.name == "N" || a.name == "O" || a.name == "OXT") && (b.name == "N" || b.name == "O" || b.name == "OXT")
+    if !main { return false }
+    let c = m.find(first, ATOM_C) ?? return false
+    let n = m.find(first + 1, ATOM_N) ?? return false
+    m.atoms[c].at.dist(m.atoms[n].at) < 2.0
+}

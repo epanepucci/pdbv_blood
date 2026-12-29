@@ -59,6 +59,14 @@ G shows the protein as ribbons, and the new interface starts with them: flat ban
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
 
+## Hydrogen bonds
+
+H shows the hydrogen bonds of the selected residue with all others, with their distances. Ctrl H removes them.
+
+- One atom has to be able to give a hydrogen and the other to take one. The atoms are 2.3 to 3.5 Å apart, and the angle at the acceptor is at least 90°.
+- Where the atoms around fix the hydrogen, as in the main chain, it has to be within 2.5 Å of the acceptor, with an angle of at least 120° at the hydrogen (Baker and Hubbard, 1984). For OH, water and lysine only the angle at the heavier atom counts.
+- Oxygens and nitrogens of ligands count as both, because files don't say which have hydrogens. So does either nitrogen of a histidine. Neighbours in the crystal are not looked at.
+
 ## Plots
 
 - The wheel zooms a plot around the pointer, and dragging with the left button moves it. "Whole plot" in its menu ends the zoom. The B-factor plot zooms along the sequence only.
@@ -131,6 +139,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
 - The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.
 - A click in a plot always moves the molecule there. Centering on the whole molecule also resets the zoom.
+- H shows the hydrogen bonds of the whole residue and checks who gives the hydrogen and the angles. The original shows everything within 2.3 to 3.3 Å of one atom.
 - The chi plot has the standard angles. The original takes the smallest one where a side chain forks.
 - `-b` colours the main window too.
 - The chi and B-factor plots handle residues numbered 1000 and up.

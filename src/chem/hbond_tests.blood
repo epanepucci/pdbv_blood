@@ -1,0 +1,50 @@
+namespace pdbv.chem
+
+priv fn atoms(lines: [(str, str, u64, f32, f32, f32)]) -> Model {
+    let text = std.text.Builder.new()
+    for a in lines {
+        text.push_str("ATOM      1  ${pdbv.plots.left(a.0, 3)} ${pdbv.plots.right(a.1, 3)} A${pdbv.plots.right("${a.2}", 4)}    ")
+        for x in [a.3, a.4, a.5] { text.push_str(pdbv.plots.fixed(x, 8, 3)) }
+        text.push_str("  1.00 10.00\n")
+    }
+    let m = Model.new()
+    m.add_pdb(std.bytes.of_str(text.finish()))
+    m
+}
+
+test "who gives and who takes a hydrogen" {
+    assert role("ALA", "N", true) == GIVES && role("PRO", "N", true) == NEITHER && role("ALA", "O", true) == TAKES
+    assert role("ASN", "ND2", true) == GIVES && role("ASN", "OD1", true) == TAKES && role("SER", "OG", true) == BOTH
+    assert role("HOH", "O", false) == BOTH && role("NAG", "O4", false) == BOTH && role("NA", "NA", false) == NEITHER
+    assert role("DG", "N1", false) == GIVES && role("DA", "N1", false) == TAKES
+}
+
+/// The indole N-H of a tryptophan along x, and one more atom at a place.
+priv fn indole(resname: str, name: str, x: f32, y: f32) -> u64 {
+    let m = atoms([
+        ("CD1", "TRP", 1, -0.8, 1.1, 0.0), ("NE1", "TRP", 1, 0.0, 0.0, 0.0), ("CE2", "TRP", 1, -0.8, -1.1, 0.0),
+        (name.clone(), resname.clone(), 5, x, y, 0.0),
+    ])
+    let n = m.hydrogen_bonds(1).len()
+    // It is the same from the other side.
+    assert m.hydrogen_bonds(2).len() == n
+    n
+}
+
+test "a hydrogen bond needs a partner, a distance and an angle" {
+    assert indole("HOH", "O", 2.9, 0.0) == 1 && indole("ASP", "OD1", 3.4, 0.0) == 1
+    // Two that only give.
+    assert indole("LYS", "NZ", 2.9, 0.0) == 0
+    // Too far, too close, and beside the N-H.
+    assert indole("HOH", "O", 3.6, 0.0) == 0 && indole("HOH", "O", 2.1, 0.0) == 0
+    assert indole("HOH", "O", 1.0, 2.8) == 0
+}
+
+test "main chain atoms of residues in a row are no hydrogen bonds" {
+    let m = atoms([
+        ("N", "ALA", 1, 0.0, 0.0, 0.0), ("CA", "ALA", 1, 1.46, 0.0, 0.0), ("C", "ALA", 1, 2.0, 1.42, 0.0), ("O", "ALA", 1, 1.25, 2.39, 0.0),
+        ("N", "SER", 2, 3.32, 1.55, 0.0), ("CA", "SER", 2, 3.97, 2.85, 0.0), ("C", "SER", 2, 5.48, 2.7, 0.0), ("O", "SER", 2, 6.0, 1.6, 0.0),
+    ])
+    assert m.atoms[0].at.dist(m.atoms[4].at) > 3.0
+    assert m.hydrogen_bonds(1).len() == 0 && m.hydrogen_bonds(2).len() == 0
+}

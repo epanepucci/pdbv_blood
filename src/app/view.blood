@@ -805,22 +805,13 @@ priv fn View.neighbours(mut v: View) {
     v.message = "Nayb Radius: ${pdbv.plots.fixed(v.near_radius, 3, 1)}"
 }
 
-priv fn polar(kind: u32) -> bool { pdbv.chem.is_oxygen(kind) || pdbv.chem.is_nitrogen(kind) }
-
+/// The hydrogen bonds of At.1's residue.
 priv fn View.hbonds(mut v: View) {
-    let a1 = v.picks[0]
-    if !polar(v.model.atoms[a1].kind) {
-        v.message = "Pick an oxygen or a nitrogen first"
-        v.bell = true
-        return
-    }
-    v.near.clear()
-    for i in 0..v.model.len() {
-        if v.model.atoms[i].resnum == v.model.atoms[a1].resnum || !polar(v.model.atoms[i].kind) { continue }
-        let d = v.at(a1).dist(v.at(i))
-        if d > 2.3 && d < 3.3 { v.near.push((a1, i)) }
-    }
-    v.message = "Possible hydrogen bonds detected from 2.3 - 3.3 A"
+    let a: view pdbv.chem.Atom = v.model.atoms[v.picks[0]]
+    let name = "${a.resname} ${a.resid}"
+    v.near = v.model.hydrogen_bonds(a.resnum)
+    let n = v.near.len()
+    v.message = if n == 0 { "No hydrogen bonds found for $name" } else if n == 1 { "1 possible hydrogen bond of $name" } else { "$n possible hydrogen bonds of $name" }
 }
 
 /// Undoes the newest thing that is still there.

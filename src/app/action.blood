@@ -179,7 +179,7 @@ pub const HELP: [str; 51] = [
     "       V - Angle between At.1, At.2 and At.3",
     "       P - Phi/psi",
     "       O - Neighbours",
-    "       H - Possible hydrogen bonds",
+    "       H - Hydrogen bonds of the residue",
     "       W - Clear Distances, Torsions, Lines, Neighbours",
     "       N - No Id",
     "       U - UNDO !!!",

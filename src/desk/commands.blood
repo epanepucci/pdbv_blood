@@ -29,7 +29,7 @@ pub fn commands(s: State) -> Vec<Choice> {
         command("Measure angle", "V", .Angle)
         command("Measure torsion", "T", .Torsion)
         command("Show phi and psi", "P", .PhiPsi)
-        command("Show possible hydrogen bonds", "H", .HBonds)
+        command("Show the hydrogen bonds of the residue", "H", .HBonds)
         command("Show neighbours", "O", .Neighbours)
         command("Clear neighbours", "Ctrl H", .ClearNeighbours)
         command("Join two atoms with a line", "L", .Line)
