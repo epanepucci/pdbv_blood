@@ -1,0 +1,317 @@
+/// Electron density maps: made from the structure factors that the Protein Data Bank computes for
+/// each crystal structure, and drawn as contour lines.
+namespace pdbv.density
+
+/// The change between positions in Å and fractions of the unit cell.
+@derive(Copy)
+pub struct Axes {
+    /// Rows of the matrix that turns Å into fractions, and what to add.
+    frac: [f64; 9]
+    origin: [f64; 3]
+    /// Rows of the matrix that turns fractions into Å.
+    orth: [f64; 9]
+}
+
+pub struct Map {
+    pub nx: u64
+    pub ny: u64
+    pub nz: u64
+    /// How far apart rows along z are in `data`.
+    row: u64
+    data: Vec<f32>
+    axes: Axes
+    /// The resolution of the data, in Å.
+    pub resolution: f32
+    pub reflections: u64
+}
+
+pub struct BadMap { pub reason: str }
+
+priv fn inverse(m: [f64; 9]) -> [f64; 9] {
+    let a = m[4] * m[8] - m[5] * m[7]
+    let b = m[5] * m[6] - m[3] * m[8]
+    let c = m[3] * m[7] - m[4] * m[6]
+    let det = m[0] * a + m[1] * b + m[2] * c
+    [
+        a / det, (m[2] * m[7] - m[1] * m[8]) / det, (m[1] * m[5] - m[2] * m[4]) / det,
+        b / det, (m[0] * m[8] - m[2] * m[6]) / det, (m[2] * m[3] - m[0] * m[5]) / det,
+        c / det, (m[1] * m[6] - m[0] * m[7]) / det, (m[0] * m[4] - m[1] * m[3]) / det,
+    ]
+}
+
+/// The axes that files use unless they say otherwise: a along x, and b in the plane of x and y.
+/// `given` is what the model's file says.
+pub fn Axes.new(u: pdbv.chem.UnitCell, given: Option<[f32; 12]>) -> Axes {
+    let turn = std.f64.PI / 180.0
+    let a = u.a.to_f64()
+    let b = u.b.to_f64()
+    let c = u.c.to_f64()
+    let ca = std.f64.cos(u.alpha.to_f64() * turn)
+    let cb = std.f64.cos(u.beta.to_f64() * turn)
+    let cg = std.f64.cos(u.gamma.to_f64() * turn)
+    let sg = std.f64.sin(u.gamma.to_f64() * turn)
+    let y = (ca - cb * cg) / sg
+    let z = std.f64.sqrt(std.f64.max(1.0 - cb * cb - y * y, 0.0001))
+    let orth: [f64; 9] = [a, b * cg, c * cb, 0.0, b * sg, c * y, 0.0, 0.0, c * z]
+    let frac = inverse(orth)
+    let origin: [f64; 3] = [0.0, 0.0, 0.0]
+    // A file without a crystal can have a matrix of zeros, or of ones.
+    if given is .Some(g) && g[0] != 0.0 && g[5] != 0.0 && g[10] != 0.0 && g[0] < 0.5 {
+        // The numbers in files are rounded, so they only count when they mean something else.
+        let other = false
+        for i in 0..3 {
+            for j in 0..3 { if (g[4 * i + j].to_f64() - frac[3 * i + j]).abs() > 0.0001 { other = true } }
+            if g[4 * i + 3].abs() > 0.0001 { other = true }
+        }
+        if other {
+            for i in 0..3 {
+                for j in 0..3 { frac[3 * i + j] = g[4 * i + j].to_f64() }
+                origin[i] = g[4 * i + 3].to_f64()
+            }
+            orth = inverse(frac)
+        }
+    }
+    Axes { frac, origin, orth }
+}
+
+pub fn Axes.to_frac(x: Axes, p: pdbv.chem.V3) -> [f64; 3] {
+    let out = x.origin
+    for i in 0..3 { out[i] += x.frac[3 * i] * p.x.to_f64() + x.frac[3 * i + 1] * p.y.to_f64() + x.frac[3 * i + 2] * p.z.to_f64() }
+    out
+}
+
+pub fn Axes.to_place(x: Axes, f: [f64; 3]) -> pdbv.chem.V3 {
+    let g = [f[0] - x.origin[0], f[1] - x.origin[1], f[2] - x.origin[2]]
+    let o = x.orth
+    pdbv.chem.v3(
+        (o[0] * g[0] + o[1] * g[1] + o[2] * g[2]).to_f32(),
+        (o[3] * g[0] + o[4] * g[1] + o[5] * g[2]).to_f32(),
+        (o[6] * g[0] + o[7] * g[1] + o[8] * g[2]).to_f32(),
+    )
+}
+
+const TAGS: [str; 14] = [
+    "_cell.length_a", "_cell.length_b", "_cell.length_c",
+    "_cell.angle_alpha", "_cell.angle_beta", "_cell.angle_gamma",
+    "_symmetry.space_group_name_h-m",
+    "_refln.index_h", "_refln.index_k", "_refln.index_l",
+    "_refln.pdbx_fwt", "_refln.pdbx_phwt", "_refln.pdbx_delfwt", "_refln.pdbx_delphwt",
+]
+
+/// The largest map to make, in numbers.
+const LARGEST: u64 = 600_000_000
+
+priv fn wrap(i: i32, n: u64) -> u64 {
+    let m = n.to_i32()
+    ((i % m + m) % m).to_u64()
+}
+
+priv fn whole(x: Option<f32>) -> Option<i32> {
+    let v = x?
+    if v.abs() < 10000.0 { .Some(v.round().to_i32()) } else { .None }
+}
+
+/// Makes a map from a file of map coefficients. The map must belong to the crystal of the model,
+/// whose cell and axes these are, when its file has them.
+pub fn read_map(data: [u8], difference: bool, cell: Option<pdbv.chem.UnitCell>, given: Option<[f32; 12]>) -> Map fails { BadMap } {
+    let plain = pdbv.chem.unpacked(data) catch { pdbv.chem.BadFile { reason } => fail BadMap { reason } }
+    let c = pdbv.chem.read_cif(plain, TAGS)
+    let u = c.unit_cell(plain, 0) ?? fail BadMap { reason: "The map has no unit cell" }
+    if cell is .Some(m) {
+        let edges = std.f32.max(std.f32.max((m.a - u.a).abs() / u.a, (m.b - u.b).abs() / u.b), (m.c - u.c).abs() / u.c)
+        let angles = std.f32.max(std.f32.max((m.alpha - u.alpha).abs(), (m.beta - u.beta).abs()), (m.gamma - u.gamma).abs())
+        if edges > 0.01 || angles > 1.0 { fail BadMap { reason: "The map belongs to a crystal with another unit cell" } }
+    }
+    let name = c.text(plain, 6, 0)
+    let ops = operations(name, u)
+    if ops.len() == 0 { fail BadMap { reason: "The symmetry $name isn't known" } }
+
+    // Values that weren't measured are left out.
+    let size = if difference { 12 } else { 10 }
+    let axes = Axes.new(u, given)
+    let plainly = Axes.new(u, .None).frac
+    let list: Vec<([i32; 3], f32, f32)> = []
+    let most: [i32; 3] = [0, 0, 0]
+    let sharpest: f64 = 0.0
+    for row in 0..c.columns[7].len() {
+        let .Some(f) = c.number(plain, size, row) else { continue }
+        let .Some(phase) = c.number(plain, size + 1, row) else { continue }
+        let .Some(h) = whole(c.number(plain, 7, row)) else { continue }
+        let .Some(k) = whole(c.number(plain, 8, row)) else { continue }
+        let .Some(l) = whole(c.number(plain, 9, row)) else { continue }
+        if f.is_nan() || phase.is_nan() || f.abs() > 1.0e12 || (h == 0 && k == 0 && l == 0) { continue }
+        let hkl = [h, k, l]
+        let d: f64 = 0.0
+        for j in 0..3 {
+            let s = h.to_f64() * plainly[j] + k.to_f64() * plainly[3 + j] + l.to_f64() * plainly[6 + j]
+            d += s * s
+        }
+        sharpest = std.f64.max(sharpest, d)
+        for o in ops {
+            for j in 0..3 {
+                let i = hkl[0] * o.r[j] + hkl[1] * o.r[3 + j] + hkl[2] * o.r[6 + j]
+                most[j] = std.num.max(most[j], i.abs())
+            }
+        }
+        list.push((hkl, f, phase))
+    }
+    if list.len() == 0 { fail BadMap { reason: "There is nothing in the map" } }
+    // Three points for the finest detail make smooth contours.
+    let n = [good_size(std.num.max(3 * m.to_u64(), 8)) for m in most]
+    if n[0] > 4000 || n[1] > 4000 || n[2] > 4000 || n[0] * n[1] * (n[2] + 2) > LARGEST { fail BadMap { reason: "The map is too large" } }
+
+    let g = Grid.new(n[0], n[1], n[2])
+    for r in list {
+        let hkl = r.0
+        for o in ops {
+            // Under x' = R x + T, F(h R) = F(h) exp(-2 pi i h T).
+            let shift = hkl[0] * o.t[0] + hkl[1] * o.t[1] + hkl[2] * o.t[2]
+            let angle = r.2 * std.f32.PI / 180.0 - 2.0 * std.f32.PI * (shift % 24).to_f32() / 24.0
+            let (sin, cos) = std.f32.sin_cos(angle)
+            let h = hkl[0] * o.r[0] + hkl[1] * o.r[3] + hkl[2] * o.r[6]
+            let k = hkl[0] * o.r[1] + hkl[1] * o.r[4] + hkl[2] * o.r[7]
+            let l = hkl[0] * o.r[2] + hkl[1] * o.r[5] + hkl[2] * o.r[8]
+            // F(-h) is the conjugate of F(h).
+            if l >= 0 { g.set(h, k, l, r.1 * cos, r.1 * sin) }
+            if l <= 0 { g.set(-h, -k, -l, r.1 * cos, -r.1 * sin) }
+        }
+    }
+    g.to_density()
+
+    // F(0, 0, 0) isn't there, so the mean is 0.
+    let sum: f64 = 0.0
+    let row = 2 * g.half
+    for r in 0..n[0] * n[1] {
+        let part: f32 = 0.0
+        for z in r * row..r * row + n[2] { part += g.data[z] * g.data[z] }
+        sum += part.to_f64()
+    }
+    let sigma = std.f64.sqrt(sum / (n[0] * n[1] * n[2]).to_f64())
+    if !(sigma > 0.0) { fail BadMap { reason: "The map is empty" } }
+    let scale = (1.0 / sigma).to_f32()
+    for i in 0..g.data.len() { g.data[i] *= scale }
+    Map {
+        nx: n[0], ny: n[1], nz: n[2], row, data: std.mem.take(mut g.data), axes
+        resolution: (1.0 / std.f64.sqrt(sharpest)).to_f32(), reflections: list.len()
+    }
+}
+
+pub fn Grid.set(mut g: Grid, h: i32, k: i32, l: i32, re: f32, im: f32) {
+    let at = 2 * ((wrap(h, g.nx) * g.ny + wrap(k, g.ny)) * g.half + l.to_u64())
+    g.data[at] = re
+    g.data[at + 1] = im
+}
+
+/// The density at a grid point, in sigma. The cell repeats without end.
+pub fn Map.point(m: Map, x: i32, y: i32, z: i32) -> f32 {
+    m.data[(wrap(x, m.nx) * m.ny + wrap(y, m.ny)) * m.row + wrap(z, m.nz)]
+}
+
+/// The density at a position, from the eight grid points around it.
+pub fn Map.at(m: Map, p: pdbv.chem.V3) -> f32 {
+    let f = m.axes.to_frac(p)
+    let g = [f[0] * m.nx.to_f64(), f[1] * m.ny.to_f64(), f[2] * m.nz.to_f64()]
+    let low = [std.f64.floor(g[i]).to_i32() for i in 0..3u64]
+    let sum: f32 = 0.0
+    for c in 0..8u64 {
+        let weight: f32 = 1.0
+        let at = [low[0], low[1], low[2]]
+        for i in 0..3u64 {
+            let t = (g[i] - low[i].to_f64()).to_f32()
+            if (c >> i.to_u32()) & 1 == 1 {
+                at[i] += 1
+                weight *= t
+            } else { weight *= 1.0 - t }
+        }
+        sum += weight * m.point(at[0], at[1], at[2])
+    }
+    sum
+}
+
+/// Adds the contour lines of `level` within `radius` of `center`. They are drawn on the planes of
+/// the grid in all three directions, which together look like chicken wire.
+pub fn Map.contour(m: Map, mut mesh: pdbv.gfx.Mesh, center: pdbv.chem.V3, radius: f32, level: f32, color: u32) {
+    let n = [m.nx, m.ny, m.nz]
+    let f = m.axes.to_frac(center)
+    let low: [i32; 3] = [0, 0, 0]
+    let count: [u64; 3] = [0, 0, 0]
+    for i in 0..3 {
+        let a = m.axes.frac[3 * i]
+        let b = m.axes.frac[3 * i + 1]
+        let c = m.axes.frac[3 * i + 2]
+        // How far the sphere reaches along this axis, in grid steps.
+        let reach = radius.to_f64() * std.f64.sqrt(a * a + b * b + c * c) * n[i].to_f64()
+        let middle = f[i] * n[i].to_f64()
+        low[i] = std.f64.floor(middle - reach).to_i32()
+        count[i] = (std.f64.ceil(middle + reach).to_i32() - low[i]).to_u64() + 1
+    }
+    // The part of the map around the center, with the position of each point.
+    let stride = [count[1] * count[2], count[2], 1]
+    let box: Vec<f32> = []
+    let places: Vec<pdbv.chem.V3> = []
+    let step: [pdbv.chem.V3; 3] = [center, center, center]
+    for i in 0..3 {
+        let k = n[i].to_f64()
+        step[i] = pdbv.chem.v3((m.axes.orth[i] / k).to_f32(), (m.axes.orth[3 + i] / k).to_f32(), (m.axes.orth[6 + i] / k).to_f32())
+    }
+    let corner = m.axes.to_place([low[0].to_f64() / n[0].to_f64(), low[1].to_f64() / n[1].to_f64(), low[2].to_f64() / n[2].to_f64()])
+    for x in 0..count[0] {
+        let px = corner.add(step[0].times(x.to_f32()))
+        for y in 0..count[1] {
+            let py = px.add(step[1].times(y.to_f32()))
+            let row = (wrap(low[0] + x.to_i32(), m.nx) * m.ny + wrap(low[1] + y.to_i32(), m.ny)) * m.row
+            for z in 0..count[2] {
+                box.push(m.data[row + wrap(low[2] + z.to_i32(), m.nz)] - level)
+                places.push(py.add(step[2].times(z.to_f32())))
+            }
+        }
+    }
+    // For negative levels, what lies below is inside.
+    if level < 0.0 { for i in 0..box.len() { box[i] = -box[i] } }
+
+    for axis in 0..3u64 {
+        let u = (axis + 1) % 3
+        let v = (axis + 2) % 3
+        for a in 0..count[axis] {
+            for b in 0..count[u] - 1 {
+                for c in 0..count[v] - 1 {
+                    let p0 = a * stride[axis] + b * stride[u] + c * stride[v]
+                    let p1 = p0 + stride[u]
+                    let p2 = p1 + stride[v]
+                    let p3 = p0 + stride[v]
+                    let kind = inside(box[p0], 1) | inside(box[p1], 2) | inside(box[p2], 4) | inside(box[p3], 8)
+                    if kind == 0 || kind == 15 || places[p0].dist(center) > radius { continue }
+                    let ring = [p0, p1, p2, p3]
+                    match kind {
+                        1 | 14 => mesh.line(cut(box, places, ring, 3), cut(box, places, ring, 0), color)
+                        2 | 13 => mesh.line(cut(box, places, ring, 0), cut(box, places, ring, 1), color)
+                        4 | 11 => mesh.line(cut(box, places, ring, 1), cut(box, places, ring, 2), color)
+                        8 | 7 => mesh.line(cut(box, places, ring, 2), cut(box, places, ring, 3), color)
+                        3 | 12 => mesh.line(cut(box, places, ring, 3), cut(box, places, ring, 1), color)
+                        6 | 9 => mesh.line(cut(box, places, ring, 0), cut(box, places, ring, 2), color)
+                        _ => {
+                            // Two corners across from each other: the middle says whether they join.
+                            let joined = box[p0] + box[p1] + box[p2] + box[p3] >= 0.0
+                            if (kind == 5) == joined {
+                                mesh.line(cut(box, places, ring, 0), cut(box, places, ring, 1), color)
+                                mesh.line(cut(box, places, ring, 2), cut(box, places, ring, 3), color)
+                            } else {
+                                mesh.line(cut(box, places, ring, 3), cut(box, places, ring, 0), color)
+                                mesh.line(cut(box, places, ring, 1), cut(box, places, ring, 2), color)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn inside(x: f32, bit: u32) -> u32 { if x >= 0.0 { bit } else { 0 } }
+
+/// Where the level is crossed on edge `e` of a square, which goes from corner `e` to the next.
+priv fn cut(box: [f32], places: [pdbv.chem.V3], ring: [u64; 4], e: u64) -> pdbv.chem.V3 {
+    let a = ring[e]
+    let b = ring[(e + 1) % 4]
+    places[a].add(places[b].sub(places[a]).times(box[a] / (box[a] - box[b])))
+}

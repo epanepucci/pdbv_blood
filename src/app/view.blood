@@ -13,7 +13,17 @@ pub const OBJ_SUPPORT: u32 = 7
 /// Toggled by G, because F8 is the text.
 pub const OBJ_RIBBON: u32 = 8
 pub const OBJ_CUSTOM: u32 = 10
-pub const OBJ_COUNT: u64 = 20
+pub const OBJ_CUSTOM_END: u32 = 20
+/// The electron density: 2Fo-Fc, and the difference map Fo-Fc.
+pub const OBJ_MAP: u32 = 20
+pub const OBJ_DIFFERENCE: u32 = 21
+pub const OBJ_COUNT: u64 = 22
+
+/// The colours of the density; the difference map has one for what is missing in the model and one
+/// for what is too much.
+const MAP_COLOR: u32 = 0xff8246
+const MISSING_COLOR: u32 = 0x5ad23c
+const EXTRA_COLOR: u32 = 0x4646f0
 
 /// Half the width of the visible space, in Angstrom, without the margin.
 pub const HALF: f32 = 50.0
@@ -114,6 +124,15 @@ pub struct View {
     pub coloring: pdbv.chem.Coloring = .Fold
     /// The fold of each residue, found when ribbons are first shown.
     folds: Vec<pdbv.chem.Fold> = []
+
+    pub map: Option<pdbv.density.Map> = .None
+    pub difference: Option<pdbv.density.Map> = .None
+    /// The levels of the contours in sigma, and how far they reach in Å.
+    pub map_level: f32 = 1.5
+    pub difference_level: f32 = 3.0
+    pub map_radius: f32 = 12.0
+    /// Where the contours that are shown were made, or nothing when they have to be made again.
+    contoured: Option<pdbv.chem.V3> = .None
 
     /// The last four picked atoms, newest first.
     pub picks: [u64; 4]
@@ -330,6 +349,78 @@ pub fn View.matrix(v: View, eye: f32) -> pdbv.gfx.Mat {
     m.mul(pdbv.gfx.Mat.translation(-v.center.x, -v.center.y, -v.center.z))
 }
 
+/// The position in the middle of the window.
+pub fn View.middle(v: View) -> pdbv.chem.V3 {
+    // The inverse of `turn`, a rotation times the zoom, is its transpose over the zoom squared.
+    let m = v.turn.m
+    let k = m[0] * m[0] + m[1] * m[1] + m[2] * m[2]
+    let s = v.shift.times(-1.0 / k)
+    v.center.add(pdbv.chem.v3(
+        m[0] * s.x + m[1] * s.y + m[2] * s.z,
+        m[4] * s.x + m[5] * s.y + m[6] * s.z,
+        m[8] * s.x + m[9] * s.y + m[10] * s.z,
+    ))
+}
+
+/// Whether an object that is a map isn't there yet.
+pub fn View.lacks_map(v: View, object: u32) -> bool {
+    (object == OBJ_MAP && v.map is .None) || (object == OBJ_DIFFERENCE && v.difference is .None)
+}
+
+pub fn View.shows_map(v: View) -> bool { v.objects[OBJ_MAP.to_u64()].visible || v.objects[OBJ_DIFFERENCE.to_u64()].visible }
+
+/// Makes the contours again when the middle of the window has moved, or something else changed.
+pub fn View.update_maps(mut v: View) {
+    if !v.shows_map() { return }
+    let middle = v.middle()
+    if v.contoured is .Some(p) && p.dist(middle) < 0.5 { return }
+    v.contoured = .Some(middle)
+    let s = pdbv.chem.Shape.new()
+    s.mesh.pen(1, 0)
+    if v.objects[OBJ_MAP.to_u64()].visible && v.map is .Some(m) { m.contour(mut s.mesh, middle, v.map_radius, v.map_level, MAP_COLOR) }
+    v.put(OBJ_MAP, move s)
+    let d = pdbv.chem.Shape.new()
+    d.mesh.pen(1, 0)
+    if v.objects[OBJ_DIFFERENCE.to_u64()].visible && v.difference is .Some(m) {
+        m.contour(mut d.mesh, middle, v.map_radius, v.difference_level, MISSING_COLOR)
+        m.contour(mut d.mesh, middle, v.map_radius, -v.difference_level, EXTRA_COLOR)
+    }
+    v.put(OBJ_DIFFERENCE, move d)
+}
+
+/// Sets a contour level in sigma.
+pub fn View.set_level(mut v: View, difference: bool, level: f32) {
+    let l = std.f32.clamp((level * 10.0).round() / 10.0, 0.3, 10.0)
+    if difference { v.difference_level = l } else { v.map_level = l }
+    v.contoured = .None
+    v.message = "${if difference { "Fo-Fc" } else { "2Fo-Fc" }} at ${pdbv.plots.fixed(l, 0, 1)} sigma"
+}
+
+/// One notch of the wheel with Ctrl. The level is that of the map that is shown; with both, of
+/// 2Fo-Fc. Returns whether there is one.
+pub fn View.wheel_level(mut v: View, up: bool) -> bool {
+    if !v.shows_map() { return false }
+    let difference = !v.objects[OBJ_MAP.to_u64()].visible
+    let now = if difference { v.difference_level } else { v.map_level }
+    v.set_level(difference, now + (if up { 0.1 } else { -0.1 }))
+    true
+}
+
+pub fn View.set_map_radius(mut v: View, radius: f32) {
+    v.map_radius = std.f32.clamp(radius.round(), 4.0, 30.0)
+    v.contoured = .None
+    v.message = "Density within ${pdbv.plots.fixed(v.map_radius, 0, 0)} A"
+}
+
+/// Uses a map from now on and shows it.
+pub fn View.set_map(mut v: View, difference: bool, move m: pdbv.density.Map) {
+    let name = if difference { "Fo-Fc" } else { "2Fo-Fc" }
+    v.message = "$name map at ${pdbv.plots.fixed(m.resolution, 0, 1)} A resolution"
+    if difference { v.difference = .Some(move m) } else { v.map = .Some(move m) }
+    v.show(if difference { OBJ_DIFFERENCE } else { OBJ_MAP })
+    v.contoured = .None
+}
+
 /// Clip space for text and drawings that stay put on the window.
 pub fn View.flat_matrix(v: View) -> pdbv.gfx.Mat {
     pdbv.gfx.Mat.ortho(-EDGE, EDGE, -EDGE, EDGE, v.near_plane, v.far_plane)
@@ -439,6 +530,8 @@ pub fn View.act(mut v: View, action: Action) {
     let zero = pdbv.chem.v3(0.0, 0.0, 0.0)
     let whole = Range { from: 0, to: v.model.len() - 1, color: 0 }
     match action {
+        .MapLevel(difference, by) => v.set_level(difference, by + (if difference { v.difference_level } else { v.map_level })),
+        .MapRadius(by) => v.set_map_radius(v.map_radius + by),
         .ResetCenter => {
             v.center = v.home
             v.shift = zero
@@ -491,7 +584,9 @@ pub fn View.act(mut v: View, action: Action) {
         }
         .Toggle(i) => {
             let k = i.to_u64()
+            if v.lacks_map(i) { return }
             v.objects[k].visible = !v.objects[k].visible
+            if i == OBJ_MAP || i == OBJ_DIFFERENCE { v.contoured = .None }
             if i == OBJ_RIBBON && v.objects[k].visible && v.objects[k].shape.mesh.verts.len() == 0 { v.build_ribbons() }
         }
         .Ribbons(by) => {

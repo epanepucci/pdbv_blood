@@ -59,7 +59,7 @@ priv fn start() -> u8 needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clo
 
     let samples = std.num.parse_i32(std.sys.Env.var_non_empty("PDBV_SAMPLES") ?? "4") ?? 4
     let vsync = (std.sys.Env.var_non_empty("PDBV_VSYNC") ?? "1") != "0"
-    let app = pdbv.app.App.open(move view, samples, vsync) catch {
+    let app = pdbv.app.App.open(move view, pdbv.app.cache_folder(), samples, vsync) catch {
         pdbv.win.NoScreen { reason } => {
             std.sys.Stdio.eprintln("\nERROR: $reason")
             return 1

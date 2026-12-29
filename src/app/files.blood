@@ -35,6 +35,90 @@ pub fn fetch_now(code: str) -> Result<str, str> needs { pdbv.net.Curl, std.Unsaf
     out
 }
 
+/// Where downloaded maps are kept.
+pub fn cache_folder() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.cache"
+    "$base/pdbv"
+}
+
+priv fn map_path(cache: str, code: str, want: pdbv.net.Want) -> str {
+    "$cache/${code}_${if want == .Difference { "fo-fc" } else { "2fo-fc" }}.cif.gz"
+}
+
+/// The entry that a view shows, from what its file says or from the file's name.
+pub fn View.code(v: View) -> Option<str> {
+    let said = pdbv.net.entry_code(v.model.entry)
+    if said is .Some(_) { return said }
+    let name = stem(v.file).lower()
+    pdbv.net.entry_code(if name.len() == 7 && name.starts_with("pdb") { name[3..7].clone() } else { name })
+}
+
+/// Shows a map that isn't there yet, from the cache or from the Protein Data Bank.
+pub fn View.ask_map(mut v: View, object: u32, mut net: pdbv.net.Net) needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
+    let want: pdbv.net.Want = if object == OBJ_DIFFERENCE { .Difference } else { .Map }
+    let method = v.model.method.upper()
+    v.bell = true
+    if method.contains("MICROSCOPY") || method.contains("NMR") {
+        v.message = "Only crystal structures have these maps. This one is from ${v.model.method.lower()}."
+        return
+    }
+    let .Some(code) = v.code() else {
+        v.message = "The file doesn't say which entry of the Protein Data Bank it is"
+        return
+    }
+    let kept = std.sys.Fs.read(map_path(net.cache, code, want)) catch { _ => [] }
+    if kept.len() > 0 && v.load_map(kept, want == .Difference) {
+        v.bell = false
+        return
+    }
+    if net.get(code, want) {
+        v.message = "Fetching the electron density of $code"
+        v.bell = false
+    } else { v.message = "Can't use libcurl" }
+}
+
+/// Makes a map from its file. Returns whether that worked; the message says why not.
+priv fn View.load_map(mut v: View, data: [u8], difference: bool) -> bool {
+    match (try pdbv.density.read_map(data, difference, v.model.cell, v.model.frac)) {
+        .Ok(m) => {
+            // Density that isn't where the atoms are belongs to something else.
+            if !difference && v.fit_of(m) < 0.3 {
+                v.message = "The map doesn't fit the atoms of this file"
+                return false
+            }
+            v.set_map(difference, move m)
+            true
+        }
+        .Err(pdbv.density.BadMap { reason }) => {
+            v.message = reason
+            false
+        }
+    }
+}
+
+/// The mean density at the main chain, or anywhere when there is none.
+priv fn View.fit_of(v: View, m: pdbv.density.Map) -> f32 {
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    let traced = v.model.last_calpha() is .Some(_)
+    for a in v.model.atoms {
+        if traced && a.kind != pdbv.chem.ATOM_CA { continue }
+        sum += m.at(a.at)
+        n += 1.0
+    }
+    if n > 0.0 { sum / n } else { 0.0 }
+}
+
+/// Keeps a map that has arrived, and shows it if the view is still about the same entry.
+pub fn View.take_map(mut v: View, got: pdbv.net.Got, net: pdbv.net.Net) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(net.cache)?
+        std.sys.Fs.write_atomic(map_path(net.cache, got.code, got.want), got.data)?
+    } catch { _ => () }
+    if v.code() != .Some(got.code.clone()) { return }
+    if !v.load_map(got.data, got.want == .Difference) { v.bell = true }
+}
+
 /// Reads a file into a new view, or says why not.
 pub fn read_view(path: str) -> Result<View, str> needs { std.sys.Fs } {
     let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }

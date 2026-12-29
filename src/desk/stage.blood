@@ -68,6 +68,7 @@ priv fn Stage.once(mut s: Stage, mesh: pdbv.gfx.Mesh, pass: pdbv.win.Pass, light
 
 /// Draws the view, `w` by `h` pixels.
 pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Paper, rings: [Ring]) needs { pdbv.win.C, std.Unsafe } {
+    v.update_maps()
     let scale = paper.scale
     s.plate.w = w
     s.plate.h = h

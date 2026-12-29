@@ -16,7 +16,12 @@ struct Job { easy: u64, file: u64, memory: u64, code: str, want: Want }
 /// A download that has ended. Without an `error`, `data` is the file.
 pub struct Got { pub code: str, pub want: Want, pub data: Vec<u8>, pub error: str }
 
-pub struct Net { multi: u64 = 0, jobs: Vec<Job> = [] }
+pub struct Net {
+    multi: u64 = 0
+    jobs: Vec<Job> = []
+    /// The folder where maps are kept.
+    pub cache: str = ""
+}
 
 /// The largest file to accept.
 const LARGEST: i64 = 1_000_000_000

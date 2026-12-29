@@ -1,0 +1,146 @@
+namespace pdbv.density
+
+/// A number between -1 and 1 that depends on `seed` in no clear way.
+priv fn noise(seed: u64) -> f32 { ((seed * 1103515245 + 12345) % 65536).to_f32() / 32768.0 - 1.0 }
+
+test "the transform is the sum that defines it" {
+    for n in [2u64, 3, 4, 5, 8, 12, 30, 36, 50] {
+        for lanes in [1u64, 3] {
+            let x: Vec<f32> = Vec.from_fn(2 * n * lanes) { i => noise(i) }
+            let before = x.clone()
+            let spare: Vec<f32> = Vec.filled(2 * n * lanes, 0.0)
+            transform(mut x, mut spare, n, lanes, roots(n))
+            for j in 0..lanes {
+                for k in 0..n {
+                    let re: f64 = 0.0
+                    let im: f64 = 0.0
+                    for i in 0..n {
+                        let angle = -2.0 * std.f64.PI * ((i * k) % n).to_f64() / n.to_f64()
+                        let a = before[2 * (i * lanes + j)].to_f64()
+                        let b = before[2 * (i * lanes + j) + 1].to_f64()
+                        re += a * std.f64.cos(angle) - b * std.f64.sin(angle)
+                        im += a * std.f64.sin(angle) + b * std.f64.cos(angle)
+                    }
+                    assert (x[2 * (k * lanes + j)].to_f64() - re).abs() < 0.0001 && (x[2 * (k * lanes + j) + 1].to_f64() - im).abs() < 0.0001
+                }
+            }
+        }
+    }
+}
+
+test "a grid turns into the density of its structure factors" {
+    // An odd number of rows on the last axis, and one reflection of each kind.
+    let g = Grid.new(3, 5, 8)
+    let list = [(1i32, 2i32, 3i32, 2.0f32, 0.5f32), (-1, 0, 2, 1.0, -1.0), (1, -2, 0, 0.7, 0.3)]
+    for r in list {
+        g.set(r.0, r.1, r.2, r.3, r.4)
+        if r.2 == 0 { g.set(-r.0, -r.1, 0, r.3, -r.4) }
+    }
+    g.to_density()
+    for x in 0..3u64 { for y in 0..5u64 { for z in 0..8u64 {
+        let sum: f64 = 0.0
+        for r in list {
+            let p = r.0.to_f64() * x.to_f64() / 3.0 + r.1.to_f64() * y.to_f64() / 5.0 + r.2.to_f64() * z.to_f64() / 8.0
+            let angle = -2.0 * std.f64.PI * p
+            sum += 2.0 * (r.3.to_f64() * std.f64.cos(angle) - r.4.to_f64() * std.f64.sin(angle))
+        }
+        assert (g.data[(x * 5 + y) * 2 * g.half + z].to_f64() - sum).abs() < 0.0001
+    } } }
+}
+
+test "sizes that transform well" {
+    assert good_size(7) == 8 && good_size(97) == 100 && good_size(1) == 2 && good_size(121) == 128
+}
+
+test "space groups" {
+    let square = pdbv.chem.UnitCell { a: 50.0, b: 50.0, c: 80.0, alpha: 90.0, beta: 90.0, gamma: 90.0 }
+    let hexagonal = pdbv.chem.UnitCell { gamma: 120.0, ..square }
+    for g in [("P 1", 1u64), ("P 1 21 1", 2), ("C 1 2 1", 4), ("P 21 21 21", 4), ("P 43 21 2", 8), ("P 65 2 2", 12), ("H 3 2", 18), ("I 2 3", 24), ("F 4 3 2", 96), ("p 21 21 21 ", 4)] {
+        assert operations(g.0, square).len() == g.1
+    }
+    assert operations("R 3 2", hexagonal).len() == 18 && operations("R 3 2", square).len() == 6
+    assert operations("P 7", square).len() == 0
+    // Every name in the table makes a group of a size that exists.
+    let sizes: Vec<u64> = [1u64, 2, 3, 4, 6, 8, 9, 12, 16, 18, 24, 32, 48, 96]
+    for g in GROUPS { assert sizes.contains(operations(g.0, square).len()) }
+    let op = operations("P 41", square)[1]
+    assert op.r == [0, -1, 0, 1, 0, 0, 0, 0, 1] && op.t == [0, 0, 6]
+}
+
+/// Coefficients of a crystal with one reflection and its copies.
+priv fn coefficients(group: str, rows: str) -> str {
+    let out = "data_x\n_cell.length_a 20\n_cell.length_b 24\n_cell.length_c 30\n_cell.angle_alpha 90\n_cell.angle_beta 100\n_cell.angle_gamma 90\n_symmetry.space_group_name_H-M '$group'\nloop_\n_refln.index_h\n_refln.index_k\n_refln.index_l\n_refln.pdbx_FWT\n_refln.pdbx_PHWT\n"
+    out.push(rows)
+    out
+}
+
+test "a map obeys its symmetry, repeats, and has a deviation of 1" {
+    let text = coefficients("P 1 21 1", "1 2 3 10.0 30\n2 1 -4 7.5 200\n0 3 1 5 75\n3 0 1 4 180\n1 1 1 ? ?\n")
+    let m = read_map(std.bytes.of_str(text), false, .None, .None)?
+    assert m.reflections == 4
+    let sum: f32 = 0.0
+    for x in 0..m.nx.to_i32() { for y in 0..m.ny.to_i32() { for z in 0..m.nz.to_i32() {
+        let here = m.point(x, y, z)
+        // -x, y + 1/2, -z
+        assert (here - m.point(-x, y + m.ny.to_i32() / 2, -z)).abs() < 0.0005
+        assert here == m.point(x - m.nx.to_i32(), y, z + 2 * m.nz.to_i32())
+        sum += here * here
+    } } }
+    assert (sum / (m.nx * m.ny * m.nz).to_f32() - 1.0).abs() < 0.001
+}
+
+test "maps that can't be used say why" {
+    let good = coefficients("P 1 21 1", "1 2 3 10.0 30\n")
+    let other = pdbv.chem.UnitCell { a: 20.0, b: 24.0, c: 31.0, alpha: 90.0, beta: 100.0, gamma: 90.0 }
+    assert (try read_map(std.bytes.of_str(good), false, .Some(other), .None)) is .Err(_)
+    assert (try read_map(std.bytes.of_str(good), false, .Some(pdbv.chem.UnitCell { c: 30.05, ..other }), .None)) is .Ok(_)
+    // It holds no difference map.
+    assert (try read_map(std.bytes.of_str(good), true, .None, .None)) is .Err(_)
+    assert (try read_map(std.bytes.of_str(coefficients("P 9", "1 2 3 10.0 30\n")), false, .None, .None)) is .Err(_)
+    assert (try read_map(std.bytes.of_str(coefficients("P 1", "9999999 2 3 10.0 30\n")), false, .None, .None)) is .Err(_)
+    assert (try read_map(std.bytes.of_str(coefficients("P 1", "9000 2 3 10.0 30\n")), false, .None, .None)) is .Err(_)
+    assert (try read_map(b"", false, .None, .None)) is .Err(_)
+}
+
+test "axes" {
+    let u = pdbv.chem.UnitCell { a: 20.0, b: 24.0, c: 30.0, alpha: 85.0, beta: 100.0, gamma: 110.0 }
+    let x = Axes.new(u, .None)
+    let p = pdbv.chem.v3(7.0, -3.0, 11.0)
+    assert x.to_place(x.to_frac(p)).dist(p) < 0.0001
+    let c = x.to_place([0.0, 0.0, 1.0])
+    assert (c.dist(pdbv.chem.v3(0.0, 0.0, 0.0)) - 30.0).abs() < 0.001 && (x.to_place([1.0, 0.0, 0.0]).x - 20.0).abs() < 0.001
+    // Another origin counts; a rounded copy of the usual matrix doesn't.
+    let square = pdbv.chem.UnitCell { a: 20.0, b: 20.0, c: 20.0, alpha: 90.0, beta: 90.0, gamma: 90.0 }
+    let moved = Axes.new(square, .Some([0.05, 0.0, 0.0, 0.25, 0.0, 0.05, 0.0, 0.0, 0.0, 0.0, 0.05, 0.0]))
+    assert (moved.to_frac(pdbv.chem.v3(0.0, 0.0, 0.0))[0] - 0.25).abs() < 0.0001
+    assert moved.to_place([0.25, 0.0, 0.0]).dist(pdbv.chem.v3(0.0, 0.0, 0.0)) < 0.0001
+}
+
+test "contours lie where the level is, on both sides" {
+    // A ball of density around the middle of a cell.
+    let n: u64 = 40
+    let u = pdbv.chem.UnitCell { a: 20.0, b: 20.0, c: 20.0, alpha: 90.0, beta: 90.0, gamma: 90.0 }
+    let data: Vec<f32> = []
+    for x in 0..n { for y in 0..n { for z in 0..n {
+        let d = pdbv.chem.v3(x.to_f32() / 2.0, y.to_f32() / 2.0, z.to_f32() / 2.0).dist(pdbv.chem.v3(10.0, 10.0, 10.0))
+        data.push(6.0 - d)
+    } } }
+    let m = Map { nx: n, ny: n, nz: n, row: n, data, axes: Axes.new(u, .None), resolution: 2.0, reflections: 1 }
+    let ball = pdbv.chem.v3(10.0, 10.0, 10.0)
+    let mesh = pdbv.gfx.Mesh.new()
+    m.contour(mut mesh, ball, 9.0, 2.0, 1)
+    assert mesh.verts.len() > 500
+    for v in mesh.verts { assert (pdbv.chem.v3(v.x, v.y, v.z).dist(ball) - 4.0).abs() < 0.05 }
+    let below = pdbv.gfx.Mesh.new()
+    m.contour(mut below, ball, 9.5, -2.0, 1)
+    assert below.verts.len() > 500
+    for v in below.verts { assert (pdbv.chem.v3(v.x, v.y, v.z).dist(ball) - 8.0).abs() < 0.05 }
+    // The next cell has the same density.
+    let next = pdbv.gfx.Mesh.new()
+    m.contour(mut next, ball.add(pdbv.chem.v3(-20.0, 40.0, 0.0)), 9.0, 2.0, 1)
+    assert next.verts.len() == mesh.verts.len()
+    // Outside the radius there is nothing.
+    let away = pdbv.gfx.Mesh.new()
+    m.contour(mut away, ball, 2.0, 2.0, 1)
+    assert away.verts.len() == 0
+}

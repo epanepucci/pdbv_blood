@@ -115,7 +115,11 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
 priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
     let done = net.poll(0)
     for g in done {
-        if g.error != "" { s.notify(g.error, true) } else {
+        if g.error != "" { s.notify(g.error, true) } else if g.want != .Model {
+            s.view.take_map(g, net)
+            s.tell()
+            s.stale = true
+        } else {
             match pdbv.app.keep_model(g.code, g.data) {
                 .Ok(path) => s.open(path),
                 .Err(why) => s.notify(why, true),
@@ -145,6 +149,7 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
             }
             .Act(action) => {
                 match action {
+                    .Toggle(object) => s.view.ask_map(object, mut net),
                     .Save => s.view.save(),
                     .Load => s.view.load(),
                     .DumpRange => s.view.dump_range(),
@@ -248,7 +253,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText { advance: 7.0 }
 
-    let net = pdbv.net.Net {}
+    let net = pdbv.net.Net { cache: pdbv.app.cache_folder() }
     let frames: Vec<u64> = []
     let last = std.perf.now_ns()
     let again = false

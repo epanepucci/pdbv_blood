@@ -8,6 +8,9 @@ const STRIP: f32 = 58.0
 const CELL: f32 = 13.0
 /// The thickest slab the slider reaches, in Å.
 const THICKEST: f32 = 150.0
+/// The highest contour level in sigma and the largest radius in Å that the sliders reach.
+const HIGHEST: f32 = 6.0
+const WIDEST: f32 = 30.0
 /// How many lines of the palette are shown at a time.
 const LINES: u64 = 11
 
@@ -108,10 +111,22 @@ priv fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme,
     }
 }
 
-priv fn slider(mut v: ui.View<Msg>, filled: f32, width: f32, t: ui.Theme) {
+/// A slider with its name and value above it.
+priv fn dial(mut v: ui.View<Msg>, key: str, name: str, value: str, which: Dial, filled: f32, t: ui.Theme, dim: ui.StyleId) {
+    v.col(key, ui.Box { gap: 4.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+        v.row("text", ui.Box {}) { mut v =>
+            v.text("name", name, ink(mut v, t, 13.0, false))
+            v.space()
+            v.text("value", value, dim)
+        }
+        slider(mut v, which, filled, PANEL - 44.0, t)
+    }
+}
+
+priv fn slider(mut v: ui.View<Msg>, which: Dial, filled: f32, width: f32, t: ui.Theme) {
     let k = std.f32.clamp(filled, 0.0, 1.0)
-    v.stack("slab", ui.Box { w: .Fixed(width), h: .Fixed(18.0) }) { mut v =>
-        v.on_drag { e => if e.kind == .Cancel { .None } else { .Some(.Slab(e.ratio_x())) } }
+    v.stack("slider", ui.Box { w: .Fixed(width), h: .Fixed(18.0) }) { mut v =>
+        v.on_drag { e => if e.kind == .Cancel { .None } else { .Some(.Slider(which, e.ratio_x())) } }
         v.col("track", ui.Box { pad: ui.Insets.xy(0.0, 7.0) }) { mut v =>
             v.rect("line", ui.Box { h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(t.subtle.with_alpha(0.4)) }) })
         }
@@ -154,20 +169,22 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         }
         toggle(mut v, "o7", OBJECTS[6], v0.objects[7].visible, t, .Do(.Toggle(7)))
         for i in 0..6u64 { toggle(mut v, "o${i + 1}", OBJECTS[i], v0.objects[i + 1].visible, t, .Do(.Toggle(i.to_u32() + 1))) }
+        v.spacer("s0", .Fill, .Fixed(8.0))
+        heading(mut v, "density", "  ELECTRON DENSITY", t)
+        let map = v0.objects[pdbv.app.OBJ_MAP.to_u64()].visible
+        let difference = v0.objects[pdbv.app.OBJ_DIFFERENCE.to_u64()].visible
+        toggle(mut v, "map", "2Fo-Fc", map, t, .Do(.Toggle(pdbv.app.OBJ_MAP)))
+        if map { dial(mut v, "level", "Level", "${pdbv.plots.fixed(v0.map_level, 0, 1)} σ", .Level, v0.map_level / HIGHEST, t, dim) }
+        toggle(mut v, "difference", "Fo-Fc", difference, t, .Do(.Toggle(pdbv.app.OBJ_DIFFERENCE)))
+        if difference { dial(mut v, "difference-level", "Level", "±${pdbv.plots.fixed(v0.difference_level, 0, 1)} σ", .Difference, v0.difference_level / HIGHEST, t, dim) }
+        if map || difference { dial(mut v, "radius", "Radius", "${pdbv.plots.fixed(v0.map_radius, 0, 0)} Å", .Radius, v0.map_radius / WIDEST, t, dim) }
         v.spacer("s1", .Fill, .Fixed(8.0))
         heading(mut v, "view", "  VIEW", t)
         toggle(mut v, "depth", "Depth cue", v0.depth_cue, t, .Do(.ToggleDepth))
         toggle(mut v, "stereo", "Stereo", v0.stereo, t, .Do(.ToggleStereo))
         toggle(mut v, "auto", "Automatic distances", v0.auto_distance, t, .Do(.AutoDistance))
-        v.col("slab-box", ui.Box { gap: 4.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
-            let slab = v0.far_plane - v0.near_plane
-            v.row("slab-text", ui.Box {}) { mut v =>
-                v.text("name", "Slab", ink(mut v, t, 13.0, false))
-                v.space()
-                v.text("value", "${pdbv.plots.fixed(slab, 0, 0)} Å", dim)
-            }
-            slider(mut v, (slab - 4.0) / (THICKEST - 4.0), PANEL - 44.0, t)
-        }
+        let slab = v0.far_plane - v0.near_plane
+        dial(mut v, "slab-box", "Slab", "${pdbv.plots.fixed(slab, 0, 0)} Å", .Slab, (slab - 4.0) / (THICKEST - 4.0), t, dim)
         v.row("lines", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
             v.text("name", "Line width", ink(mut v, t, 13.0, false))
             v.space()
@@ -235,7 +252,7 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
         .Move => .Send(.Move(e.x, e.y, e.mods.shift, e.mods.cmd)),
         .Up { .. } | .Cancel => .Send(.Up),
         .Leave => .Send(.Leave),
-        .Wheel { dx, dy, .. } => .Send(.Wheel(if dy != 0.0 { dy } else { dx }, e.mods.shift)),
+        .Wheel { dx, dy, .. } => .Send(.Wheel(if dy != 0.0 { dy } else { dx }, e.mods.shift, e.mods.cmd)),
         _ => .Pass,
     } }
 }
@@ -415,7 +432,7 @@ priv fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 
 /// The keys of the classic program, with Ctrl, Shift or neither.
 priv fn keys(mut v: ui.View<Msg>) {
-    let plain = "abcdefghilnoprstuvwxyz123-=+,.[]"
+    let plain = "abcdefghilmnoprstuvwxyz123-=+,.[]"
     for c in std.bytes.of_str(plain) {
         for k in 0..3u32 {
             let ctrl = k == 1
@@ -424,6 +441,8 @@ priv fn keys(mut v: ui.View<Msg>) {
             if ctrl && c == 'o' { continue }
             if pdbv.app.key_action(c.to_u64(), ctrl, shift) is .Some(a) {
                 v.key(ui.KeyIn.Char { ch: c.to_u32() }, ui.Mods { cmd: ctrl, shift }, .Do(a))
+                // With Shift, a letter comes as a capital.
+                if shift && c >= 'a' && c <= 'z' { v.key(ui.KeyIn.Char { ch: c.to_u32() - 32 }, ui.Mods { shift }, .Do(a)) }
             }
         }
     }

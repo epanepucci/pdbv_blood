@@ -44,7 +44,7 @@ pub struct App {
 /// The size a label's fixed-width font has, and the one of the menus.
 const SMALL: f32 = 13.0
 
-pub fn App.open(move view: View, samples: i32, vsync: bool) -> App needs { pdbv.win.C, std.Unsafe } fails { pdbv.win.NoScreen, pdbv.win.BadShader } {
+pub fn App.open(move view: View, cache: str, samples: i32, vsync: bool) -> App needs { pdbv.win.C, std.Unsafe } fails { pdbv.win.NoScreen, pdbv.win.BadShader } {
     let screen = pdbv.win.Screen.open(vsync)?
     let main = screen.add(.Main, "PDB viewer looking at ${view.file} ...", 0, 0, 800, 800)
     let canvas = pdbv.win.Canvas.new(samples)?
@@ -52,7 +52,7 @@ pub fn App.open(move view: View, samples: i32, vsync: bool) -> App needs { pdbv.
     for _ in 0..OBJ_COUNT { stored.push(pdbv.win.Stored.new()) }
     App {
         screen, canvas, view, main, stored, mouse_x: 0, mouse_y: 0,
-        drag: .None, typing: .None, sketch: .None, moving: false, quit: false, net: pdbv.net.Net {},
+        drag: .None, typing: .None, sketch: .None, moving: false, quit: false, net: pdbv.net.Net { cache: cache.clone() },
     }
 }
 
@@ -82,7 +82,10 @@ pub fn App.run(mut a: App) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sy
 /// Moves the downloads on and uses what has arrived.
 priv fn App.receive(mut a: App) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
     for g in a.net.poll(10) {
-        if g.error != "" { a.fail(g.error) } else {
+        if g.error != "" { a.fail(g.error) } else if g.want != .Model {
+            a.view.take_map(g, a.net)
+            a.dirty(true)
+        } else {
             match keep_model(g.code, g.data) {
                 .Ok(path) => a.switch_to(path),
                 .Err(why) => a.fail(why),
@@ -184,6 +187,7 @@ priv fn blend(near: u32, far: u32, t: f32) -> u32 {
 }
 
 priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
+    a.view.update_maps()
     let w = a.screen.windows[i].w
     let h = a.screen.windows[i].h
     let area = pdbv.gfx.square_in(w, h)
@@ -391,9 +395,9 @@ priv fn App.stop_moving(mut a: App) {
     a.dirty(false)
 }
 
-priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if button == 4 || button == 5 {
-        if at.shift { a.view.slab(button == 4) } else { a.view.zoom(button == 4) }
+        if at.shift { a.view.slab(button == 4) } else if !(at.ctrl && a.view.wheel_level(button == 4)) { a.view.zoom(button == 4) }
         a.dirty(false)
         return
     }
@@ -430,7 +434,7 @@ priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) ne
     a.drag = .Some(Drag { button, motion, window, x: at.x, y: at.y, moved: false })
 }
 
-priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if a.sketch is .Some(s) {
         if s.drawing && button == 1 {
             a.sketch = .None
@@ -451,7 +455,7 @@ priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C, std.Unsafe, std
 }
 
 /// Opens the window's menu, or starts moving the selected text after "Edit".
-priv fn App.right_click(mut a: App, window: u64) needs { pdbv.win.C, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn App.right_click(mut a: App, window: u64) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if a.view.editing {
         a.moving = true
         return
@@ -642,7 +646,7 @@ priv fn App.toggle_plot(mut a: App, plot: Plot) needs { pdbv.win.C, std.Unsafe }
 }
 
 /// Does what a key or a menu entry asks for.
-priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     a.view.message = ""
     match action {
         .Quit => a.quit = true,
@@ -664,6 +668,7 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, std.Unsafe, 
             a.view.message = "Press & Hold LEFTMOUSE to pick FIRST point"
         }
         .TogglePlot(p) => a.toggle_plot(p),
+        .Toggle(object) => if a.view.lacks_map(object) { a.view.ask_map(object, mut a.net) } else { a.view.act(action) },
         .DumpSphere => std.sys.Stdio.write_out(a.view.sphere_records())?,
         .DumpRange => a.view.dump_range(),
         .Save => a.view.save(),

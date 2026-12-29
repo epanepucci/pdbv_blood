@@ -1,0 +1,291 @@
+/// The fast Fourier transform that makes a map out of structure factors.
+namespace pdbv.density
+
+/// The smallest number from `n` on that is even and has no prime factors but 2, 3 and 5.
+pub fn good_size(n: u64) -> u64 {
+    let size = std.num.max(n + n % 2, 2)
+    loop {
+        let rest = size
+        for p in [2u64, 3, 5] { while rest % p == 0 { rest /= p } }
+        if rest == 1 { return size }
+        size += 2
+    }
+}
+
+/// The numbers exp(-2 pi i k / n), real and imaginary parts in turn.
+priv fn roots(n: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for k in 0..n {
+        let angle = -2.0 * std.f64.PI * k.to_f64() / n.to_f64()
+        out.push(std.f64.cos(angle).to_f32())
+        out.push(std.f64.sin(angle).to_f32())
+    }
+    out
+}
+
+/// Transforms `lanes` rows of `n` complex numbers at once with the sign of exp(-2 pi i k x / n).
+/// Number `k` of lane `j` is at `2 * (k * lanes + j)`. `spare` has the same size as `x`, and may
+/// have changed places with it afterwards.
+///
+/// This is Stockham's method: each pass splits off one factor of `n` and leaves its results in
+/// order, so nothing has to be sorted.
+pub fn transform(mut x: Vec<f32>, mut spare: Vec<f32>, n: u64, lanes: u64, roots: [f32]) {
+    let left = n
+    let s = lanes
+    while left > 1 {
+        let p: u64 = if left % 4 == 0 { 4 } else if left % 2 == 0 { 2 } else if left % 3 == 0 { 3 } else { 5 }
+        let m = left / p
+        match p {
+            2 => pass2(x, mut spare, m, s, roots, n / left),
+            3 => pass3(x, mut spare, m, s, roots, n / left),
+            4 => pass4(x, mut spare, m, s, roots, n / left),
+            _ => pass5(x, mut spare, m, s, roots, n / left),
+        }
+        std.mem.swap(mut x, mut spare)
+        left = m
+        s *= p
+    }
+}
+
+priv fn pass2(x: [f32], mut y: [f32], m: u64, s: u64, w: [f32], step: u64) {
+    for q in 0..m {
+        let c = w[2 * q * step]
+        let d = w[2 * q * step + 1]
+        let i = 2 * s * q
+        let i1 = i + 2 * s * m
+        let o = 2 * s * 2 * q
+        for k in 0..s {
+            let ar = x[i + 2 * k]
+            let ai = x[i + 2 * k + 1]
+            let br = x[i1 + 2 * k]
+            let bi = x[i1 + 2 * k + 1]
+            y[o + 2 * k] = ar + br
+            y[o + 2 * k + 1] = ai + bi
+            let r = ar - br
+            let u = ai - bi
+            y[o + 2 * s + 2 * k] = r * c - u * d
+            y[o + 2 * s + 2 * k + 1] = r * d + u * c
+        }
+    }
+}
+
+priv fn pass3(x: [f32], mut y: [f32], m: u64, s: u64, w: [f32], step: u64) {
+    // The sine of 120 degrees.
+    let h: f32 = 0.8660254
+    for q in 0..m {
+        let c1 = w[2 * q * step]
+        let d1 = w[2 * q * step + 1]
+        let c2 = w[4 * q * step]
+        let d2 = w[4 * q * step + 1]
+        let i = 2 * s * q
+        let far = 2 * s * m
+        let o = 2 * s * 3 * q
+        for k in 0..s {
+            let ar = x[i + 2 * k]
+            let ai = x[i + 2 * k + 1]
+            let br = x[i + far + 2 * k]
+            let bi = x[i + far + 2 * k + 1]
+            let cr = x[i + 2 * far + 2 * k]
+            let ci = x[i + 2 * far + 2 * k + 1]
+            let sr = br + cr
+            let si = bi + ci
+            let dr = h * (br - cr)
+            let di = h * (bi - ci)
+            y[o + 2 * k] = ar + sr
+            y[o + 2 * k + 1] = ai + si
+            let mr = ar - 0.5 * sr
+            let mi = ai - 0.5 * si
+            let r1 = mr + di
+            let u1 = mi - dr
+            let r2 = mr - di
+            let u2 = mi + dr
+            y[o + 2 * s + 2 * k] = r1 * c1 - u1 * d1
+            y[o + 2 * s + 2 * k + 1] = r1 * d1 + u1 * c1
+            y[o + 4 * s + 2 * k] = r2 * c2 - u2 * d2
+            y[o + 4 * s + 2 * k + 1] = r2 * d2 + u2 * c2
+        }
+    }
+}
+
+priv fn pass4(x: [f32], mut y: [f32], m: u64, s: u64, w: [f32], step: u64) {
+    for q in 0..m {
+        let c1 = w[2 * q * step]
+        let d1 = w[2 * q * step + 1]
+        let c2 = w[4 * q * step]
+        let d2 = w[4 * q * step + 1]
+        let c3 = w[6 * q * step]
+        let d3 = w[6 * q * step + 1]
+        let i = 2 * s * q
+        let far = 2 * s * m
+        let o = 2 * s * 4 * q
+        for k in 0..s {
+            let ar = x[i + 2 * k]
+            let ai = x[i + 2 * k + 1]
+            let br = x[i + far + 2 * k]
+            let bi = x[i + far + 2 * k + 1]
+            let cr = x[i + 2 * far + 2 * k]
+            let ci = x[i + 2 * far + 2 * k + 1]
+            let dr = x[i + 3 * far + 2 * k]
+            let di = x[i + 3 * far + 2 * k + 1]
+            let er = ar + cr
+            let ei = ai + ci
+            let fr = ar - cr
+            let fi = ai - ci
+            let gr = br + dr
+            let gi = bi + di
+            // -i (b - d)
+            let hr = bi - di
+            let hi = dr - br
+            y[o + 2 * k] = er + gr
+            y[o + 2 * k + 1] = ei + gi
+            let r1 = fr + hr
+            let u1 = fi + hi
+            let r2 = er - gr
+            let u2 = ei - gi
+            let r3 = fr - hr
+            let u3 = fi - hi
+            y[o + 2 * s + 2 * k] = r1 * c1 - u1 * d1
+            y[o + 2 * s + 2 * k + 1] = r1 * d1 + u1 * c1
+            y[o + 4 * s + 2 * k] = r2 * c2 - u2 * d2
+            y[o + 4 * s + 2 * k + 1] = r2 * d2 + u2 * c2
+            y[o + 6 * s + 2 * k] = r3 * c3 - u3 * d3
+            y[o + 6 * s + 2 * k + 1] = r3 * d3 + u3 * c3
+        }
+    }
+}
+
+priv fn pass5(x: [f32], mut y: [f32], m: u64, s: u64, w: [f32], step: u64) {
+    // The cosines and sines of 72 and 144 degrees.
+    let ca: f32 = 0.309017
+    let sa: f32 = 0.95105652
+    let cb: f32 = -0.809017
+    let sb: f32 = 0.58778525
+    for q in 0..m {
+        let i = 2 * s * q
+        let far = 2 * s * m
+        let o = 2 * s * 5 * q
+        for k in 0..s {
+            let ar = x[i + 2 * k]
+            let ai = x[i + 2 * k + 1]
+            let br = x[i + far + 2 * k]
+            let bi = x[i + far + 2 * k + 1]
+            let cr = x[i + 2 * far + 2 * k]
+            let ci = x[i + 2 * far + 2 * k + 1]
+            let dr = x[i + 3 * far + 2 * k]
+            let di = x[i + 3 * far + 2 * k + 1]
+            let er = x[i + 4 * far + 2 * k]
+            let ei = x[i + 4 * far + 2 * k + 1]
+            let pr = br + er
+            let pi = bi + ei
+            let qr = br - er
+            let qi = bi - ei
+            let rr = cr + dr
+            let ri = ci + di
+            let tr = cr - dr
+            let ti = ci - di
+            y[o + 2 * k] = ar + pr + rr
+            y[o + 2 * k + 1] = ai + pi + ri
+            let ur = ar + ca * pr + cb * rr
+            let ui = ai + ca * pi + cb * ri
+            let vr = sa * qi + sb * ti
+            let vi = -(sa * qr + sb * tr)
+            let xr = ar + cb * pr + ca * rr
+            let xi = ai + cb * pi + ca * ri
+            let zr = sb * qi - sa * ti
+            let zi = sa * tr - sb * qr
+            let parts = [(ur + vr, ui + vi), (xr + zr, xi + zi), (xr - zr, xi - zi), (ur - vr, ui - vi)]
+            for j in 0..4u64 {
+                let c = w[2 * (j + 1) * q * step]
+                let d = w[2 * (j + 1) * q * step + 1]
+                let part = parts[j]
+                y[o + 2 * s * (j + 1) + 2 * k] = part.0 * c - part.1 * d
+                y[o + 2 * s * (j + 1) + 2 * k + 1] = part.0 * d + part.1 * c
+            }
+        }
+    }
+}
+
+/// A grid of structure factors that turns into density in place. `data[2 * ((h * ny + k) * half + l)]`
+/// is the real part of F(h, k, l); only the half with `l >= 0` is there, since the other half
+/// follows from it. Afterwards, `data[(x * ny + y) * 2 * half + z]` is the density.
+pub struct Grid { pub nx: u64, pub ny: u64, pub nz: u64, pub half: u64, pub data: Vec<f32> }
+
+/// How many rows are transformed at once.
+const LANES: u64 = 32
+
+pub fn Grid.new(nx: u64, ny: u64, nz: u64) -> Grid {
+    let half = nz / 2 + 1
+    Grid { nx, ny, nz, half, data: Vec.filled(2 * nx * ny * half, 0.0) }
+}
+
+/// Transforms along an axis on which neighbours are `stride` numbers apart. `row` is where the row
+/// starts, and there are `count` rows next to each other.
+priv fn Grid.rows(mut g: Grid, n: u64, stride: u64, row: u64, count: u64, w: [f32], mut a: Vec<f32>, mut b: Vec<f32>) {
+    let from: u64 = 0
+    while from < count {
+        let lanes = std.num.min(LANES, count - from)
+        for k in 0..n {
+            let at = 2 * (row + from + k * stride)
+            for j in 0..2 * lanes { a[2 * k * lanes + j] = g.data[at + j] }
+        }
+        transform(mut a, mut b, n, lanes, w)
+        for k in 0..n {
+            let at = 2 * (row + from + k * stride)
+            for j in 0..2 * lanes { g.data[at + j] = a[2 * k * lanes + j] }
+        }
+        from += lanes
+    }
+}
+
+/// Turns the structure factors into density: the sum of F exp(-2 pi i h x).
+pub fn Grid.to_density(mut g: Grid) {
+    let size = 2 * LANES * std.num.max(std.num.max(g.nx, g.ny), g.nz)
+    let a: Vec<f32> = Vec.filled(size, 0.0)
+    let b: Vec<f32> = Vec.filled(size, 0.0)
+    let plane = g.ny * g.half
+    let wx = roots(g.nx)
+    g.rows(g.nx, plane, 0, plane, wx, mut a, mut b)
+    let wy = roots(g.ny)
+    for x in 0..g.nx { g.rows(g.ny, g.half, x * plane, g.half, wy, mut a, mut b) }
+    g.last_axis(mut a, mut b)
+}
+
+/// The last axis goes from half of a symmetric row to real numbers. Two such rows, one of them
+/// times i, make one ordinary transform.
+priv fn Grid.last_axis(mut g: Grid, mut a: Vec<f32>, mut b: Vec<f32>) {
+    let w = roots(g.nz)
+    let n = g.nz
+    let width = 2 * g.half
+    let count = g.nx * g.ny
+    let from: u64 = 0
+    while from < count {
+        let rows = std.num.min(2 * LANES, count - from)
+        let lanes = (rows + 1) / 2
+        for j in 0..lanes {
+            let p = (from + 2 * j) * width
+            let q = if 2 * j + 1 < rows { p + width } else { p }
+            let one: f32 = if q == p { 0.0 } else { 1.0 }
+            for l in 0..g.half {
+                let pr = g.data[p + 2 * l]
+                let pi = g.data[p + 2 * l + 1]
+                let qr = one * g.data[q + 2 * l]
+                let qi = one * g.data[q + 2 * l + 1]
+                let at = 2 * (l * lanes + j)
+                a[at] = pr - qi
+                a[at + 1] = pi + qr
+                if l > 0 && l < n - l {
+                    let back = 2 * ((n - l) * lanes + j)
+                    a[back] = pr + qi
+                    a[back + 1] = qr - pi
+                }
+            }
+        }
+        transform(mut a, mut b, n, lanes, w)
+        for j in 0..lanes {
+            let p = (from + 2 * j) * width
+            for z in 0..n { g.data[p + z] = a[2 * (z * lanes + j)] }
+            if 2 * j + 1 < rows { for z in 0..n { g.data[p + width + z] = a[2 * (z * lanes + j) + 1] } }
+        }
+        from += rows
+    }
+}

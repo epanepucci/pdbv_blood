@@ -1,19 +1,20 @@
 # pdbv in Blood
 
-A viewer for protein structures in PDB files. This is a rewrite of
+A viewer for protein structures in PDB and mmCIF files. This is a rewrite of
 [pdbv](../pdbv) in [Blood](https://github.com/anomalyco/blood). It has no C code of its own:
-it calls X11, OpenGL 3.3 (GLX), FreeType and fontconfig directly.
+it calls X11, OpenGL 3.3 (GLX), FreeType, fontconfig and libcurl directly.
 
 ## Build and run
 
-You need Blood 0.0.26, Clang, and the development packages of libX11, libGL, FreeType and
-fontconfig. It runs on 64-bit Linux, under X11 or Xwayland.
+You need Blood 0.0.26, Clang, and the development packages of libX11, libGL, FreeType,
+fontconfig and libcurl. It runs on 64-bit Linux, under X11 or Xwayland.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
 blood build -o build/pdbv
 blood test
 build/pdbv -f protein.pdb
+build/pdbv --fetch 3POZ
 ```
 
 Run `build/pdbv` without arguments for the options, and press F10 in the window for the keys.
@@ -27,6 +28,7 @@ Run `build/pdbv` without arguments for the options, and press F10 in the window 
 | Shift + right drag | pan |
 | Wheel | zoom |
 | Shift + wheel | thickness of the visible slab |
+| Ctrl + wheel | contour level of the electron density |
 | Ctrl + middle drag | move in depth |
 
 `PDBV_SAMPLES` sets the antialiasing (4 by default, 0 for none). `PDBV_VSYNC=0` stops waiting
@@ -34,6 +36,22 @@ for the screen's refresh.
 
 Blood warns that Clang 23.1.6 can miscompile loops. Use Clang 23.1.8 or later, or name another
 one with `BLOOD_CC`.
+
+## Files and the Protein Data Bank
+
+It opens PDB files and mmCIF files, also when gzip has packed them. Large structures only come as mmCIF; they start zoomed out so that all of them is visible.
+
+F asks for a PDB code, such as `3POZ` or `pdb_00003poz`, and fetches the entry from the RCSB. The file is kept in the current folder, for example as `3POZ.cif.gz`. If it is already there, that file is opened. Only the code is sent.
+
+## Electron density
+
+M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map Fo-Fc: green (+3 sigma) where the model lacks something, red (-3 sigma) where it has too much. The menu of the classic window and the side panel of the new one change the levels, and how far the contours reach.
+
+- The contours follow the middle of the window. Center on an atom and zoom in to see them well.
+- Maps come from the coefficients that the RCSB computes for its validation reports. They are kept in `~/.cache/pdbv`.
+- Levels are in sigma, the deviation over the whole unit cell.
+- Only crystal structures have these maps. The map has to fit the open file: it needs the same unit cell, and 2Fo-Fc needs density at the atoms.
+- A map takes about 0.1 s to make. For the largest crystals it can take some seconds, during which the window waits.
 
 ## Ribbons
 
@@ -57,14 +75,17 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 
 ## Files it writes
 
-- `<file>_pdbv`: saved work, next to the PDB file. The original program can read it, and the
+- `<file>_pdbv`: saved work, next to the structure. The original program can read it, and the
   other way round.
-- In the current directory: `pdbv_N.rgb` (image), `<name>_pdbvN.pdb` (range of residues),
+- In the current directory: `pdbv_N.rgb` (image), `<name>_pdbvN.pdb` (range of residues; `.cif` when chain names are too long for a PDB file),
+  `<code>.cif.gz` (fetched entries),
   `pdbv_chi12.dat` and `pdbv_bfactor.dat`.
 
 ## Source
 
-- `src/chem`: reading PDB files, atom types, geometry, bonds, helices and strands, ribbons
+- `src/chem`: reading PDB and mmCIF files, atom types, geometry, bonds, helices and strands, ribbons
+- `src/density`: crystal symmetry, Fourier transform, contours
+- `src/net`: downloads
 - `src/plots`: Ramachandran, chi and B-factor data
 - `src/gfx`: matrices and meshes
 - `src/win`: the C functions, windows and events, OpenGL, fonts

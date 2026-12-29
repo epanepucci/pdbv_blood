@@ -4,14 +4,15 @@ namespace pdbv.desk
 pub enum Msg {
     Do(pdbv.app.Action)
     Theme
-    /// How much of the slab slider is filled.
-    Slab(f32)
+    /// How much of a slider is filled.
+    Slider(Dial, f32)
     /// The mouse over the molecule, in points from its top left.
     Down(ui.Button, f32, f32)
     Move(f32, f32, bool, bool)
     Up
     Leave
-    Wheel(f32, bool)
+    /// How far the wheel turned, with Shift or with Ctrl.
+    Wheel(f32, bool, bool)
     /// A click on an open plot.
     PlotClick(u64, ui.Button, f32, f32)
     /// Moves the sequence by some residues.
@@ -29,6 +30,10 @@ pub enum Msg {
     MenuInto(u64)
     Dismiss
 }
+
+/// What a slider sets.
+@derive(Copy, Eq)
+pub enum Dial { Slab, Level, Difference, Radius }
 
 @derive(Copy, Eq)
 pub enum Modal { None, Commands, Files, Text, Code }
@@ -222,6 +227,7 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
             s.settle()
             s.todo.push(.Act(action))
         }
+        .Toggle(object) if s.view.lacks_map(object) => s.todo.push(.Act(action)),
         _ => {
             s.settle()
             let center = s.view.center
@@ -367,11 +373,21 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.stale = true
             s.plots_stale = true
         }
-        .Slab(filled) => {
-            let thickness = 4.0 + filled * (THICKEST - 4.0)
-            let middle = (s.view.near_plane + s.view.far_plane) / 2.0
-            s.view.near_plane = middle - thickness / 2.0
-            s.view.far_plane = middle + thickness / 2.0
+        .Slider(dial, filled) => {
+            let k = std.f32.clamp(filled, 0.0, 1.0)
+            match dial {
+                .Slab => {
+                    let thickness = 4.0 + filled * (THICKEST - 4.0)
+                    let middle = (s.view.near_plane + s.view.far_plane) / 2.0
+                    s.view.near_plane = middle - thickness / 2.0
+                    s.view.far_plane = middle + thickness / 2.0
+                }
+                .Level => s.view.set_level(false, k * HIGHEST),
+                .Difference => s.view.set_level(true, k * HIGHEST),
+                .Radius => s.view.set_map_radius(k * WIDEST),
+            }
+            // The slider's label says it.
+            s.view.message = ""
             s.stale = true
         }
         .Down(button, x, y) => s.press(button, x, y)
@@ -381,9 +397,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if s.hover is .Some(_) { s.stale = true }
             s.hover = .None
         }
-        .Wheel(dy, shift) => if dy != 0.0 {
+        .Wheel(dy, shift, ctrl) => if dy != 0.0 {
             if shift {
                 s.view.slab(dy < 0.0)
+                s.tell()
+            } else if ctrl && s.view.wheel_level(dy < 0.0) {
                 s.tell()
             } else {
                 s.zoom_left += if dy < 0.0 { 0.0953 } else { -0.0953 }

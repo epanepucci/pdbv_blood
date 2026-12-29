@@ -54,7 +54,17 @@ pub fn commands(s: State) -> Vec<Choice> {
     let ribbon = v.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
     out.push(switch("Show: Ribbons", "G", ribbon, .Toggle(pdbv.app.OBJ_RIBBON)))
     for c in COLORINGS { out.push(switch("Ribbons: color by ${c.1.lower()}", "", ribbon && v.coloring == c.0, .Ribbons(c.0))) }
-    for i in 10..pdbv.app.OBJ_COUNT {
+    out.push(switch("Electron density: 2Fo-Fc", "M", v.objects[pdbv.app.OBJ_MAP.to_u64()].visible, .Toggle(pdbv.app.OBJ_MAP)))
+    out.push(switch("Electron density: Fo-Fc (difference)", "Shift M", v.objects[pdbv.app.OBJ_DIFFERENCE.to_u64()].visible, .Toggle(pdbv.app.OBJ_DIFFERENCE)))
+    if v.shows_map() {
+        out.push(command("Electron density: higher 2Fo-Fc level", "Ctrl wheel", .MapLevel(false, 0.1)))
+        out.push(command("Electron density: lower 2Fo-Fc level", "Ctrl wheel", .MapLevel(false, -0.1)))
+        out.push(command("Electron density: higher Fo-Fc level", "", .MapLevel(true, 0.1)))
+        out.push(command("Electron density: lower Fo-Fc level", "", .MapLevel(true, -0.1)))
+        out.push(command("Electron density: larger radius", "", .MapRadius(2.0)))
+        out.push(command("Electron density: smaller radius", "", .MapRadius(-2.0)))
+    }
+    for i in 10..pdbv.app.OBJ_CUSTOM_END.to_u64() {
         // Objects that only a saved file can bring.
         if v.custom[i - 10].len() > 0 { out.push(switch("Show: object $i", "", v.objects[i].visible, .Toggle(i.to_u32()))) }
     }
