@@ -28,6 +28,8 @@ const EXTRA_COLOR: u32 = 0x4646f0
 /// Half the width of the visible space, in Angstrom, without the margin.
 pub const HALF: f32 = 50.0
 const EDGE: f32 = 50.5
+/// How much of the surroundings of a residue to show, in Angstrom.
+const AROUND: f32 = 10.0
 
 pub struct Object {
     pub shape: pdbv.chem.Shape
@@ -92,13 +94,17 @@ pub struct RamaPlot {
     pub only: Option<pdbv.plots.RamaClass> = .None
     pub connect: bool = false
     pub axis: bool = true
+    /// Whether picking a residue here also shows the atoms around it.
     pub monitor: bool = false
+    pub lens: Lens = Lens {}
     pub colors: u32 = 0
 }
 
 pub struct ChiPlot {
     pub rows: Vec<pdbv.plots.Chi>
+    /// Whether picking a residue here also shows the atoms around it.
     pub monitor: bool = false
+    pub lens: Lens = Lens {}
     /// Shows every residue of this type, or only the picked ones when 0.
     pub only: u32 = 0
 }
@@ -116,6 +122,7 @@ pub struct BfactPlot {
     pub colored: bool = true
     /// Shows what is usual at the resolution.
     pub average: bool = true
+    pub lens: Lens = Lens {}
 }
 
 pub struct View {
@@ -260,7 +267,29 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
 /// Zooms out until a molecule that is larger than the window fits.
 pub fn View.fit(mut v: View) {
     let r = v.model.radius(v.home)
-    if r > EDGE { v.turn = pdbv.gfx.Mat.scaling(EDGE * 0.97 / r).mul(v.turn) }
+    v.set_scale(if r > EDGE { EDGE * 0.97 / r } else { 1.0 })
+}
+
+/// How much the model is enlarged.
+pub fn View.scale(v: View) -> f32 {
+    let m = v.turn.m
+    std.f32.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2])
+}
+
+pub fn View.set_scale(mut v: View, k: f32) { v.turn = pdbv.gfx.Mat.scaling(k / v.scale()).mul(v.turn) }
+
+/// Centres on the residue of `atom` and zooms until it fills the window with what is within
+/// `AROUND` of it.
+pub fn View.focus(mut v: View, atom: u64) {
+    let (from, to) = v.model.span(v.model.atoms[atom].resnum)
+    if to == from { return }
+    let sum = pdbv.chem.v3(0.0, 0.0, 0.0)
+    for i in from..to { sum = sum.add(v.at(i)) }
+    v.center = sum.times(1.0 / (to - from).to_f32())
+    v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
+    let r: f32 = 0.0
+    for i in from..to { r = std.f32.max(r, v.at(i).dist(v.center)) }
+    v.set_scale(EDGE / (r + AROUND))
 }
 
 priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
@@ -482,13 +511,11 @@ priv fn View.describe(mut v: View) {
     v.atom_line = "${a.name} ${a.resname} ${a.resid} ($place) B=${pdbv.plots.fixed(a.bfact, 6, 2)}"
 }
 
-/// Picks from a plot. With `monitor`, the main window also moves there.
+/// Picks from a plot and moves there. With `monitor`, the atoms around it are shown too.
 pub fn View.pick_from_plot(mut v: View, atom: u64, monitor: bool) {
     v.pick(atom)
-    if monitor {
-        v.act(.Center)
-        v.build_sphere()
-    }
+    v.focus(atom)
+    if monitor { v.build_sphere() }
 }
 
 /// Centres on a residue by name. Returns whether there is one.
@@ -543,6 +570,7 @@ pub fn View.act(mut v: View, action: Action) {
         .ResetCenter => {
             v.center = v.home
             v.shift = zero
+            v.fit()
         }
         .Center => {
             v.center = v.at(a1)
@@ -715,6 +743,7 @@ pub fn View.act(mut v: View, action: Action) {
             .Chi => for r in mut v.chi.rows { r.show = on },
             .Bfact => (),
         },
+        .WholePlot(p) => v.set_lens(p, Lens {}),
         .Rama(option) => match option {
             .Regions => v.rama.regions = !v.rama.regions,
             .Connect => v.rama.connect = !v.rama.connect,

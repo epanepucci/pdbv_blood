@@ -24,7 +24,7 @@ pub fn commands(s: State) -> Vec<Choice> {
         Choice { label: "Open file…", keys: "Ctrl O", on: false, msg: .Files }
         command("Fetch from the Protein Data Bank (RCSB)…", "F", .Fetch)
         command("Center on the selected atom", "C", .Center)
-        command("Center on the whole molecule", "Space", .ResetCenter)
+        command("Show the whole molecule", "Space", .ResetCenter)
         command("Measure distance", "D", .Distance)
         command("Measure angle", "V", .Angle)
         command("Measure torsion", "T", .Torsion)
@@ -211,7 +211,7 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
         out.push(entry("Phi and psi", .PhiPsi))
         if s.view.picked > 1 { out.push(entry("Distance to the last atom", .Distance)) }
     } else {
-        out.push(entry("Center the molecule", .ResetCenter))
+        out.push(entry("Show the whole molecule", .ResetCenter))
         out.push(pdbv.app.Item { label: "Depth cue", action: .Some(.ToggleDepth), mark: if s.view.depth_cue { .On } else { .Off } })
         out.push(pdbv.app.Item { label: "Stereo", action: .Some(.ToggleStereo), mark: if s.view.stereo { .On } else { .Off } })
         out.push(entry("Clear measurements", .ClearMeasures))

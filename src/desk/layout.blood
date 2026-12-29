@@ -272,13 +272,17 @@ priv fn dock(s: State, mut v: ui.View<Msg>, t: ui.Theme, left: f32, h: f32) {
                     v.space()
                     if plot != .Bfact { tool(mut v, "all", "Show all", false, true, t, .Do(.ShowAll(plot, true))) }
                     let y = TOOLBAR + 44.0 + i.to_f32() * (each + 10.0)
-                    tool(mut v, "options", "Options", false, true, t, .PlotClick(i, .Right, left + 120.0, y))
+                    tool(mut v, "options", "Options", false, true, t, .PlotMenu(i, left + 120.0, y))
                     tool(mut v, "close", "×", false, true, t, .Do(.TogglePlot(plot)))
                 }
+                let held = s.grab is .Some(_)
                 v.image("image", ui.Size { w: plot_w, h: plot_h }, s.docks[i].image)
                 v.on_input { move e => match e.kind {
-                    .Down { button: .Left, .. } => .Send(.PlotClick(i, .Left, e.x, e.y)),
-                    .Down { button: .Right, .. } => .Send(.PlotClick(i, .Right, e.rect.x + e.x, e.rect.y + e.y)),
+                    .Down { button: .Left, .. } => .Send(.PlotDown(i, e.x, e.y)),
+                    .Down { button: .Right, .. } => .Send(.PlotMenu(i, e.rect.x + e.x, e.rect.y + e.y)),
+                    .Move if held => .Send(.PlotMove(e.x, e.y)),
+                    .Up { .. } | .Cancel if held => .Send(.PlotUp),
+                    .Wheel { dx, dy, .. } if dx + dy != 0.0 => .Send(.PlotWheel(i, e.x, e.y, dx + dy < 0.0)),
                     _ => .Pass,
                 } }
             }

@@ -59,6 +59,12 @@ G shows the protein as ribbons, and the new interface starts with them: flat ban
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
 
+## Plots
+
+- The wheel zooms a plot around the pointer, and dragging with the left button moves it. "Whole plot" in its menu ends the zoom. The B-factor plot zooms along the sequence only.
+- A click on a residue selects it, centers the molecule on it, and zooms until the residue and 10 Å around it fill the window. "Show atoms around" in the menu of the Ramachandran and chi plots also draws the atoms there.
+- "Reset", or Space, shows the whole molecule again.
+
 ## Ramachandran plot
 
 The regions come from the [Top8000 reference data](https://github.com/rlabduke/reference_data) of the Richardson Lab at Duke University (CC BY 4.0), with MolProbity's limits. The validation reports of the Protein Data Bank use the same. There are six classes of residue with regions of their own: glycine, isoleucine and valine, residues before a proline, trans and cis prolines, and all others.
@@ -114,6 +120,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - The mouse buttons do other things; see the table above.
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
 - The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.
+- A click in a plot always moves the molecule there. Centering on the whole molecule also resets the zoom.
 - `-b` colours the main window too.
 - The chi and B-factor plots handle residues numbered 1000 and up.
 - Dumps and images skip file names that already exist.

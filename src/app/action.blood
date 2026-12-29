@@ -88,6 +88,8 @@ pub enum Action {
     SaveImage
     TogglePlot(Plot)
     ShowAll(Plot, bool)
+    /// Ends the zoom of a plot.
+    WholePlot(Plot)
     Rama(RamaOption)
     RamaColors(u32)
     /// Shows every residue of this class with its regions, or the picked ones of all classes.
@@ -207,7 +209,7 @@ pub const HELP: [str; 51] = [
     "<ctrl  3>- Insert filled CIRCLE",
     "       C - Center in At.1",
     "<ctrl C> - Center in residue (wait for prompt)",
-    "   SPACE - Center on the whole molecule",
+    "   SPACE - Show the whole molecule",
     "       M - Toggle electron density 2Fo-Fc",
     "<shft M> - Toggle electron density Fo-Fc",
     "       F - Fetch from the Protein Data Bank (wait for prompt)",

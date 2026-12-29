@@ -133,7 +133,8 @@ pub fn plot_menu(v: View, plot: Plot) -> Vec<Item> {
             check("Color 1", v.rama.colors == 0, .RamaColors(0)),
             check("Color 2", v.rama.colors == 1, .RamaColors(1)),
             check("Axis", v.rama.axis, .Rama(.Axis)),
-            check("Monitor", v.rama.monitor, .Rama(.Monitor)),
+            check("Show atoms around", v.rama.monitor, .Rama(.Monitor)),
+            item("Whole plot", .WholePlot(.Rama)),
             item("Dismiss", .TogglePlot(.Rama)),
         ],
         .Chi => {
@@ -143,8 +144,9 @@ pub fn plot_menu(v: View, plot: Plot) -> Vec<Item> {
                 item("Clear", .ShowAll(.Chi, false)),
                 item("All molecule", .ShowAll(.Chi, true)),
                 sub("Only", only),
-                check("Monitor", v.chi.monitor, .ChiMonitor),
+                check("Show atoms around", v.chi.monitor, .ChiMonitor),
                 item("To File", .PlotFile(.Chi)),
+                item("Whole plot", .WholePlot(.Chi)),
                 item("Dismiss", .TogglePlot(.Chi)),
             ]
         }
@@ -156,6 +158,7 @@ pub fn plot_menu(v: View, plot: Plot) -> Vec<Item> {
             check("Color by B-factor", v.bfact.colored, .Curve(.Colored)),
             check("Average at this resolution", v.bfact.average, .Curve(.Average)),
             item("To file", .PlotFile(.Bfact)),
+            item("Whole plot", .WholePlot(.Bfact)),
             item("Dismiss", .TogglePlot(.Bfact)),
         ],
     }

@@ -3,7 +3,7 @@ namespace pdbv.app
 
 /// What moving the mouse with a button down does.
 @derive(Copy, Eq)
-enum Motion { None, Turn, Pan, Depth }
+enum Motion { None, Turn, Pan, Depth, Plot }
 
 /// A button that is down. It is a click until the pointer has `moved` far enough; `x` and `y` are
 /// where the view last followed it.
@@ -402,6 +402,15 @@ priv fn App.stop_moving(mut a: App) {
 }
 
 priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let over = a.plot_of(window)
+    if (button == 4 || button == 5) && over is .Some((i, plot)) {
+        let (px, py) = a.screen.inside(i, a.mouse_x, a.mouse_y)
+        let p = a.picture(i, plot)
+        let area = a.area(i)
+        a.view.zoom_plot(plot, p, px.to_f32() + 0.5, py.to_f32() + 0.5, area, button == 4)
+        a.screen.windows[i].dirty = true
+        return
+    }
     if button == 4 || button == 5 {
         if at.shift { a.view.slab(button == 4) } else if !(at.ctrl && a.view.wheel_level(button == 4)) { a.view.zoom(button == 4) }
         a.dirty(false)
@@ -435,6 +444,7 @@ priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) ne
     let motion: Motion = match button {
         3 => if at.shift { .Pan } else { .Turn },
         2 => if at.ctrl { .Depth } else { .None },
+        1 if over is .Some(_) => .Plot,
         _ => .None,
     }
     a.drag = .Some(Drag { button, motion, window, x: at.x, y: at.y, moved: false })
@@ -488,6 +498,14 @@ priv fn App.apply_drag(mut a: App) {
         .Turn => a.view.drag_turn(dx.to_f32(), dy.to_f32()),
         .Pan => a.view.drag_shift(dx.to_f32(), dy.to_f32()),
         .Depth => a.view.drag_depth(dx.to_f32()),
+        .Plot => {
+            let (i, plot) = a.plot_of(d.window) ?? return
+            let p = a.picture(i, plot)
+            let area = a.area(i)
+            a.view.drag_plot(plot, p, dx.to_f32(), dy.to_f32(), area)
+            a.screen.windows[i].dirty = true
+            return
+        }
         .None => return,
     }
     a.dirty(false)
@@ -500,31 +518,33 @@ priv fn App.pick(mut a: App, window: u64) needs { pdbv.win.C } {
     // The middle of the pixel.
     let x = px.to_f32() + 0.5
     let y = py.to_f32() + 0.5
-    match a.screen.windows[i].kind {
-        .Rama => {
-            let hit = rama_picture(a.view).atom_at(x, y, area)
-            a.picked(hit, a.view.rama.monitor)
+    if a.plot_of(window) is .Some((_, plot)) {
+        let monitor = match plot { .Rama => a.view.rama.monitor, .Chi => a.view.chi.monitor, .Bfact => false }
+        match a.picture(i, plot).atom_at(x, y, area) {
+            .Some(atom) => a.view.pick_from_plot(atom, monitor),
+            .None => a.screen.bell(),
         }
-        .Chi => {
-            let hit = chi_picture(a.view).atom_at(x, y, area)
-            a.picked(hit, a.view.chi.monitor)
-        }
-        .Bfact => {
-            let hit = bfact_picture(a.view, a.sheet(i)).atom_at(x, y, area)
-            a.picked(hit, false)
-        }
-        _ => {
-            let hit = a.view.atom_at(x, y, area)
-            a.picked(hit, false)
+    } else {
+        match a.view.atom_at(x, y, area) {
+            .Some(atom) => a.view.pick(atom),
+            .None => a.screen.bell(),
         }
     }
 }
 
-priv fn App.picked(mut a: App, hit: Option<u64>, monitor: bool) needs { pdbv.win.C } {
-    match hit {
-        .Some(atom) => a.view.pick_from_plot(atom, monitor),
-        .None => a.screen.bell(),
+/// The plot in a window, and which window that is.
+priv fn App.plot_of(a: App, window: u64) -> Option<(u64, Plot)> {
+    let i = a.screen.find(window) ?? return .None
+    match a.screen.windows[i].kind {
+        .Rama => .Some((i, .Rama)),
+        .Chi => .Some((i, .Chi)),
+        .Bfact => .Some((i, .Bfact)),
+        _ => .None,
     }
+}
+
+priv fn App.picture(a: App, i: u64, plot: Plot) -> Picture {
+    match plot { .Rama => rama_picture(a.view), .Chi => chi_picture(a.view), .Bfact => bfact_picture(a.view, a.sheet(i)) }
 }
 
 /// The letter that an accent typed before it makes, or 0.

@@ -18,25 +18,46 @@ pub struct Picture {
     /// Atoms that can be picked, and where.
     pub picks: Vec<(u64, f32, f32)>
     pub matrix: pdbv.gfx.Mat
+    /// The frame that the data are in.
+    pub bounds: Bounds
 }
 
 /// Grey levels of the favoured region, the allowed one and the rest, in both sets of colours.
 const SHADES: [[u32; 3]; 2] = [[25, 85, 140], [120, 60, 0]]
 
 priv fn empty(matrix: pdbv.gfx.Mat) -> Picture {
-    Picture { mesh: pdbv.gfx.Mesh.new(), texts: [], picks: [], matrix }
+    Picture { mesh: pdbv.gfx.Mesh.new(), texts: [], picks: [], matrix, bounds: SQUARE }
 }
 
-/// The square from -180 to 180 with a tick every 30 degrees.
-priv fn frame(mut m: pdbv.gfx.Mesh) {
+/// The square frame, with ticks and angles for what the lens shows.
+priv fn frame(mut p: Picture, l: Lens) {
     let white = pdbv.chem.rgb(pdbv.chem.WHITE)
-    m.pen(2, 0)
-    m.rect(-180.0, -180.0, 180.0, 180.0, false, white)
-    for k in 0..13 {
-        let t = k.to_f32() * 30.0 - 180.0
-        m.line2(t, -180.0, t, -185.0, white)
-        m.line2(-180.0, t, -185.0, t, white)
+    p.mesh.pen(2, 0)
+    p.mesh.rect(-180.0, -180.0, 180.0, 180.0, false, white)
+    let step: f32 = 30.0
+    for s in [15.0f32, 10.0, 5.0, 2.0, 1.0] { if 360.0 / l.k / step < 5.0 { step = s } }
+    // With the whole circle there is only room for every second angle.
+    let every: i64 = if 360.0 / l.k / step > 7.0 { 2 } else { 1 }
+    let most = (180.0 / step).to_i64()
+    for k in -most..most + 1 {
+        let a = k.to_f32() * step
+        let text = pdbv.plots.fixed(a, 0, 0)
+        let x = l.put_x(a)
+        if x >= -180.01 && x <= 180.01 {
+            p.mesh.line2(x, -180.0, x, -185.0, white)
+            if k % every == 0 { p.texts.push(PlotText { x, y: -198.0, text: text.clone(), size: LABEL, color: white, align: 0.5 }) }
+        }
+        let y = l.put_y(a)
+        if y >= -180.01 && y <= 180.01 {
+            p.mesh.line2(-180.0, y, -185.0, y, white)
+            if k % every == 0 { p.texts.push(PlotText { x: -188.0, y: y - 4.0, text, size: LABEL, color: white, align: 1.0 }) }
+        }
     }
+}
+
+/// A line between two angles, as far as it is seen.
+priv fn seen_line(mut p: Picture, l: Lens, x1: f32, y1: f32, x2: f32, y2: f32, color: u32) {
+    if p.bounds.clip(l.put_x(x1), l.put_y(y1), l.put_x(x2), l.put_y(y2)) is .Some(c) { p.mesh.line2(c.0, c.1, c.2, c.3, color) }
 }
 
 priv fn plus(mut m: pdbv.gfx.Mesh, x: f32, y: f32) {
@@ -45,14 +66,15 @@ priv fn plus(mut m: pdbv.gfx.Mesh, x: f32, y: f32) {
     m.line2(x, y - 2.0, x, y + 2.0, yellow)
 }
 
-/// The regions, in cells of one degree.
-priv fn regions(mut m: pdbv.gfx.Mesh, g: pdbv.plots.RamaGrid, shades: [u32; 3]) {
+/// The regions, in 360 by 360 cells of what the lens shows.
+priv fn regions(mut m: pdbv.gfx.Mesh, g: pdbv.plots.RamaGrid, l: Lens, shades: [u32; 3]) {
     for i in 0..360 {
         let psi = i.to_f32() - 180.0
         let from: u64 = 0
-        let last = g.verdict(-179.5, psi + 0.5)
+        let at = l.angle_y(psi + 0.5)
+        let last = g.verdict(l.angle_x(-179.5), at)
         for j in 1..361 {
-            let next = if j < 360 { g.verdict(j.to_f32() - 179.5, psi + 0.5) } else { last }
+            let next = if j < 360 { g.verdict(l.angle_x(j.to_f32() - 179.5), at) } else { last }
             if next == last && j < 360 { continue }
             let shade = match last { .Favored => shades[0], .Allowed => shades[1], .Outlier => shades[2] }
             m.rect(from.to_f32() - 180.0, psi, j.to_f32() - 180.0, psi + 1.0, true, pdbv.chem.grey(shade))
@@ -67,33 +89,39 @@ const OUTLIER_COLOR: u32 = 0x3c3cff
 pub fn rama_picture(v: View) -> Picture {
     let p = empty(pdbv.gfx.Mat.ortho(-220.0, 220.0, -220.0, 220.0, -1.0, 1.0))
     let white = pdbv.chem.rgb(pdbv.chem.WHITE)
-    if v.rama.regions { regions(mut p.mesh, v.rama.grid, SHADES[(v.rama.colors & 1).to_u64()]) }
+    let l = v.rama.lens
+    let selected = if v.picked > 0 { v.model.atoms[v.picks[0]].resnum } else { 0 }
+    if v.rama.regions { regions(mut p.mesh, v.rama.grid, l, SHADES[(v.rama.colors & 1).to_u64()]) }
     p.mesh.pen(1, 0)
     let last: Option<(f32, f32)> = .None
     for r in v.rama.rows {
         if v.rama.only is .Some(c) { if r.class != c { continue } } else if !r.show { continue }
-        p.picks.push((r.pick, r.phi, r.psi))
+        if v.rama.connect && last is .Some(from) {
+            seen_line(mut p, l, from.0, from.1, r.phi, r.psi, pdbv.chem.rgb(pdbv.chem.YELLOW))
+        }
+        last = .Some((r.phi, r.psi))
+        let x = l.put_x(r.phi)
+        let y = l.put_y(r.psi)
+        if !p.bounds.has(x, y) { continue }
+        p.picks.push((r.pick, x, y))
         if r.verdict == .Outlier {
-            p.mesh.ellipse(r.phi, r.psi, 3.5, 3.5, true, OUTLIER_COLOR)
+            p.mesh.ellipse(x, y, 3.5, 3.5, true, OUTLIER_COLOR)
         } else if r.class == .Glycine {
-            p.mesh.ellipse(r.phi, r.psi, 2.0, 2.0, true, pdbv.chem.rgb(pdbv.chem.CYAN))
+            p.mesh.ellipse(x, y, 2.0, 2.0, true, pdbv.chem.rgb(pdbv.chem.CYAN))
         } else if v.rama.regions {
             // Filled, so that light paper doesn't make them dark: the regions behind them stay dark.
             let yellow = pdbv.chem.rgb(pdbv.chem.YELLOW)
-            p.mesh.rect(r.phi - 2.5, r.psi - 0.6, r.phi + 2.5, r.psi + 0.6, true, yellow)
-            p.mesh.rect(r.phi - 0.6, r.psi - 2.5, r.phi + 0.6, r.psi + 2.5, true, yellow)
+            p.mesh.rect(x - 2.5, y - 0.6, x + 2.5, y + 0.6, true, yellow)
+            p.mesh.rect(x - 0.6, y - 2.5, x + 0.6, y + 2.5, true, yellow)
         } else {
-            plus(mut p.mesh, r.phi, r.psi)
+            plus(mut p.mesh, x, y)
         }
-        if v.rama.connect && last is .Some(from) {
-            p.mesh.line2(from.0, from.1, r.phi, r.psi, pdbv.chem.rgb(pdbv.chem.YELLOW))
-        }
-        last = .Some((r.phi, r.psi))
+        if r.resnum == selected { p.mesh.ellipse(x, y, 7.0, 7.0, false, white) }
     }
     if v.rama.axis {
-        frame(mut p.mesh)
-        p.mesh.line2(0.0, -180.0, 0.0, 180.0, white)
-        p.mesh.line2(-180.0, 0.0, 180.0, 0.0, white)
+        frame(mut p, l)
+        seen_line(mut p, l, 0.0, -180.0, 0.0, 180.0, white)
+        seen_line(mut p, l, -180.0, 0.0, 180.0, 0.0, white)
     }
     p.texts.push(PlotText { x: -180.0, y: 204.0, text: "Ramachandran Plot", size: 14.0, color: white })
     if v.rama.regions {
@@ -111,7 +139,7 @@ pub fn rama_picture(v: View) -> Picture {
         for r in v.rama.rows {
             if r.resnum != a.resnum { continue }
             let text = "${a.resname} ${a.resid}: ${pdbv.plots.fixed(r.phi, 0, 1)} ${pdbv.plots.fixed(r.psi, 0, 1)}, ${r.verdict.name()} (${r.class.name().lower()})"
-            p.texts.push(PlotText { x: -180.0, y: -204.0, text, size: LABEL, color: white })
+            p.texts.push(PlotText { x: -180.0, y: -214.0, text, size: LABEL, color: white })
         }
     }
     p
@@ -120,23 +148,28 @@ pub fn rama_picture(v: View) -> Picture {
 pub fn chi_picture(v: View) -> Picture {
     let p = empty(pdbv.gfx.Mat.ortho(-220.0, 220.0, -220.0, 220.0, -1.0, 1.0))
     let white = pdbv.chem.rgb(pdbv.chem.WHITE)
+    let l = v.chi.lens
     p.mesh.pen(2, 0)
     for c in v.chi.rows {
         if if v.chi.only == 0 { !c.show } else { c.restyp != v.chi.only } { continue }
-        p.picks.push((c.pick, c.chi1, c.chi2))
-        plus(mut p.mesh, c.chi1, c.chi2)
+        let x = l.put_x(c.chi1)
+        // Those without a chi2 stay just outside the frame.
+        let y = if c.chi2 == pdbv.plots.NO_CHI2 { c.chi2 } else { l.put_y(c.chi2) }
+        if !p.bounds.has(x, if c.chi2 == pdbv.plots.NO_CHI2 { 0.0 } else { y }) { continue }
+        p.picks.push((c.pick, x, y))
+        plus(mut p.mesh, x, y)
     }
-    frame(mut p.mesh)
+    frame(mut p, l)
     for x in [-120.0f32, 0.0, 120.0] {
         for y in [-120.0f32, 0.0, 120.0] {
-            p.mesh.line2(x - 20.0, y, x + 20.0, y, white)
-            p.mesh.line2(x, y - 20.0, x, y + 20.0, white)
+            seen_line(mut p, l, x - 20.0, y, x + 20.0, y, white)
+            seen_line(mut p, l, x, y - 20.0, x, y + 20.0, white)
         }
     }
     p.texts.push(PlotText { x: -110.0, y: 190.0, text: "Chi 1 vs Chi 2 Plot", size: 14.0, color: white })
     if v.picked > 0 {
         let a = v.model.atoms.get_view(v.picks[0]) ?? return p
-        p.texts.push(PlotText { x: -210.0, y: -210.0, text: "${a.resname} ${a.resid}", size: 10.0, color: white })
+        p.texts.push(PlotText { x: -180.0, y: -214.0, text: "${a.resname} ${a.resid}", size: LABEL, color: white })
     }
     p
 }
@@ -162,9 +195,9 @@ pub fn round_step(x: f32) -> f32 {
 
 /// How the B-factor plot places things, in points.
 @derive(Copy)
-struct Scale { left: f32, bottom: f32, right: f32, top: f32, count: f32, highest: f32 }
+struct Scale { left: f32, bottom: f32, right: f32, top: f32, first: f32, count: f32, highest: f32 }
 
-priv fn Scale.x(s: Scale, i: u64) -> f32 { s.left + (i.to_f32() + 0.5) / s.count * (s.right - s.left) }
+priv fn Scale.x(s: Scale, i: u64) -> f32 { s.left + (i.to_f32() + 0.5 - s.first) / s.count * (s.right - s.left) }
 priv fn Scale.y(s: Scale, b: f32) -> f32 { s.bottom + b / s.highest * (s.top - s.bottom) }
 
 /// Whether row `i` goes on where the row before it ends, without a break in the chain.
@@ -192,7 +225,7 @@ priv fn curve(mut p: Picture, v: View, s: Scale, color: u32, colored: bool, ligh
         // Glycines have no side chain.
         if b < 0.0 { continue }
         let x = s.x(i)
-        p.picks.push((rows[i].pick, x, s.y(b)))
+        if x >= s.left && x <= s.right { p.picks.push((rows[i].pick, x, s.y(b))) }
         if last is .Some(from) {
             // Steep lines go through several colours.
             let parts = if colored { std.f32.clamp(((b - from.1).abs() / s.highest * 40.0).ceil(), 1.0, 20.0).to_u64() } else { 1 }
@@ -200,7 +233,9 @@ priv fn curve(mut p: Picture, v: View, s: Scale, color: u32, colored: bool, ligh
                 let t = k.to_f32() / parts.to_f32()
                 let u = (k + 1).to_f32() / parts.to_f32()
                 let c = if colored { bfact_ink(from.1 + (b - from.1) * (t + u) / 2.0, v.bfact.range, light) } else { color }
-                p.mesh.line2(from.0 + (x - from.0) * t, s.y(from.1 + (b - from.1) * t), from.0 + (x - from.0) * u, s.y(from.1 + (b - from.1) * u), c)
+                if p.bounds.clip(from.0 + (x - from.0) * t, s.y(from.1 + (b - from.1) * t), from.0 + (x - from.0) * u, s.y(from.1 + (b - from.1) * u)) is .Some(e) {
+                    p.mesh.line2(e.0, e.1, e.2, e.3, c)
+                }
             }
         }
         last = .Some((x, b))
@@ -284,7 +319,8 @@ pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
         if b.calpha { highest = std.f32.max(highest, r.calpha) }
         if b.side { highest = std.f32.max(highest, r.side) }
     }
-    let s = Scale { left: 42.0, bottom: 38.0, right: sheet.w - 12.0, top: std.f32.max(y - 24.0, 60.0), count: b.rows.len().to_f32(), highest: highest * 1.05 }
+    let s = Scale { left: 42.0, bottom: 38.0, right: sheet.w - 12.0, top: std.f32.max(y - 24.0, 60.0), first: b.lens.x * b.rows.len().to_f32(), count: b.rows.len().to_f32() / b.lens.k, highest: highest * 1.05 }
+    p.bounds = Bounds { l: s.left, b: s.bottom, r: s.right, t: s.top }
 
     // The usual range, behind everything.
     if usual is .Some(t) { p.mesh.rect(s.left, s.y(t.parts[1]), s.right, s.y(t.parts[3]), true, tint(back, AVERAGE_COLOR, 0.25)) }
@@ -310,12 +346,14 @@ pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
 
     // Residue numbers along the bottom, and chains along the top.
     let wide = (s.right - s.left) / s.count
-    let every = round_step(std.f32.max(44.0 / wide, 5.0)).to_i64()
+    let every = round_step(std.f32.max(44.0 / wide, if b.lens.k > 1.0 { 1.0 } else { 5.0 })).to_i64()
     let free = s.left - 100.0
     let free_top = s.left - 100.0
+    let first_seen = true
     for i in 0..b.rows.len() {
         let a: view pdbv.chem.Atom = v.model.atoms[b.rows[i].pick]
         let at = s.x(i)
+        if at < s.left || at > s.right { continue }
         if residue_number(a) is .Some(n) && n % every == 0 {
             p.mesh.rect(at - 0.5, s.bottom - 5.0, at + 0.5, s.bottom, true, quiet)
             if at - free > 36.0 {
@@ -323,12 +361,13 @@ pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
                 free = at
             }
         }
-        if i == 0 || v.model.atoms[b.rows[i - 1].pick].chain != a.chain {
-            if i > 0 { p.mesh.rect(at - wide / 2.0 - 0.5, s.bottom, at - wide / 2.0 + 0.5, s.top, true, tint(back, ink, 0.3)) }
+        if first_seen || v.model.atoms[b.rows[i - 1].pick].chain != a.chain {
+            if !first_seen { p.mesh.rect(at - wide / 2.0 - 0.5, s.bottom, at - wide / 2.0 + 0.5, s.top, true, tint(back, ink, 0.3)) }
             if a.chain.trim() != "" && at - free_top > 14.0 + 7.0 * a.chain.len().to_f32() {
-                p.texts.push(PlotText { x: at - wide / 2.0 + (if i == 0 { 6.0 } else { 4.0 }), y: s.top + 8.0, text: if i == 0 { "Chain ${a.chain}" } else { a.chain.clone() }, size: LABEL, color: quiet })
-                free_top = if i == 0 { at + 34.0 } else { at }
+                p.texts.push(PlotText { x: if first_seen { s.left + 6.0 } else { at - wide / 2.0 + 4.0 }, y: s.top + 8.0, text: if first_seen { "Chain ${a.chain}" } else { a.chain.clone() }, size: LABEL, color: quiet })
+                free_top = if first_seen { s.left + 34.0 } else { at }
             }
+            first_seen = false
         }
     }
     p.texts.push(PlotText { x: (s.left + s.right) / 2.0, y: 7.0, text: "Residue", size: LABEL, color: quiet, align: 0.5 })
@@ -339,6 +378,7 @@ pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
         for i in 0..b.rows.len() {
             if b.rows[i].resnum != a.resnum { continue }
             let at = s.x(i)
+            if at < s.left || at > s.right { continue }
             p.mesh.rect(at - 0.5, s.bottom, at + 0.5, s.top, true, tint(back, ink, 0.45))
             let left = at > (s.left + s.right) / 2.0
             p.texts.push(PlotText {
@@ -360,6 +400,7 @@ pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
     // Names of the residues, when there is room for them.
     if b.calpha && wide >= 24.0 {
         for i in 0..b.rows.len() {
+            if s.x(i) < s.left || s.x(i) > s.right { continue }
             p.texts.push(PlotText { x: s.x(i), y: s.y(b.rows[i].calpha) + 4.0, text: pdbv.chem.residue_name(b.rows[i].restyp), size: LABEL, color: quiet, align: 0.5 })
         }
     }

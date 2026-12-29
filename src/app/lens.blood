@@ -1,0 +1,86 @@
+/// Which part of a plot is seen.
+namespace pdbv.app
+
+/// Both axes count from 0 to 1. The part that is seen starts at `x` and `y` and is 1 / `k` wide.
+@derive(Copy)
+pub struct Lens { pub x: f32 = 0.0, pub y: f32 = 0.0, pub k: f32 = 1.0 }
+
+/// The strongest zoom of a plot.
+const CLOSEST: f32 = 40.0
+
+priv fn Lens.inside(l: Lens, x: f32, y: f32) -> Lens {
+    let most = 1.0 - 1.0 / l.k
+    Lens { x: std.f32.clamp(x, 0.0, most), y: std.f32.clamp(y, 0.0, most), k: l.k }
+}
+
+/// Zooms by `factor`. What is at `x` and `y`, parts of what is seen, stays where it is.
+pub fn Lens.zoom(l: Lens, x: f32, y: f32, factor: f32, closest: f32) -> Lens {
+    let k = std.f32.clamp(l.k * factor, 1.0, std.f32.max(closest, 1.0))
+    let px = std.f32.clamp(x, 0.0, 1.0)
+    let py = std.f32.clamp(y, 0.0, 1.0)
+    Lens { k, ..l }.inside(l.x + px / l.k - px / k, l.y + py / l.k - py / k)
+}
+
+/// Moves what is seen along with a pointer that moves by these parts of the plot.
+pub fn Lens.drag(l: Lens, dx: f32, dy: f32) -> Lens { l.inside(l.x - dx / l.k, l.y - dy / l.k) }
+
+/// An angle in degrees to its place in a square plot from -180 to 180, and back.
+pub fn Lens.put_x(l: Lens, a: f32) -> f32 { (((a + 180.0) / 360.0 - l.x) * l.k) * 360.0 - 180.0 }
+pub fn Lens.put_y(l: Lens, a: f32) -> f32 { (((a + 180.0) / 360.0 - l.y) * l.k) * 360.0 - 180.0 }
+pub fn Lens.angle_x(l: Lens, p: f32) -> f32 { ((p + 180.0) / 360.0 / l.k + l.x) * 360.0 - 180.0 }
+pub fn Lens.angle_y(l: Lens, p: f32) -> f32 { ((p + 180.0) / 360.0 / l.k + l.y) * 360.0 - 180.0 }
+
+/// A rectangle of a plot: left, bottom, right, top.
+@derive(Copy)
+pub struct Bounds { pub l: f32, pub b: f32, pub r: f32, pub t: f32 }
+
+const SQUARE: Bounds = Bounds { l: -180.0, b: -180.0, r: 180.0, t: 180.0 }
+
+pub fn Bounds.has(s: Bounds, x: f32, y: f32) -> bool { x >= s.l && x <= s.r && y >= s.b && y <= s.t }
+
+/// The part of a line that is inside, or nothing.
+pub fn Bounds.clip(s: Bounds, x1: f32, y1: f32, x2: f32, y2: f32) -> Option<(f32, f32, f32, f32)> {
+    let dx = x2 - x1
+    let dy = y2 - y1
+    let from: f32 = 0.0
+    let to: f32 = 1.0
+    for e in [(-dx, x1 - s.l), (dx, s.r - x1), (-dy, y1 - s.b), (dy, s.t - y1)] {
+        if e.0 == 0.0 {
+            if e.1 < 0.0 { return .None }
+        } else if e.0 < 0.0 { from = std.f32.max(from, e.1 / e.0) } else { to = std.f32.min(to, e.1 / e.0) }
+    }
+    if from > to { return .None }
+    .Some((x1 + dx * from, y1 + dy * from, x1 + dx * to, y1 + dy * to))
+}
+
+pub fn View.lens(v: View, plot: Plot) -> Lens {
+    match plot { .Rama => v.rama.lens, .Chi => v.chi.lens, .Bfact => v.bfact.lens }
+}
+
+pub fn View.set_lens(mut v: View, plot: Plot, l: Lens) {
+    match plot { .Rama => v.rama.lens = l, .Chi => v.chi.lens = l, .Bfact => v.bfact.lens = l }
+}
+
+/// Zooms a plot by one notch of the wheel around a window pixel.
+pub fn View.zoom_plot(mut v: View, plot: Plot, p: Picture, x: f32, y: f32, area: pdbv.gfx.Rect, closer: bool) {
+    // The B-factor plot shows at least eight residues.
+    let closest = if plot == .Bfact { std.f32.min(v.bfact.rows.len().to_f32() / 8.0, 400.0) } else { CLOSEST }
+    let (fx, fy) = p.part(x, y, area)
+    let l = v.lens(plot).zoom(fx, fy, if closer { 1.25 } else { 0.8 }, closest)
+    v.set_lens(plot, l)
+}
+
+/// Moves a zoomed plot by window pixels.
+pub fn View.drag_plot(mut v: View, plot: Plot, p: Picture, dx: f32, dy: f32, area: pdbv.gfx.Rect) {
+    let (x0, y0) = p.part(0.0, 0.0, area)
+    let (x1, y1) = p.part(dx, dy, area)
+    let l = v.lens(plot).drag(x1 - x0, y1 - y0)
+    v.set_lens(plot, l)
+}
+
+/// Where a window pixel is in the plot's frame, as parts of its width and height.
+pub fn Picture.part(p: Picture, x: f32, y: f32, area: pdbv.gfx.Rect) -> (f32, f32) {
+    let low = area.to_pixels(p.matrix.apply(pdbv.chem.v3(p.bounds.l, p.bounds.b, 0.0)))
+    let high = area.to_pixels(p.matrix.apply(pdbv.chem.v3(p.bounds.r, p.bounds.t, 0.0)))
+    ((x - low.x) / std.f32.max(high.x - low.x, 1.0), (y - low.y) / std.f32.max(high.y - low.y, 1.0))
+}

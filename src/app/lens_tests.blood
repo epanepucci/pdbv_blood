@@ -1,0 +1,42 @@
+namespace pdbv.app
+
+test "a plot zooms around the pointer and stays inside" {
+    let l = Lens {}
+    let z = l.zoom(0.25, 0.75, 4.0, 40.0)
+    // The place under the pointer hasn't moved.
+    assert z.k == 4.0 && (z.x + 0.25 / 4.0 - 0.25).abs() < 0.0001 && (z.y + 0.75 / 4.0 - 0.75).abs() < 0.0001
+    let e = z.drag(9.0, -9.0)
+    assert e.x == 0.0 && e.y == 0.75
+    let back = z.zoom(0.5, 0.5, 0.01, 40.0)
+    assert back.k == 1.0 && back.x == 0.0 && back.y == 0.0
+    assert z.zoom(0.5, 0.5, 100.0, 40.0).k == 40.0
+    assert (z.angle_x(z.put_x(-63.0)) + 63.0).abs() < 0.01 && (z.angle_y(z.put_y(120.0)) - 120.0).abs() < 0.01
+}
+
+test "lines are cut at the frame" {
+    let b = Bounds { l: 0.0, b: 0.0, r: 10.0, t: 10.0 }
+    assert b.clip(-5.0, 5.0, 15.0, 5.0) == .Some((0.0, 5.0, 10.0, 5.0))
+    assert b.clip(2.0, 2.0, 3.0, 4.0) == .Some((2.0, 2.0, 3.0, 4.0))
+    assert b.clip(-5.0, 11.0, 15.0, 11.0) is .None && b.clip(-3.0, 1.0, 1.0, -3.0) is .None
+}
+
+test "a residue picked from a plot fills the window with 10 A around it" {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str("ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00\nATOM      2  CA  ALA A   1       2.000   0.000   0.000  1.00 10.00\nATOM      3  CA  GLY A   2      40.000   0.000   0.000  1.00 20.00\n"))
+    let v = View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    let start = v.scale()
+    v.drag_turn(30.0, 20.0)
+    v.drag_shift(9.0, 9.0)
+    v.pick_from_plot(1, false)
+    assert v.picks[0] == 1 && v.center.dist(pdbv.chem.v3(1.0, 0.0, 0.0)) < 0.001
+    // The residue reaches 1 A from its middle, so 11 A are at the edge.
+    let c = v.matrix(0.0).apply(v.center)
+    assert c.x.abs() < 0.001 && c.y.abs() < 0.001
+    assert (v.scale() * 11.0 - EDGE).abs() < 0.01
+    v.act(.ResetCenter)
+    assert (v.scale() - start).abs() < 0.001 && v.center.dist(v.home) < 0.001
+    // Picking in the molecule doesn't move it.
+    v.pick(2)
+    assert v.center.dist(v.home) < 0.001
+}

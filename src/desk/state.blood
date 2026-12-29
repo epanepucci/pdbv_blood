@@ -13,8 +13,13 @@ pub enum Msg {
     Leave
     /// How far the wheel turned, with Shift or with Ctrl.
     Wheel(f32, bool, bool)
-    /// A click on an open plot.
-    PlotClick(u64, ui.Button, f32, f32)
+    /// A right click on an open plot, or its button.
+    PlotMenu(u64, f32, f32)
+    /// The left button and the wheel over an open plot, in points from its top left.
+    PlotDown(u64, f32, f32)
+    PlotMove(f32, f32)
+    PlotUp
+    PlotWheel(u64, f32, f32, bool)
     /// Moves the sequence by some residues.
     Slide(i64)
     Residue(u64)
@@ -50,9 +55,17 @@ pub struct Band { pub image: ui.ImageId, pub h: f32 }
 @derive(Copy)
 struct Held { button: ui.Button, x: f32, y: f32, moved: bool }
 
-/// A move of the centre that takes a moment.
+/// A move of the centre and a zoom that take a moment.
 @derive(Copy)
-struct Glide { from: pdbv.chem.V3, from_shift: pdbv.chem.V3, to: pdbv.chem.V3, to_shift: pdbv.chem.V3, start: u64 }
+struct Glide {
+    from: pdbv.chem.V3, from_shift: pdbv.chem.V3, from_scale: f32
+    to: pdbv.chem.V3, to_shift: pdbv.chem.V3, to_scale: f32
+    start: u64
+}
+
+/// The left button held on an open plot.
+@derive(Copy)
+struct Grab { dock: u64, x: f32, y: f32, moved: bool }
 
 /// Work that needs files, done after the messages.
 pub enum Task { Act(pdbv.app.Action), List(str), Open(str), Fetch(str) }
@@ -69,6 +82,7 @@ pub struct State {
     /// Images of plots that were closed, to be released.
     pub closed: Vec<ui.ImageId> = []
     held: Option<Held> = .None
+    pub grab: Option<Grab> = .None
     /// The atom under the pointer, and where the pointer is.
     pub hover: Option<u64> = .None
     pub x: f32 = 0.0
@@ -127,14 +141,19 @@ pub fn State.tell(mut s: State) {
     s.view.bell = false
 }
 
-/// Turns a jump of the centre since `center` and `shift` into a glide.
-priv fn State.glide_from(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3) {
+/// Turns a jump of the centre and the zoom since these into a glide.
+priv fn State.glide_from(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3, scale: f32) {
     let to = s.view.center
     let to_shift = s.view.shift
-    if center.dist(to) < 0.001 && shift.dist(to_shift) < 0.001 { return }
-    s.glide = .Some(Glide { from: center, from_shift: shift, to, to_shift, start: std.perf.now_ns() })
+    let to_scale = s.view.scale()
+    let zooms = (to_scale / scale - 1.0).abs() > 0.0001
+    if center.dist(to) < 0.001 && shift.dist(to_shift) < 0.001 && !zooms { return }
+    // This zoom takes the place of what the wheel still had to do.
+    if zooms { s.zoom_left = 0.0 }
+    s.glide = .Some(Glide { from: center, from_shift: shift, from_scale: scale, to, to_shift, to_scale, start: std.perf.now_ns() })
     s.view.center = center
     s.view.shift = shift
+    s.view.set_scale(scale)
 }
 
 /// Ends a glide at its goal, so that what comes next starts from there.
@@ -142,6 +161,7 @@ pub fn State.settle(mut s: State) {
     if s.glide is .Some(g) {
         s.view.center = g.to
         s.view.shift = g.to_shift
+        s.view.set_scale(g.to_scale)
         s.glide = .None
     }
 }
@@ -162,6 +182,7 @@ pub fn State.tick(mut s: State, now: u64) -> bool {
             let eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
             s.view.center = between(g.from, g.to, eased)
             s.view.shift = between(g.from_shift, g.to_shift, eased)
+            s.view.set_scale(g.from_scale * std.f32.pow(g.to_scale / g.from_scale, eased))
         }
         s.stale = true
     }
@@ -185,12 +206,24 @@ priv fn State.slide_to(mut s: State, first: i64) {
     s.first = std.num.max(std.num.min(first, last), 1).to_u64()
 }
 
-priv fn State.pick(mut s: State, atom: u64, monitor: bool) {
+priv fn State.pick(mut s: State, atom: u64) {
+    s.settle()
+    s.view.pick(atom)
+    s.picked()
+}
+
+/// Picks from a plot, which also moves the molecule.
+priv fn State.pick_from_plot(mut s: State, atom: u64, monitor: bool) {
     s.settle()
     let center = s.view.center
     let shift = s.view.shift
+    let scale = s.view.scale()
     s.view.pick_from_plot(atom, monitor)
-    s.glide_from(center, shift)
+    s.glide_from(center, shift, scale)
+    s.picked()
+}
+
+priv fn State.picked(mut s: State) {
     s.follow()
     s.tell()
     s.stale = true
@@ -232,8 +265,9 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
             s.settle()
             let center = s.view.center
             let shift = s.view.shift
+            let scale = s.view.scale()
             s.view.act(action)
-            s.glide_from(center, shift)
+            s.glide_from(center, shift, scale)
             if action == .EditText && s.view.editing {
                 s.view.message = "The text follows the pointer. Click to leave it there."
             }
@@ -351,15 +385,23 @@ priv fn State.release(mut s: State) {
     if d.moved { return }
     let hit = s.atom_at(d.x, d.y)
     match d.button {
-        .Left => if hit is .Some(atom) { s.pick(atom, false) },
+        .Left => if hit is .Some(atom) { s.pick(atom) },
         .Right => {
-            if hit is .Some(atom) && (s.view.picked == 0 || s.view.picks[0] != atom) { s.pick(atom, false) }
+            if hit is .Some(atom) && (s.view.picked == 0 || s.view.picks[0] != atom) { s.pick(atom) }
             let title = if hit is .Some(atom) { describe(s.view, atom) } else { s.view.file.clone() }
             let items = stage_menu(s, hit is .Some(_))
             s.menu = .Some(Menu { x: s.left + d.x, y: s.top + d.y, title, items })
         }
         .Middle => (),
     }
+}
+
+/// An open plot: which one, its picture in points, where that is in its image, and the image's height.
+priv fn State.plot_at(s: State, i: u64) -> (pdbv.app.Plot, pdbv.app.Picture, pdbv.gfx.Rect, f32) {
+    let plot = s.docks[i].plot
+    let w = s.docks[i].w
+    let h = s.docks[i].h
+    (plot, picture(s.view, plot, pdbv.app.Sheet { w, h, background: 0 }), plot_area(plot, w.to_i32(), h.to_i32()), h)
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -404,28 +446,38 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             } else if ctrl && s.view.wheel_level(dy < 0.0) {
                 s.tell()
             } else {
+                // The wheel takes over from a glide.
+                s.settle()
                 s.zoom_left += if dy < 0.0 { 0.0953 } else { -0.0953 }
             }
             s.stale = true
         }
-        .PlotClick(i, button, x, y) => if i < s.docks.len() {
+        .PlotMenu(i, x, y) => if i < s.docks.len() {
             let plot = s.docks[i].plot
-            if button == .Right {
-                let items = pdbv.app.plot_menu(s.view, plot)
-                // The dock has a button for this.
-                items.retain { i => i.label != "Dismiss" }
-                s.menu = .Some(Menu { x, y, title: plot_title(plot), items })
-            } else {
-                let w = s.docks[i].w
-                let h = s.docks[i].h
-                let hit = picture(s.view, plot, pdbv.app.Sheet { w, h, background: 0 }).atom_at(x, h - y, plot_area(plot, w.to_i32(), h.to_i32()))
-                let monitor = match plot {
-                    .Rama => s.view.rama.monitor,
-                    .Chi => s.view.chi.monitor,
-                    .Bfact => false,
-                }
-                if hit is .Some(atom) { s.pick(atom, monitor) }
-            }
+            let items = pdbv.app.plot_menu(s.view, plot)
+            // The dock has a button for this.
+            items.retain { i => i.label != "Dismiss" }
+            s.menu = .Some(Menu { x, y, title: plot_title(plot), items })
+        }
+        .PlotDown(i, x, y) => s.grab = .Some(Grab { dock: i, x, y, moved: false })
+        .PlotMove(x, y) => if s.grab is .Some(g) && g.dock < s.docks.len() {
+            if !g.moved && (x - g.x).abs() < 4.0 && (y - g.y).abs() < 4.0 { return cmds }
+            let (plot, p, area, _) = s.plot_at(g.dock)
+            s.view.drag_plot(plot, p, x - g.x, g.y - y, area)
+            s.grab = .Some(Grab { x, y, moved: true, ..g })
+            s.plots_stale = true
+        }
+        .PlotUp => if s.grab is .Some(g) {
+            s.grab = .None
+            if g.moved || g.dock >= s.docks.len() { return cmds }
+            let (plot, p, area, h) = s.plot_at(g.dock)
+            let monitor = match plot { .Rama => s.view.rama.monitor, .Chi => s.view.chi.monitor, .Bfact => false }
+            if p.atom_at(g.x, h - g.y, area) is .Some(atom) { s.pick_from_plot(atom, monitor) }
+        }
+        .PlotWheel(i, x, y, closer) => if i < s.docks.len() {
+            let (plot, p, area, h) = s.plot_at(i)
+            s.view.zoom_plot(plot, p, x, h - y, area, closer)
+            s.plots_stale = true
         }
         .Slide(by) => s.slide_to(s.first.to_i64() + by)
         .Residue(r) => {
@@ -433,7 +485,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let (from, to) = s.view.model.span(r)
             if from < to {
                 let atom = s.view.model.find(r, pdbv.chem.ATOM_CA) ?? from
-                s.pick(atom, false)
+                s.pick(atom)
                 s.act(.Center, mut cmds)
             }
         }
