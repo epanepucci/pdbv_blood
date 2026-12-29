@@ -69,6 +69,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 
 The regions come from the [Top8000 reference data](https://github.com/rlabduke/reference_data) of the Richardson Lab at Duke University (CC BY 4.0), with MolProbity's limits. The validation reports of the Protein Data Bank use the same. There are six classes of residue with regions of their own: glycine, isoleucine and valine, residues before a proline, trans and cis prolines, and all others.
 
+- It opens with all residues. "Clear" in its menu leaves only those you pick next.
 - The line above the plot counts the favored, allowed and outlier residues of the whole structure. Each one is judged by its own class.
 - Outliers are red dots, glycines cyan dots and the rest yellow crosses. Click one to select it; the text below the plot gives its angles and verdict.
 - With all classes in one plot, the regions behind are the general ones, so a glycine may lie outside them and still be favored. "Residues" in the plot's menu shows one class with its own regions.

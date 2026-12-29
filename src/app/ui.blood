@@ -692,7 +692,11 @@ priv fn App.perform(mut a: App, action: Action) needs { pdbv.win.C, pdbv.net.Cur
             a.sketch = .Some(Sketch { figure: kind, filled, drawing: false })
             a.view.message = "Press & Hold LEFTMOUSE to pick FIRST point"
         }
-        .TogglePlot(p) => a.toggle_plot(p),
+        .TogglePlot(p) => {
+            // It opens with every residue, also after "Clear".
+            if p == .Rama && !a.open_plots().contains(.Rama) { a.view.act(.ShowAll(.Rama, true)) }
+            a.toggle_plot(p)
+        }
         .Toggle(object) => if a.view.lacks_map(object) { a.view.ask_map(object, mut a.net) } else { a.view.act(action) },
         .DumpSphere => std.sys.Stdio.write_out(a.view.sphere_records())?,
         .DumpRange => a.view.dump_range(),

@@ -37,7 +37,7 @@ pub fn all_rama(m: pdbv.chem.Model) -> Vec<Rama> {
         let psi = m.dihedral(n, ca, c, n1)
         let verdict: Verdict = .Outlier
         for g in grids { if g.class == class { verdict = g.verdict(phi, psi) } }
-        out.push(Rama { pick: ca, resnum: r, show: false, phi, psi, class, verdict })
+        out.push(Rama { pick: ca, resnum: r, show: true, phi, psi, class, verdict })
     }
     out
 }

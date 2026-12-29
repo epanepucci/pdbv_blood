@@ -79,3 +79,21 @@ test "a plot opens and closes, and its image is given back" {
     let _ = on(mut s, .Do(.TogglePlot(.Chi)), ui.Cmds.new<Msg>())
     assert s.docks.len() == 0 && s.closed.len() == 1
 }
+
+test "the Ramachandran plot opens with all residues" {
+    let m = pdbv.chem.Model.new()
+    let text = std.text.Builder.new()
+    for r in 1..5 {
+        let at = r.to_f32() * 3.0
+        text.push_str("ATOM   ${pdbv.plots.fixed(at, 4, 0)}  N   ALA A   $r    ${pdbv.plots.fixed(at, 8, 3)}   0.000   0.000  1.00 10.00\n")
+        text.push_str("ATOM   ${pdbv.plots.fixed(at, 4, 0)}  CA  ALA A   $r    ${pdbv.plots.fixed(at + 1.0, 8, 3)}   1.000   0.500  1.00 10.00\n")
+        text.push_str("ATOM   ${pdbv.plots.fixed(at, 4, 0)}  C   ALA A   $r    ${pdbv.plots.fixed(at + 2.0, 8, 3)}   0.000   1.000  1.00 10.00\n")
+    }
+    m.add_pdb(std.bytes.of_str(text.finish()))
+    let s = State.new(pdbv.app.View.new(move m, "a.pdb"))
+    assert s.view.rama.rows.len() == 2
+    let _ = on(mut s, .Do(.ShowAll(.Rama, false)), ui.Cmds.new<Msg>())
+    assert !s.view.rama.rows[0].show
+    let _ = on(mut s, .Do(.TogglePlot(.Rama)), ui.Cmds.new<Msg>())
+    assert s.has_plot(.Rama) && s.view.rama.rows[0].show && s.view.rama.rows[1].show
+}

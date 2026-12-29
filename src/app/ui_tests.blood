@@ -34,9 +34,10 @@ test "options" {
 test "plots hold what the view shows, and can be picked" {
     let v = sample(5)
     let area = pdbv.gfx.square_in(480, 480)
+    assert rama_picture(v).picks.len() == 3
+    v.act(.ShowAll(.Rama, false))
     assert rama_picture(v).picks.len() == 0
     v.act(.ShowAll(.Rama, true))
-    assert rama_picture(v).picks.len() == 3
     let general: u64 = 0
     for r in v.rama.rows { if r.class == .General { general += 1 } }
     v.act(.RamaOnly(.Some(.General)))
