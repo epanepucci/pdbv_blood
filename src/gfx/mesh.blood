@@ -56,6 +56,14 @@ priv fn Mesh.extend(mut m: Mesh, lines: bool, count: u64) {
     m.runs.push(Run { first: m.verts.len(), count, lines, width: m.width, style: m.style })
 }
 
+/// Keeps only the first `n` vertices.
+pub fn Mesh.cut(mut m: Mesh, n: u64) {
+    m.verts.truncate(n)
+    m.runs.retain { r => r.first < n }
+    let k = m.runs.len()
+    if k > 0 { m.runs[k - 1].count = n - m.runs[k - 1].first }
+}
+
 priv fn vert(p: pdbv.chem.V3, rgb: u32) -> Vert {
     Vert { x: p.x, y: p.y, z: p.z, color: rgb | 0xff000000, normal: 0 }
 }

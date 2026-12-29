@@ -49,15 +49,13 @@ test "going to a residue selects its C-alpha and glides there" {
     assert s.view.center.dist(s.view.at(2)) < 0.01
 }
 
-test "a protein starts as ribbons, and other models as before" {
+test "a protein starts as its trace, and other models as atoms" {
     let s = sample()
-    start_with_ribbons(mut s.view)
-    assert s.view.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible && !s.view.objects[pdbv.app.OBJ_SUPPORT.to_u64()].visible
+    assert !s.view.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible && s.view.objects[pdbv.app.OBJ_SUPPORT.to_u64()].visible
     let m = pdbv.chem.Model.new()
     m.add_pdb(std.bytes.of_str("HETATM    1  O   HOH A   1       0.000   0.000   0.000  1.00 10.00\n"))
     let v = pdbv.app.View.new(move m, "w.pdb")
     v.start(true, true, true)
-    start_with_ribbons(mut v)
     assert !v.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible && v.objects[pdbv.app.OBJ_ZONE.to_u64()].visible && v.message == ""
 }
 

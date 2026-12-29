@@ -156,7 +156,7 @@ pub fn residue_kind(name: str) -> u32 {
         if RESIDUE_NAMES[i] == name { return i.to_u32() + 1 }
     }
     match name {
-        "H2O" | "HOH" | "WTR" => RES_H2O,
+        "H2O" | "HOH" | "DOD" | "WTR" => RES_H2O,
         _ => UNKNOWN,
     }
 }

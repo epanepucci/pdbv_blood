@@ -86,12 +86,22 @@ test "bonds split where the colours change" {
     assert s.mesh.runs.len() == 1
 }
 
-test "unbonded hetero atoms become crosses" {
+test "unbonded hetero atoms become crosses, and waters spheres or crosses" {
     let m = sample()
     let s = Shape.new()
     s.zone(m, 7, 8, false)
-    assert s.mesh.verts.len() == 12
-    assert s.picks.len() == 2
+    // One is a water.
+    assert s.mesh.verts.len() == 6 && s.picks.len() == 2
+    s.draw_waters(true)
+    assert s.mesh.verts.len() == 12 && s.mesh.runs.len() == 1
+    s.draw_waters(false)
+    assert s.mesh.verts.len() == 6 + 3 * 128 && s.mesh.runs.len() == 2 && s.mesh.runs[0].count == 6
+    for i in 6..s.mesh.verts.len() {
+        let p = s.mesh.verts[i]
+        assert near(v3(p.x, p.y, p.z).dist(m.atoms[8].at), WATER_RADIUS, 0.001) && p.normal != 0
+    }
+    s.draw_waters(true)
+    assert s.mesh.verts.len() == 12 && s.mesh.runs.len() == 1 && s.mesh.runs[0].count == 12
 }
 
 test "the trace breaks at gaps" {

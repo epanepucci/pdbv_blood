@@ -69,6 +69,7 @@ pub fn commands(s: State) -> Vec<Choice> {
         if v.custom[i - 10].len() > 0 { out.push(switch("Show: object $i", "", v.objects[i].visible, .Toggle(i.to_u32()))) }
     }
     out.push(switch("Show: text", "F8", v.show_text, .ToggleText))
+    out.push(switch("Water as crosses", "", v.water_crosses, .ToggleWaters))
     out.push(switch("Depth cue", "F9", v.depth_cue, .ToggleDepth))
     out.push(switch("Stereo", "F12", v.stereo, .ToggleStereo))
     out.push(command("Stereo: wider separation", "Ctrl ↑", .StereoGap(0.25)))

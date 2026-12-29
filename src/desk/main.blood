@@ -40,21 +40,11 @@ priv fn parse(args: [str]) -> Args {
     a
 }
 
-/// Shows ribbons in place of the trace, if there is a protein.
-priv fn start_with_ribbons(mut v: pdbv.app.View) {
-    let trace = pdbv.app.OBJ_SUPPORT.to_u64()
-    let ribbon = pdbv.app.OBJ_RIBBON.to_u64()
-    if v.objects[trace].shape.mesh.verts.len() == 0 { return }
-    v.act(.Toggle(pdbv.app.OBJ_RIBBON))
-    v.objects[trace].visible = !v.objects[ribbon].visible
-}
-
 /// Reads a file into a new view, or says why not.
 priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } {
     match pdbv.app.read_view(path) {
         .Err(why) => .Err(why),
         .Ok(view) => {
-            start_with_ribbons(mut view)
             view.show_text = true
             .Ok(move view)
         }

@@ -66,6 +66,8 @@ pub enum Action {
     MapRadius(f32)
     ToggleText
     ToggleDepth
+    /// Draws waters as crosses, or as spheres again.
+    ToggleWaters
     ToggleHelp
     FullScreen
     ToggleStereo

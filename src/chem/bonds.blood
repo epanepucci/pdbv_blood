@@ -13,9 +13,57 @@ pub struct Shape {
     pub mesh: pdbv.gfx.Mesh
     /// Atoms that can be picked while the shape is visible.
     pub picks: Vec<u64>
+    waters: Vec<Water>
+    /// How many vertices of the mesh come before those of the waters.
+    dry: Option<u64>
 }
 
-pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [] } }
+@derive(Copy)
+struct Water { at: V3, color: u32, bonded: bool }
+
+const WATER_RADIUS: f32 = 0.3
+
+pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [], waters: [], dry: .None } }
+
+/// Draws the waters as spheres, or as crosses if they bond to nothing. This comes after everything
+/// else, and can be done again to change them.
+pub fn Shape.draw_waters(mut s: Shape, crosses: bool) {
+    if s.dry is .Some(n) { s.mesh.cut(n) }
+    s.dry = .Some(s.mesh.verts.len())
+    if s.waters.len() == 0 { return }
+    s.mesh.pen(0, 0)
+    let ball = if crosses { [] } else { unit_ball() }
+    for i in 0..s.waters.len() {
+        let w = s.waters[i]
+        if !crosses {
+            for n in ball { s.mesh.solid(w.at.add(n.times(WATER_RADIUS)), n, rgb(w.color)) }
+        } else if !w.bonded {
+            draw_cross(mut s, w.at, w.color)
+        }
+    }
+}
+
+/// The corners of the 128 triangles of a sphere of radius 1: an octahedron, split twice.
+priv fn unit_ball() -> Vec<V3> {
+    let out: Vec<V3> = []
+    for x in [-1.0f32, 1.0] { for y in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] {
+        for p in [v3(x, 0.0, 0.0), v3(0.0, y, 0.0), v3(0.0, 0.0, z)] { out.push(p) }
+    } } }
+    for _ in 0..2 {
+        let finer: Vec<V3> = []
+        for t in 0..out.len() / 3 {
+            let a = out[3 * t]
+            let b = out[3 * t + 1]
+            let c = out[3 * t + 2]
+            let ab = a.add(b).unit()
+            let bc = b.add(c).unit()
+            let ca = c.add(a).unit()
+            for p in [a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca] { finer.push(p) }
+        }
+        out = finer
+    }
+    out
+}
 
 /// A line between two atoms. When their colours differ, each gets the half next to it.
 priv fn draw_bond(mut s: Shape, a: V3, ca: u32, b: V3, cb: u32) {
@@ -67,6 +115,7 @@ pub fn Shape.backbone(mut s: Shape, m: Model, from: u64, to: u64) {
 }
 
 /// Every atom that `keep` accepts in `from..=to`, with crosses for the ones that bond to nothing.
+/// `draw_waters` does the waters.
 priv fn draw_atoms(mut s: Shape, m: Model, from: u64, to: u64, by_residue: bool, keep: (u64) -> bool) {
     let end = std.num.min(to + 1, m.len())
     if from >= end { return }
@@ -85,7 +134,9 @@ priv fn draw_atoms(mut s: Shape, m: Model, from: u64, to: u64, by_residue: bool,
             bonded[i - from] = true
             bonded[j - from] = true
         }
-        if !bonded[i - from] && (m.atoms[i].het || is_generic(m.atoms[i].kind)) {
+        if m.atoms[i].restyp == RES_H2O {
+            s.waters.push(Water { at: a, color: ca, bonded: bonded[i - from] })
+        } else if !bonded[i - from] && (m.atoms[i].het || is_generic(m.atoms[i].kind)) {
             draw_cross(mut s, a, ca)
         }
     }
@@ -123,7 +174,9 @@ pub fn Shape.residues(mut s: Shape, m: Model, list: [u64], side_chains: bool) {
                     alone = false
                 }
             }
-            if alone && to - from == 1 { draw_cross(mut s, a, atom_color(ka)) }
+            if m.atoms[i].restyp == RES_H2O {
+                s.waters.push(Water { at: a, color: atom_color(ka), bonded: !alone })
+            } else if alone && to - from == 1 { draw_cross(mut s, a, atom_color(ka)) }
         }
     }
 }

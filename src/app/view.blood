@@ -169,6 +169,8 @@ pub struct View {
     pub stereo_gap: f32 = 20.0
     pub stereo_angle: f32 = 5.0
     pub depth_cue: bool = true
+    /// Whether waters are crosses rather than spheres.
+    pub water_crosses: bool = false
     pub background: u32 = 0
     pub width: u32 = 2
     pub help: bool = false
@@ -292,7 +294,9 @@ pub fn View.focus(mut v: View, atom: u64) {
 
 priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
     let i = index.to_u64()
+    let crosses = v.water_crosses
     v.objects[i].shape = shape
+    v.objects[i].shape.draw_waters(crosses)
     v.objects[i].stale = true
 }
 
@@ -688,6 +692,14 @@ pub fn View.act(mut v: View, action: Action) {
         .TextColor(i) => if v.note < v.notes.len() { v.notes[v.note].color = i },
         .ToggleText => v.show_text = !v.show_text,
 
+        .ToggleWaters => {
+            let crosses = !v.water_crosses
+            v.water_crosses = crosses
+            for i in 0..v.objects.len() {
+                v.objects[i].shape.draw_waters(crosses)
+                v.objects[i].stale = true
+            }
+        }
         .ToggleDepth => v.depth_cue = !v.depth_cue,
         .ToggleHelp => v.help = !v.help,
         .ToggleStereo => v.stereo = !v.stereo,

@@ -85,6 +85,7 @@ pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
         item("Load from ${v.file}_pdbv", .Load),
         item("Save Image in pdbv_${v.image}.rgb", .SaveImage),
         check("Depthcue: F9", v.depth_cue, .ToggleDepth),
+        check("Water as crosses", v.water_crosses, .ToggleWaters),
         sub("Miscellaneous", [
             item("Dump Res in Sphere", .DumpSphere),
             item("Dump Range At.1 to At.2", .DumpRange),

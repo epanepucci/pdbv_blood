@@ -181,6 +181,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         v.spacer("s1", .Fill, .Fixed(8.0))
         heading(mut v, "view", "  VIEW", t)
         toggle(mut v, "depth", "Depth cue", v0.depth_cue, t, .Do(.ToggleDepth))
+        toggle(mut v, "waters", "Water as crosses", v0.water_crosses, t, .Do(.ToggleWaters))
         toggle(mut v, "stereo", "Stereo", v0.stereo, t, .Do(.ToggleStereo))
         toggle(mut v, "auto", "Automatic distances", v0.auto_distance, t, .Do(.AutoDistance))
         let slab = v0.far_plane - v0.near_plane

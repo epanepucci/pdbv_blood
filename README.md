@@ -55,9 +55,13 @@ M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map F
 
 ## Ribbons
 
-G shows the protein as ribbons, and the new interface starts with them: flat bands for helices, arrows for strands and a tube for the rest. They can be coloured by structure, chain, position in the chain (rainbow) or B-factor.
+G shows the protein as ribbons: flat bands for helices, arrows for strands and a tube for the rest. They can be coloured by structure, chain, position in the chain (rainbow) or B-factor.
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
+
+## Water
+
+Waters are small red spheres wherever atoms are shown. "Water as crosses", in the side panel of the new window and the menu of the classic one, draws them as crosses, as the original does. Saved work doesn't record this.
 
 ## Hydrogen bonds
 
