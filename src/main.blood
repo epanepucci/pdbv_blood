@@ -48,8 +48,13 @@ priv fn start() -> u8 needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clo
     }
 
     let view = pdbv.app.View.new(move model, options.files[0])
-    view.sphere_radius = options.sphere_radius
-    view.near_radius = options.near_radius
+    view.recall_settings()
+    let before = view.settings_text()
+    let around = view.sphere_radius
+    let near = view.near_radius
+    // These are only for this run.
+    if options.sphere_radius is .Some(r) { view.sphere_radius = r }
+    if options.near_radius is .Some(r) { view.near_radius = r }
     view.background = options.background
     view.help = options.help
     view.start(options.calpha, options.backbone, options.zone)
@@ -70,6 +75,9 @@ priv fn start() -> u8 needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clo
         }
     }
     app.run()?
+    if options.sphere_radius == .Some(app.view.sphere_radius) { app.view.sphere_radius = around }
+    if options.near_radius == .Some(app.view.near_radius) { app.view.near_radius = near }
+    if app.view.keep_settings(before) is .Some(why) { std.sys.Stdio.eprintln("\nWARNING: $why") }
     0
 }
 

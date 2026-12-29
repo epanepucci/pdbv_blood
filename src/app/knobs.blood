@@ -42,6 +42,25 @@ pub fn Knob.range(k: Knob) -> (f32, f32, f32) {
     }
 }
 
+/// The value at the start.
+pub fn Knob.start(k: Knob) -> f32 {
+    let s = pdbv.chem.Style {}
+    match k {
+        .Ball => s.ball,
+        .Line => 2.0,
+        .Label => s.label,
+        .Tube => s.tube,
+        .Helix => s.helix,
+        .Strand => s.strand,
+        .Arrow => s.arrow,
+        .Steps => s.steps.to_f32(),
+        .Fade => s.fade,
+        .Shine => s.shine,
+        .Around => 10.0,
+        .Near => 4.0,
+    }
+}
+
 /// The value of a setting.
 pub fn View.knob(v: View, k: Knob) -> f32 {
     match k {
@@ -111,9 +130,7 @@ pub fn View.plain_style(mut v: View) {
     v.style = pdbv.chem.Style {}
     v.undress()
     v.ribbon_stale = true
-    v.width = 2
-    v.near_radius = 4.0
-    v.set_knob(.Around, 10.0)
+    for k in [Knob.Line, .Near, .Around] { v.set_knob(k, k.start()) }
 }
 
 /// Takes over the settings of another view, which this one replaces.

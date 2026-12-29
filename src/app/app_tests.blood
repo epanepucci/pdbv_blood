@@ -311,3 +311,24 @@ test "spheres change only where they are seen" {
     v.update()
     assert v.objects[OBJ_ZONE.to_u64()].shape.mesh.verts.len() < zone
 }
+
+test "display settings survive as text" {
+    let v = sample(4)
+    assert v.settings_text() == ""
+    v.set_balls(.All)
+    v.set_knob(.Ball, 0.35)
+    v.set_knob(.Line, 5.0)
+    v.set_knob(.Fade, 0.0)
+    let text = v.settings_text()
+    assert text == "spheres-for all\nsphere-size 0.350\nline-width 5.000\ndepth-fading 0.000\n"
+    let w = sample(4)
+    w.use_settings(text)
+    assert w.style.balls == .All && w.settings_text() == text
+    // Nonsense changes nothing, and numbers stay in range.
+    w.use_settings("\nline-width\nline-width x\nline-width nan\ncolour 3\nspheres-for me\nsphere-size 0.35 1\n")
+    assert w.settings_text() == text
+    w.use_settings("line-width 99\n")
+    assert w.width == 10
+    w.act(.PlainStyle)
+    assert w.settings_text() == ""
+}

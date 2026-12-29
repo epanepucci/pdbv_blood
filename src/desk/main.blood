@@ -216,6 +216,8 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
             return 1
         }
     }
+    view.recall_settings()
+    let before = view.settings_text()
     if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
 
     // The window comes first: it cannot open while another OpenGL context is current.
@@ -307,6 +309,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
         }
         if args.spin > 0 && frames.len() >= args.spin { open = false }
     }
+    if s.view.keep_settings(before) is .Some(why) { std.sys.Stdio.eprintln("WARNING: $why") }
     if args.shot != "" && !sh.screenshot(args.shot) { std.sys.Stdio.eprintln("ERROR: cannot save ${args.shot}") }
     if args.spin > 0 && frames.len() > 0 {
         let n = frames.len()

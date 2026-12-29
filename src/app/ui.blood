@@ -27,7 +27,7 @@ struct Sketch { figure: u32, filled: bool, drawing: bool }
 pub struct App {
     screen: pdbv.win.Screen
     canvas: pdbv.win.Canvas
-    view: View
+    pub view: View
     main: u64
     stored: Vec<pdbv.win.Stored>
     mouse_x: i32

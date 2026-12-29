@@ -1,0 +1,57 @@
+/// The display settings between runs: a small text file with a line for each that was changed.
+namespace pdbv.app
+
+priv fn settings_folder() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "."}/.config"
+    "$base/pdbv"
+}
+
+/// The name of a setting in the file.
+priv fn key(name: str) -> str { name.lower().replace(" ", "-") }
+
+/// The settings that are not as at the start, as the file has them.
+pub fn View.settings_text(v: View) -> str {
+    let out = ""
+    let plain = pdbv.chem.Style {}
+    if v.style.balls != plain.balls {
+        for b in BALLS { if b.0 == v.style.balls { out.push("spheres-for ${key(b.1)}\n") } }
+    }
+    for k in KNOBS {
+        let x = v.knob(k)
+        if (x - k.start()).abs() > 0.0001 { out.push("${key(k.name())} ${pdbv.plots.fixed(x, 0, 3)}\n") }
+    }
+    out
+}
+
+/// Sets what a settings file says. Lines that make no sense are left out.
+pub fn View.use_settings(mut v: View, text: str) {
+    for line in text.lines() {
+        let words = std.text.split_whitespace(line)
+        if words.len() != 2 { continue }
+        if words[0] == "spheres-for" {
+            for b in BALLS { if key(b.1) == words[1] { v.set_balls(b.0) } }
+            continue
+        }
+        let x = std.num.parse_f32(words[1]) ?? continue
+        if !(x.abs() < 1000.0) { continue }
+        for k in KNOBS { if key(k.name()) == words[0] { v.set_knob(k, x) } }
+    }
+}
+
+/// Uses the settings of the last run, if there are any.
+pub fn View.recall_settings(mut v: View) needs { std.sys.Env, std.sys.Fs } {
+    let data = std.sys.Fs.read("${settings_folder()}/display") catch { _ => return }
+    v.use_settings(std.text.from_utf8_lossy(data))
+}
+
+/// Keeps the settings for the next run, if they are not `before`. Returns why it can't.
+pub fn View.keep_settings(v: View, before: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let text = v.settings_text()
+    if text == before { return .None }
+    let folder = settings_folder()
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic("$folder/display", std.bytes.of_str(text))?
+    } catch { _ => return .Some("Can't save the display settings in $folder") }
+    .None
+}

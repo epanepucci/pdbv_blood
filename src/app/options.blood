@@ -9,8 +9,8 @@ pub struct Options {
     pub calpha: bool = true
     pub backbone: bool = true
     pub zone: bool = true
-    pub sphere_radius: f32 = 10.0
-    pub near_radius: f32 = 4.0
+    pub sphere_radius: Option<f32> = .None
+    pub near_radius: Option<f32> = .None
     pub center: str = ""
     pub background: u32 = 0
     pub warnings: Vec<str> = []
@@ -72,12 +72,12 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
             "-f" => o.files.push(value),
             "--fetch" => o.fetch.push(pdbv.net.entry_code(value) ?? fail BadUsage { reason: "$value is not a PDB code." }),
             "-a" => o.center = value,
-            "-r" => o.sphere_radius = positive(name, value)?,
+            "-r" => o.sphere_radius = .Some(positive(name, value)?),
             "-n" => {
                 let r = std.num.parse_f32(value) catch { _ => fail BadUsage { reason: "$name needs a number, not $value." } }
                 if r > 5.0 { o.warnings.push("Neighbour radius greater than 5.0 !") }
                 if r <= 0.0 { o.warnings.push("Neighbour radius must be positive, setting to 4.0") }
-                o.near_radius = if r > 0.0 { r } else { 4.0 }
+                o.near_radius = .Some(if r > 0.0 { r } else { 4.0 })
             }
             _ => {
                 let c = std.num.parse_i64(value) ?? -1

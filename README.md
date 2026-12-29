@@ -70,7 +70,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 - How strongly things fade with depth, and how strong the highlights are.
 - How far the sphere around a selection reaches, and how far neighbours are looked for.
 
-The settings stay when another file is opened. "Reset" goes back to the start; saved work doesn't record them.
+The settings stay when another file is opened, and both windows remember them after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Saved work doesn't record them, and `-r` and `-n` only count for one run.
 
 ## Hydrogen bonds
 
