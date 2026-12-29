@@ -13,43 +13,61 @@ pub struct Shape {
     pub mesh: pdbv.gfx.Mesh
     /// Atoms that can be picked while the shape is visible.
     pub picks: Vec<u64>
-    waters: Vec<Water>
-    /// How many vertices of the mesh come before those of the waters.
-    dry: Option<u64>
+    marks: Vec<Mark>
+    /// How many vertices of the mesh come before those of the spheres and crosses.
+    bare: Option<u64>
 }
 
+/// An atom that can be a sphere, with its own radius.
 @derive(Copy)
-struct Water { at: V3, color: u32, bonded: bool }
+struct Mark { at: V3, color: u32, radius: f32, water: bool, single: bool }
 
-const WATER_RADIUS: f32 = 0.3
+pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [], marks: [], bare: .None } }
 
-pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [], waters: [], dry: .None } }
+priv fn Shape.mark(mut s: Shape, a: Atom, color: u32, single: bool) {
+    s.marks.push(Mark { at: a.at, color, radius: atom_radius(a.kind, a.name), water: a.restyp == RES_H2O, single })
+}
 
-/// Draws the waters as spheres, or as crosses if they bond to nothing. This comes after everything
-/// else, and can be done again to change them.
-pub fn Shape.draw_waters(mut s: Shape, crosses: bool) {
-    if s.dry is .Some(n) { s.mesh.cut(n) }
-    s.dry = .Some(s.mesh.verts.len())
-    if s.waters.len() == 0 { return }
+/// Draws the atoms that `style` makes spheres, and crosses for the other single ones. This comes
+/// after everything else, and can be done again to change them.
+pub fn Shape.draw_balls(mut s: Shape, style: Style) {
+    if s.bare is .Some(n) { s.mesh.cut(n) }
+    s.bare = .Some(s.mesh.verts.len())
+    if s.marks.len() == 0 { return }
+    let count: u64 = 0
+    for m in s.marks { if is_ball(m, style.balls) { count += 1 } }
+    // Many spheres are made of fewer triangles, to fit on the graphics card.
+    let ball = unit_ball(if count <= 20000 { 2 } else if count <= 100000 { 1 } else { 0 })
     s.mesh.pen(0, 0)
-    let ball = if crosses { [] } else { unit_ball() }
-    for i in 0..s.waters.len() {
-        let w = s.waters[i]
-        if !crosses {
-            for n in ball { s.mesh.solid(w.at.add(n.times(WATER_RADIUS)), n, rgb(w.color)) }
-        } else if !w.bonded {
-            draw_cross(mut s, w.at, w.color)
+    for i in 0..s.marks.len() {
+        let m = s.marks[i]
+        if is_ball(m, style.balls) {
+            // White would leave no room for light.
+            let color = if m.color == WHITE { grey(200) } else { rgb(m.color) }
+            for n in ball { s.mesh.solid(m.at.add(n.times(m.radius * style.ball)), n, color) }
+        } else if m.single {
+            draw_cross(mut s, m.at, m.color)
         }
     }
 }
 
-/// The corners of the 128 triangles of a sphere of radius 1: an octahedron, split twice.
-priv fn unit_ball() -> Vec<V3> {
+priv fn is_ball(m: Mark, balls: Balls) -> bool {
+    match balls {
+        .Crosses => false,
+        .Water => m.water,
+        .Single => m.water || m.single,
+        .All => true,
+    }
+}
+
+/// The corners of the triangles of a sphere of radius 1: an octahedron, whose 8 are split `splits`
+/// times into 4.
+priv fn unit_ball(splits: u64) -> Vec<V3> {
     let out: Vec<V3> = []
     for x in [-1.0f32, 1.0] { for y in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] {
         for p in [v3(x, 0.0, 0.0), v3(0.0, y, 0.0), v3(0.0, 0.0, z)] { out.push(p) }
     } } }
-    for _ in 0..2 {
+    for _ in 0..splits {
         let finer: Vec<V3> = []
         for t in 0..out.len() / 3 {
             let a = out[3 * t]
@@ -105,6 +123,7 @@ pub fn Shape.backbone(mut s: Shape, m: Model, from: u64, to: u64) {
         let a = m.atoms.get_view(i) ?? break
         if !is_backbone(a.kind) { continue }
         s.picks.push(i)
+        s.mark(a, atom_color(a.kind), false)
         for j in i + 1..std.num.min(i + WINDOW, end) {
             let b = m.atoms.get_view(j) ?? break
             if is_backbone(b.kind) && a.at.dist(b.at) < BACKBONE_BOND {
@@ -114,8 +133,7 @@ pub fn Shape.backbone(mut s: Shape, m: Model, from: u64, to: u64) {
     }
 }
 
-/// Every atom that `keep` accepts in `from..=to`, with crosses for the ones that bond to nothing.
-/// `draw_waters` does the waters.
+/// Every atom that `keep` accepts in `from..=to`. `draw_balls` adds the spheres and crosses.
 priv fn draw_atoms(mut s: Shape, m: Model, from: u64, to: u64, by_residue: bool, keep: (u64) -> bool) {
     let end = std.num.min(to + 1, m.len())
     if from >= end { return }
@@ -134,11 +152,8 @@ priv fn draw_atoms(mut s: Shape, m: Model, from: u64, to: u64, by_residue: bool,
             bonded[i - from] = true
             bonded[j - from] = true
         }
-        if m.atoms[i].restyp == RES_H2O {
-            s.waters.push(Water { at: a, color: ca, bonded: bonded[i - from] })
-        } else if !bonded[i - from] && (m.atoms[i].het || is_generic(m.atoms[i].kind)) {
-            draw_cross(mut s, a, ca)
-        }
+        let shown = m.atoms[i].het || is_generic(m.atoms[i].kind) || m.atoms[i].restyp == RES_H2O
+        s.mark(m.atoms[i], ca, shown && !bonded[i - from])
     }
 }
 
@@ -174,9 +189,7 @@ pub fn Shape.residues(mut s: Shape, m: Model, list: [u64], side_chains: bool) {
                     alone = false
                 }
             }
-            if m.atoms[i].restyp == RES_H2O {
-                s.waters.push(Water { at: a, color: atom_color(ka), bonded: !alone })
-            } else if alone && to - from == 1 { draw_cross(mut s, a, atom_color(ka)) }
+            s.mark(m.atoms[i], atom_color(ka), alone && to - from == 1)
         }
     }
 }

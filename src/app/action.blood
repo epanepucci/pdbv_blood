@@ -66,8 +66,12 @@ pub enum Action {
     MapRadius(f32)
     ToggleText
     ToggleDepth
-    /// Draws waters as crosses, or as spheres again.
-    ToggleWaters
+    /// Which atoms are spheres.
+    Balls(pdbv.chem.Balls)
+    /// Gives a display setting a value.
+    Turn(Knob, f32)
+    /// Goes back to the display settings that the program starts with.
+    PlainStyle
     ToggleHelp
     FullScreen
     ToggleStereo

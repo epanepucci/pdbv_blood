@@ -88,6 +88,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         tool(mut v, "chi", "Chi", s.has_plot(.Chi), true, t, .Do(.TogglePlot(.Chi)))
         tool(mut v, "bfact", "B-factors", s.has_plot(.Bfact), true, t, .Do(.TogglePlot(.Bfact)))
         bar(mut v, "b4", t)
+        tool(mut v, "display", "Display", s.settings, true, t, .Settings)
         tool(mut v, "theme", if s.dark { "Light" } else { "Dark" }, false, true, t, .Theme)
         let find = v.style(ui.Style {
             pad: ui.Insets.xy(12.0, 6.0), radius: 7.0, border_w: 1.0, border: .Some(t.border), bg: .Some(t.bg)
@@ -109,6 +110,17 @@ priv fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme,
             v.rect("thumb", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)) }) })
         }
     }
+}
+
+/// One of a row of choices.
+priv fn choice(mut v: ui.View<Msg>, label: str, on: bool, t: ui.Theme, move msg: Msg) {
+    let style = ui.Style {
+        pad: ui.Insets.xy(6.0, 4.0), radius: 6.0, font: ui.Font { size_pt: 12.0 }
+        color: .Some(if on { t.accent } else { t.muted })
+        bg: .Some(if on { t.accent.with_alpha(0.16) } else { ui.Color.clear() })
+        hover_bg: .Some(t.text.with_alpha(0.09))
+    }
+    v.button_styled(label, label, v.style(style), move msg)
 }
 
 /// A slider with its name and value above it.
@@ -154,17 +166,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         toggle(mut v, "ribbons", "Ribbons", ribbon, t, .Do(.Toggle(pdbv.app.OBJ_RIBBON)))
         if ribbon {
             v.row("coloring", ui.Box { pad: ui.Insets { left: 2.0, bottom: 4.0 } }) { mut v =>
-                for c in COLORINGS {
-                    let on = v0.coloring == c.0
-                    let style = ui.Style {
-                        pad: ui.Insets.xy(6.0, 4.0), radius: 6.0, font: ui.Font { size_pt: 12.0 }
-                        color: .Some(if on { t.accent } else { t.muted })
-                        bg: .Some(if on { t.accent.with_alpha(0.16) } else { ui.Color.clear() })
-                        hover_bg: .Some(t.text.with_alpha(0.09))
-                    }
-                    let label = if c.0 == .Fold { "Fold" } else { c.1 }
-                    v.button_styled(c.1, label, v.style(style), .Do(.Ribbons(c.0)))
-                }
+                for c in COLORINGS { choice(mut v, if c.0 == .Fold { "Fold" } else { c.1 }, v0.coloring == c.0, t, .Do(.Ribbons(c.0))) }
             }
         }
         toggle(mut v, "o7", OBJECTS[6], v0.objects[7].visible, t, .Do(.Toggle(7)))
@@ -181,7 +183,6 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         v.spacer("s1", .Fill, .Fixed(8.0))
         heading(mut v, "view", "  VIEW", t)
         toggle(mut v, "depth", "Depth cue", v0.depth_cue, t, .Do(.ToggleDepth))
-        toggle(mut v, "waters", "Water as crosses", v0.water_crosses, t, .Do(.ToggleWaters))
         toggle(mut v, "stereo", "Stereo", v0.stereo, t, .Do(.ToggleStereo))
         toggle(mut v, "auto", "Automatic distances", v0.auto_distance, t, .Do(.AutoDistance))
         let slab = v0.far_plane - v0.near_plane
@@ -200,6 +201,41 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         } else {
             selection(s, mut v, t, dim)
         }
+    }
+}
+
+/// The display settings, right of the molecule.
+priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let v0: view pdbv.app.View = s.view
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 14.0 } })
+    let dim = small(mut v, t.muted)
+    v.scroll("settings", ui.Box { w: .Fixed(PANEL), h: .Fixed(h), gap: 2.0, style }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+            v.text("title", "Display", ink(mut v, t, 13.0, true))
+            v.space()
+            tool(mut v, "reset", "Reset", false, true, t, .Do(.PlainStyle))
+            tool(mut v, "close", "×", false, true, t, .Settings)
+        }
+        heading(mut v, "atoms", "  SPHERES FOR", t)
+        v.row("balls", ui.Box { pad: ui.Insets { left: 2.0 } }) { mut v =>
+            for b in pdbv.app.BALLS { choice(mut v, b.1, v0.style.balls == b.0, t, .Do(.Balls(b.0))) }
+        }
+        knobs(v0, mut v, [.Ball], t, dim)
+        heading(mut v, "lines", "  LINES AND LABELS", t)
+        knobs(v0, mut v, [.Line, .Label], t, dim)
+        heading(mut v, "ribbons", "  RIBBONS", t)
+        knobs(v0, mut v, [.Tube, .Helix, .Strand, .Arrow, .Steps], t, dim)
+        heading(mut v, "light", "  LIGHT", t)
+        knobs(v0, mut v, [.Fade, .Shine], t, dim)
+        heading(mut v, "distances", "  DISTANCES", t)
+        knobs(v0, mut v, [.Around, .Near], t, dim)
+    }
+}
+
+priv fn knobs(v0: pdbv.app.View, mut v: ui.View<Msg>, list: [pdbv.app.Knob], t: ui.Theme, dim: ui.StyleId) {
+    for k in list {
+        let (least, most, _) = k.range()
+        dial(mut v, k.name(), k.name(), v0.knob_text(k), .Knob(k), (v0.knob(k) - least) / (most - least), t, dim)
     }
 }
 
@@ -469,7 +505,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let w = std.f32.max(v.width(), 400.0)
     let h = std.f32.max(v.height(), 300.0)
     let docked = if s.docks.len() > 0 { DOCK } else { 0.0 }
-    let stage_w = std.f32.max(w - PANEL - docked, 100.0)
+    let side = if s.settings { PANEL } else { 0.0 }
+    let stage_w = std.f32.max(w - PANEL - side - docked, 100.0)
     let stage_h = std.f32.max(h - TOOLBAR - STRIP, 100.0)
     escape(mut v)
     v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods { cmd: true }, .Do(.Quit))
@@ -484,7 +521,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.row("body", ui.Box { h: .Fixed(stage_h) }) { mut v =>
                 panel(s, mut v, t, stage_h)
                 stage(s, mut v, t, stage_w, stage_h)
-                if s.docks.len() > 0 { dock(s, mut v, t, PANEL + stage_w, stage_h) }
+                if s.settings { settings(s, mut v, t, stage_h) }
+                if s.docks.len() > 0 { dock(s, mut v, t, PANEL + stage_w + side, stage_h) }
             }
             strip(s, mut v, t)
         }

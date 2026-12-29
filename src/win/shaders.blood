@@ -9,7 +9,7 @@ priv fn triangle_vertex() -> std.ffi.CStr {
 /// Lights solid surfaces from the upper left; other triangles keep their colour. Solids fade less
 /// with depth than lines do.
 priv fn solid_fragment() -> std.ffi.CStr {
-    c"#version 330 core\nin vec4 fc1; in vec3 facing;\nuniform int u_cue;\nuniform vec3 u_far;\nout vec4 o;\nvoid main() {\n  vec3 c = fc1.rgb;\n  float depth = clamp(gl_FragCoord.z, 0.0, 1.0);\n  if (dot(facing, facing) > 0.01) {\n    vec3 n = normalize(facing);\n    if (n.z < 0.0) n = -n;\n    vec3 light = normalize(vec3(-0.4, 0.6, 0.9));\n    float shine = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), 50.0);\n    c = c * (0.3 + 0.25 * n.z + 0.5 * max(dot(n, light), 0.0)) + 0.22 * shine;\n    depth = 0.85 * smoothstep(0.3, 1.0, depth);\n  }\n  if (u_cue != 0) c = mix(c, u_far, depth);\n  o = vec4(c, 1.0);\n}\n"
+    c"#version 330 core\nin vec4 fc1; in vec3 facing;\nuniform int u_cue;\nuniform vec3 u_far;\nuniform float u_haze;\nuniform float u_shine;\nout vec4 o;\nvoid main() {\n  vec3 c = fc1.rgb;\n  float depth = clamp(gl_FragCoord.z, 0.0, 1.0);\n  if (dot(facing, facing) > 0.01) {\n    vec3 n = normalize(facing);\n    if (n.z < 0.0) n = -n;\n    vec3 light = normalize(vec3(-0.4, 0.6, 0.9));\n    float shine = pow(max(dot(n, normalize(light + vec3(0.0, 0.0, 1.0))), 0.0), 50.0);\n    c = c * (0.3 + 0.25 * n.z + 0.5 * max(dot(n, light), 0.0)) + 0.44 * u_shine * shine;\n    depth = 0.85 * smoothstep(0.3, 1.0, depth);\n  }\n  if (u_cue != 0) c = mix(c, u_far, depth * u_haze);\n  o = vec4(c, 1.0);\n}\n"
 }
 
 /// Places the ends of a line.
@@ -24,7 +24,7 @@ priv fn line_geometry() -> std.ffi.CStr {
 
 /// Applies the line style and fades towards the background with depth.
 priv fn color_fragment() -> std.ffi.CStr {
-    c"#version 330 core\nin vec4 fc1; noperspective in float fdist;\nuniform int u_stipple;\nuniform int u_cue;\nuniform vec3 u_far;\nout vec4 o;\nvoid main() {\n  if (u_stipple != 0xFFFF) {\n    int bit = int(floor(fdist)) & 15;\n    if (((u_stipple >> bit) & 1) == 0) discard;\n  }\n  vec3 c = fc1.rgb;\n  if (u_cue != 0) c = mix(fc1.rgb, u_far, clamp(gl_FragCoord.z, 0.0, 1.0));\n  o = vec4(c, 1.0);\n}\n"
+    c"#version 330 core\nin vec4 fc1; noperspective in float fdist;\nuniform int u_stipple;\nuniform int u_cue;\nuniform vec3 u_far;\nuniform float u_haze;\nout vec4 o;\nvoid main() {\n  if (u_stipple != 0xFFFF) {\n    int bit = int(floor(fdist)) & 15;\n    if (((u_stipple >> bit) & 1) == 0) discard;\n  }\n  vec3 c = fc1.rgb;\n  if (u_cue != 0) c = mix(fc1.rgb, u_far, clamp(gl_FragCoord.z, 0.0, 1.0) * u_haze);\n  o = vec4(c, 1.0);\n}\n"
 }
 
 /// Places the corners of a letter.

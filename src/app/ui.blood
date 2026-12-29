@@ -123,8 +123,7 @@ priv fn App.switch_to(mut a: App, path: str) needs { pdbv.win.C, std.Unsafe, std
         .Err(why) => a.fail(why),
         .Ok(view) => {
             view.background = a.view.background
-            view.sphere_radius = a.view.sphere_radius
-            view.near_radius = a.view.near_radius
+            view.dress_like(a.view)
             view.width = a.view.width
             view.message = "Opened $path"
             a.view = move view
@@ -191,7 +190,7 @@ priv fn blend(near: u32, far: u32, t: f32) -> u32 {
 }
 
 priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
-    a.view.update_maps()
+    a.view.update()
     let w = a.screen.windows[i].w
     let h = a.screen.windows[i].h
     let area = pdbv.gfx.square_in(w, h)
@@ -199,6 +198,7 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
     let background = pdbv.chem.rgb(a.view.background)
     let white = pdbv.chem.rgb(pdbv.chem.WHITE)
     let mono = a.canvas.font("monospace", SMALL)
+    let small = a.canvas.font("monospace", a.view.style.label)
     a.canvas.begin(mut a.screen.windows[i].target, w, h, background)
     let target = a.screen.windows[i].target
 
@@ -217,15 +217,15 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
             else { pdbv.gfx.Rect { x: area.x + half, w: area.w - half, ..area } }
         let matrix = a.view.matrix(eye)
         let fade: Option<u32> = if a.view.depth_cue { .Some(background) } else { .None }
-        let pass = pdbv.win.Pass { area, clip, matrix, width: a.view.width, fade, depth: true }
+        let pass = pdbv.win.Pass { area, clip, matrix, width: a.view.width, fade, depth: true, haze: a.view.style.fade, shine: a.view.style.shine }
         for k in 0..OBJ_COUNT { if a.view.objects[k].visible { a.canvas.draw(a.stored[k], pass) } }
         a.canvas.draw_once(lines, pass)
         for l in labels {
             let c = matrix.apply(l.at)
             if c.x.abs() > 1.0 || c.y.abs() > 1.0 || c.z.abs() > 1.0 { continue }
             let p = area.to_pixels(c)
-            let color = if a.view.depth_cue { blend(l.color, background, p.z) } else { l.color }
-            a.canvas.text(target, mono, p.x, p.y, l.text, color, clip)
+            let color = if a.view.depth_cue { blend(l.color, background, p.z * a.view.style.fade) } else { l.color }
+            a.canvas.text(target, small, p.x, p.y, l.text, color, clip)
         }
     }
 

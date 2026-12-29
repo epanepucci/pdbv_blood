@@ -92,7 +92,7 @@ pub fn Target.pixels(t: Target) -> Vec<u8> needs { C } {
 }
 
 @derive(Copy)
-struct Program { id: u32, matrix: i32, size: i32, width: i32, style: i32, cue: i32, far: i32 }
+struct Program { id: u32, matrix: i32, size: i32, width: i32, style: i32, cue: i32, far: i32, haze: i32, shine: i32 }
 
 /// Geometry that stays on the graphics card.
 pub struct Stored { array: u32, buffer: u32, runs: Vec<pdbv.gfx.Run> }
@@ -125,6 +125,9 @@ pub struct Pass {
     pub fade: Option<u32>
     /// Whether nearer things hide farther ones.
     pub depth: bool
+    /// How much of the fading there is, and how strong highlights are, from 0 to 1.
+    pub haze: f32 = 1.0
+    pub shine: f32 = 0.5
 }
 
 pub struct BadShader { log: str }
@@ -162,6 +165,8 @@ priv fn program(shaders: [u32]) -> Program needs { C } fails { BadShader } {
         style: C.uniform_location(id, c"u_stipple")
         cue: C.uniform_location(id, c"u_cue")
         far: C.uniform_location(id, c"u_far")
+        haze: C.uniform_location(id, c"u_haze")
+        shine: C.uniform_location(id, c"u_shine")
     }
 }
 
@@ -236,6 +241,8 @@ priv fn set_program(p: Program, pass: Pass) needs { C } {
     C.use_program(p.id)
     C.uniform_matrix(p.matrix, 1, 0, pass.matrix.m)
     C.uniform_2f(p.size, pass.area.w.to_f32(), pass.area.h.to_f32())
+    C.uniform_1f(p.haze, pass.haze)
+    C.uniform_1f(p.shine, pass.shine)
     if pass.fade is .Some(far) {
         C.uniform_1i(p.cue, 1)
         C.uniform_3f(p.far, channel(far, 0), channel(far, 8), channel(far, 16))

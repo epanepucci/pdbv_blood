@@ -59,9 +59,18 @@ G shows the protein as ribbons: flat bands for helices, arrows for strands and a
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons, and saved work doesn't record them.
 
-## Water
+## Display settings
 
-Waters are small red spheres wherever atoms are shown. "Water as crosses", in the side panel of the new window and the menu of the classic one, draws them as crosses, as the original does. Saved work doesn't record this.
+"Display" in the toolbar of the new window opens a panel with sliders; the menu of the classic window has the same settings under "Display".
+
+- Spheres: for no atoms, for water (at the start), for all single atoms such as ions, or for every atom. Single atoms that are not spheres are crosses, as in the original.
+- The size of the spheres is a part of each atom's van der Waals radius (Bondi, 1964). 20% makes balls and sticks, 100% fills the space. Elements that have no such radius get 2 Å.
+- The width of lines and the size of labels.
+- The thickness of ribbons, the widths of helices, strands and arrows, and how smooth they are.
+- How strongly things fade with depth, and how strong the highlights are.
+- How far the sphere around a selection reaches, and how far neighbours are looked for.
+
+The settings stay when another file is opened. "Reset" goes back to the start; saved work doesn't record them.
 
 ## Hydrogen bonds
 

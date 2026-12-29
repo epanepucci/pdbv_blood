@@ -31,6 +31,19 @@ priv fn range_menu(title: str, act: (Edit) -> Action) -> Vec<Item> {
     ]
 }
 
+/// The display settings: which atoms are spheres, and each number with its value.
+priv fn display_menu(v: View) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for b in BALLS { out.push(check("Spheres: ${b.1.lower()}", v.style.balls == b.0, .Balls(b.0))) }
+    for k in KNOBS {
+        let (_, _, step) = k.range()
+        let x = v.knob(k)
+        out.push(sub("${k.name()}: ${v.knob_text(k)}", [item("More", .Turn(k, x + step)), item("Less", .Turn(k, x - step))]))
+    }
+    out.push(item("As at the start", .PlainStyle))
+    out
+}
+
 pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
     let names = ["C-alpha", "BackBone", "Zone", "Sphere", "Residue", "SideChain", "Support C-alpha"]
     let objects = [check("F${i + 1} : ${names[i]}", v.objects[i + 1].visible, .Toggle(i.to_u32() + 1)) for i in 0..7]
@@ -85,7 +98,7 @@ pub fn main_menu(v: View, open: Vec<Plot>) -> Vec<Item> {
         item("Load from ${v.file}_pdbv", .Load),
         item("Save Image in pdbv_${v.image}.rgb", .SaveImage),
         check("Depthcue: F9", v.depth_cue, .ToggleDepth),
-        check("Water as crosses", v.water_crosses, .ToggleWaters),
+        sub("Display", display_menu(v)),
         sub("Miscellaneous", [
             item("Dump Res in Sphere", .DumpSphere),
             item("Dump Range At.1 to At.2", .DumpRange),

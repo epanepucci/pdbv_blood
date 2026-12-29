@@ -68,7 +68,7 @@ priv fn Stage.once(mut s: Stage, mesh: pdbv.gfx.Mesh, pass: pdbv.win.Pass, light
 
 /// Draws the view, `w` by `h` pixels.
 pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Paper, rings: [Ring]) needs { pdbv.win.C, std.Unsafe } {
-    v.update_maps()
+    v.update()
     let scale = paper.scale
     s.plate.w = w
     s.plate.h = h
@@ -95,7 +95,7 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
         matrix: pdbv.gfx.Mat.ortho(0.0, w.to_f32() / scale, 0.0, h.to_f32() / scale, -1.0, 1.0)
     }
     let (lines, labels) = v.measures()
-    let font = s.canvas.font("sans-serif", 13.0 * scale)
+    let font = s.canvas.font("sans-serif", v.style.label * scale)
     let eyes: Vec<f32> = if v.stereo { [-1.0, 1.0] } else { [0.0] }
     for eye in eyes {
         let half = w / 2
@@ -104,7 +104,7 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
             else { pdbv.gfx.Rect { x: half, w: w - half, ..full } }
         let matrix = widen.mul(v.matrix(eye))
         let fade: Option<u32> = if v.depth_cue { .Some(paper.background) } else { .None }
-        let pass = pdbv.win.Pass { area: full, clip, matrix, width, fade, depth: true }
+        let pass = pdbv.win.Pass { area: full, clip, matrix, width, fade, depth: true, haze: v.style.fade, shine: v.style.shine }
         for k in 0..pdbv.app.OBJ_COUNT { if v.objects[k].visible { s.canvas.draw(s.stored[k], pass) } }
         s.once(lines, pass, paper.light)
         let circles = pdbv.gfx.Mesh.new()

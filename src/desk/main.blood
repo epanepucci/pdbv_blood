@@ -90,6 +90,7 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
     match read_view(path) {
         .Err(why) => s.notify(why, true),
         .Ok(view) => {
+            view.dress_like(s.view)
             s.view = move view
             s.hover = .None
             s.menu = .None
@@ -218,7 +219,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
     if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
 
     // The window comes first: it cannot open while another OpenGL context is current.
-    let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1080.0, min_h_pt: 480.0 } }
+    let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1190.0, min_h_pt: 480.0 } }
     let sh = ui.Window.open(args.w, args.h, "pdbv", .Dark, mode)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("ERROR: cannot open a window. This build may lack wgpu-native; see the README.")
@@ -277,7 +278,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
             if s.stale || again || resized {
                 s.w = r.w
                 s.h = r.h
-                s.cells = ((r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) - 28.0) / CELL).to_u64()
+                s.cells = ((r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) + (if s.settings { PANEL } else { 0.0 }) - 28.0) / CELL).to_u64()
                 stage.draw(mut s.view, (r.w * scale).to_i32(), (r.h * scale).to_i32(), paper, rings(s))
                 show(mut s, mut sh, stage.plate, scale)
                 // Once more, to show the newest image.

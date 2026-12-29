@@ -282,3 +282,32 @@ test "which entry a file is" {
     v.model.entry = "2itx"
     assert v.code() == .Some("2ITX")
 }
+
+test "display settings stay in range and go back" {
+    let v = sample(4)
+    for k in KNOBS {
+        let (least, most, _) = k.range()
+        let first = v.knob(k)
+        assert first >= least && first <= most
+        v.set_knob(k, 1000.0)
+        assert (v.knob(k) - most).abs() < 0.001
+        v.set_knob(k, -1000.0)
+        assert (v.knob(k) - least).abs() < 0.001
+        v.act(.PlainStyle)
+        assert (v.knob(k) - first).abs() < 0.001
+    }
+    assert v.knob_text(.Ball) == "20% of the atom" && v.knob_text(.Helix) == "2.7 Å"
+}
+
+test "spheres change only where they are seen" {
+    let v = sample(4)
+    v.objects[OBJ_ZONE.to_u64()].visible = true
+    v.act(.Balls(.All))
+    v.update()
+    let zone = v.objects[OBJ_ZONE.to_u64()].shape.mesh.verts.len()
+    assert zone >= 384 * v.model.len()
+    assert !v.objects[OBJ_BACKBONE.to_u64()].dressed && v.objects[OBJ_ZONE.to_u64()].dressed
+    v.act(.Balls(.Crosses))
+    v.update()
+    assert v.objects[OBJ_ZONE.to_u64()].shape.mesh.verts.len() < zone
+}

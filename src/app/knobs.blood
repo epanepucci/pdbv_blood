@@ -1,0 +1,144 @@
+/// The display settings that are numbers.
+namespace pdbv.app
+
+@derive(Copy, Eq)
+pub enum Knob { Ball, Line, Label, Tube, Helix, Strand, Arrow, Steps, Fade, Shine, Around, Near }
+
+pub const KNOBS: [Knob; 12] = [.Ball, .Line, .Label, .Tube, .Helix, .Strand, .Arrow, .Steps, .Fade, .Shine, .Around, .Near]
+
+/// Which atoms can be spheres.
+pub const BALLS: [(pdbv.chem.Balls, str); 4] = [(.Crosses, "None"), (.Water, "Water"), (.Single, "Single"), (.All, "All")]
+
+pub fn Knob.name(k: Knob) -> str {
+    match k {
+        .Ball => "Sphere size",
+        .Line => "Line width",
+        .Label => "Label size",
+        .Tube => "Thickness",
+        .Helix => "Helix width",
+        .Strand => "Strand width",
+        .Arrow => "Arrow width",
+        .Steps => "Smoothness",
+        .Fade => "Depth fading",
+        .Shine => "Highlights",
+        .Around => "Selection sphere",
+        .Near => "Neighbour distance",
+    }
+}
+
+/// The least and the most it can be, and its steps.
+pub fn Knob.range(k: Knob) -> (f32, f32, f32) {
+    match k {
+        .Ball => (0.05, 1.0, 0.05),
+        .Line => (1.0, 10.0, 1.0),
+        .Label => (8.0, 28.0, 1.0),
+        .Tube => (0.1, 0.8, 0.05),
+        .Helix | .Strand => (0.2, 3.0, 0.1),
+        .Arrow => (0.2, 4.0, 0.1),
+        .Steps => (2.0, 16.0, 1.0),
+        .Fade | .Shine => (0.0, 1.0, 0.05),
+        .Around => (5.0, 20.0, 1.0),
+        .Near => (1.0, 5.0, 0.2),
+    }
+}
+
+/// The value of a setting.
+pub fn View.knob(v: View, k: Knob) -> f32 {
+    match k {
+        .Ball => v.style.ball,
+        .Line => v.width.to_f32(),
+        .Label => v.style.label,
+        .Tube => v.style.tube,
+        .Helix => v.style.helix,
+        .Strand => v.style.strand,
+        .Arrow => v.style.arrow,
+        .Steps => v.style.steps.to_f32(),
+        .Fade => v.style.fade,
+        .Shine => v.style.shine,
+        .Around => v.sphere_radius,
+        .Near => v.near_radius,
+    }
+}
+
+pub fn View.knob_text(v: View, k: Knob) -> str {
+    let x = v.knob(k)
+    match k {
+        .Ball => "${pdbv.plots.fixed(x * 100.0, 0, 0)}% of the atom",
+        .Fade | .Shine => "${pdbv.plots.fixed(x * 100.0, 0, 0)}%",
+        // The ribbon is twice these across.
+        .Tube | .Helix | .Strand | .Arrow => "${pdbv.plots.fixed(2.0 * x, 0, 1)} Å",
+        .Around => "${pdbv.plots.fixed(x, 0, 0)} Å",
+        .Near => "${pdbv.plots.fixed(x, 0, 1)} Å",
+        .Line | .Label | .Steps => pdbv.plots.fixed(x, 0, 0),
+    }
+}
+
+/// Changes a setting, to the nearest of its steps. What depends on it is made again when it is drawn.
+pub fn View.set_knob(mut v: View, k: Knob, value: f32) {
+    let (least, most, step) = k.range()
+    let x = std.f32.clamp(least + ((value - least) / step).round() * step, least, most)
+    if (x - v.knob(k)).abs() < 0.0001 { return }
+    match k {
+        .Ball => {
+            v.style.ball = x
+            v.undress()
+        }
+        .Line => v.width = x.round().to_u32(),
+        .Label => v.style.label = x,
+        .Tube => v.style.tube = x,
+        .Helix => v.style.helix = x,
+        .Strand => v.style.strand = x,
+        .Arrow => v.style.arrow = x,
+        .Steps => v.style.steps = x.round().to_u64(),
+        .Fade => v.style.fade = x,
+        .Shine => v.style.shine = x,
+        .Around => {
+            v.sphere_radius = x
+            if v.picked > 0 && v.objects[OBJ_SPHERE.to_u64()].visible { v.build_sphere() }
+        }
+        .Near => v.near_radius = x,
+    }
+    if k == .Tube || k == .Helix || k == .Strand || k == .Arrow || k == .Steps { v.ribbon_stale = true }
+}
+
+pub fn View.set_balls(mut v: View, balls: pdbv.chem.Balls) {
+    v.style.balls = balls
+    v.undress()
+}
+
+/// Goes back to how the program starts.
+pub fn View.plain_style(mut v: View) {
+    v.style = pdbv.chem.Style {}
+    v.undress()
+    v.ribbon_stale = true
+    v.width = 2
+    v.near_radius = 4.0
+    v.set_knob(.Around, 10.0)
+}
+
+/// Takes over the settings of another view, which this one replaces.
+pub fn View.dress_like(mut v: View, other: View) {
+    v.style = other.style
+    v.width = other.width
+    v.sphere_radius = other.sphere_radius
+    v.near_radius = other.near_radius
+    v.undress()
+    v.ribbon_stale = true
+}
+
+/// Makes the spheres of all objects again when they are drawn.
+priv fn View.undress(mut v: View) { for i in 0..v.objects.len() { v.objects[i].dressed = false } }
+
+/// Makes what has changed again, if it can be seen. Comes before each drawing.
+pub fn View.update(mut v: View) {
+    v.update_maps()
+    let ribbon = OBJ_RIBBON.to_u64()
+    if v.ribbon_stale && v.objects[ribbon].visible && v.objects[ribbon].shape.mesh.verts.len() > 0 { v.build_ribbons() }
+    let style = v.style
+    for i in 0..v.objects.len() {
+        if v.objects[i].dressed || !v.objects[i].visible { continue }
+        v.objects[i].shape.draw_balls(style)
+        v.objects[i].dressed = true
+        v.objects[i].stale = true
+    }
+}

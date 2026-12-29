@@ -4,14 +4,6 @@ namespace pdbv.chem
 @derive(Copy, Eq)
 pub enum Coloring { Fold, Chain, Rainbow, Bfactor }
 
-/// Rings of the ribbon for each residue.
-const STEPS: u64 = 8
-/// The half width and half thickness of each kind of ribbon, in Å.
-const TUBE: f32 = 0.27
-const HELIX_WIDTH: f32 = 1.35
-const STRAND_WIDTH: f32 = 1.1
-const ARROW_WIDTH: f32 = 1.9
-
 const HELIX_COLOR: u32 = 0x4f5fe8
 const STRAND_COLOR: u32 = 0x3db8f2
 const COIL_COLOR: u32 = 0xd2cbc4
@@ -47,17 +39,17 @@ struct Knot { at: V3, side: V3, fold: Fold, color: u32 }
 /// The outline of a ribbon at one point, and which way its surface faces there.
 struct Ring { points: Vec<V3>, normals: Vec<V3>, middle: V3, along: V3, color: u32 }
 
-/// A band with round edges, or a circle when `width` is `TUBE`.
-priv fn ring(middle: V3, along: V3, side: V3, width: f32, color: u32) -> Ring {
+/// A band with round edges, or a circle when `width` is `tube`.
+priv fn ring(middle: V3, along: V3, side: V3, width: f32, tube: f32, color: u32) -> Ring {
     let up = along.cross(side)
     let points: Vec<V3> = []
     let normals: Vec<V3> = []
     for half in [1.0f32, -1.0] {
-        let edge = middle.add(side.times(half * (width - TUBE)))
+        let edge = middle.add(side.times(half * std.f32.max(width - tube, 0.0)))
         for k in 0..5 {
             let (s, c) = std.f32.sin_cos((k.to_f32() - 2.0) * std.f32.PI / 4.0)
             let n = side.times(half * c).add(up.times(half * s))
-            points.push(edge.add(n.times(TUBE)))
+            points.push(edge.add(n.times(tube)))
             normals.push(n)
         }
     }
@@ -90,12 +82,12 @@ priv fn cap(mut mesh: pdbv.gfx.Mesh, r: Ring, facing: f32) {
 /// Whether the arrow of a strand ends at knot `i`.
 priv fn tip(k: [Knot], i: u64) -> bool { k[i].fold == .Strand && (i + 1 == k.len() || k[i + 1].fold != .Strand) }
 
-priv fn width_at(k: [Knot], i: u64) -> f32 {
-    if tip(k, i) { return TUBE }
+priv fn width_at(k: [Knot], i: u64, style: Style) -> f32 {
+    if tip(k, i) { return style.tube }
     match k[i].fold {
-        .Helix => HELIX_WIDTH,
-        .Strand => STRAND_WIDTH,
-        .Coil => TUBE,
+        .Helix => std.f32.max(style.helix, style.tube),
+        .Strand => std.f32.max(style.strand, style.tube),
+        .Coil => style.tube,
     }
 }
 
@@ -107,7 +99,7 @@ priv fn rounder(d: V3, axis: V3) -> V3 {
 }
 
 /// A ribbon through the knots.
-priv fn sweep(mut mesh: pdbv.gfx.Mesh, k: [Knot], smooth: bool) {
+priv fn sweep(mut mesh: pdbv.gfx.Mesh, k: [Knot], smooth: bool, style: Style) {
     let count = k.len()
     let last: Option<Ring> = .None
     for i in 0..count - 1 {
@@ -123,11 +115,11 @@ priv fn sweep(mut mesh: pdbv.gfx.Mesh, k: [Knot], smooth: bool) {
             d2 = rounder(d2, k[i + 1].side)
         }
         let arrow = tip(k, i + 1)
-        let w1 = if arrow { ARROW_WIDTH } else { width_at(k, i) }
-        let w2 = width_at(k, i + 1)
-        let steps = if i + 2 == count { STEPS + 1 } else { STEPS }
+        let w1 = if arrow { std.f32.max(style.arrow, style.tube) } else { width_at(k, i, style) }
+        let w2 = width_at(k, i + 1, style)
+        let steps = if i + 2 == count { style.steps + 1 } else { style.steps }
         for s in 0..steps {
-            let t = s.to_f32() / STEPS.to_f32()
+            let t = s.to_f32() / style.steps.to_f32()
             let t2 = t * t
             let t3 = t2 * t
             let at = p1.times(2.0 * t3 - 3.0 * t2 + 1.0).add(d1.times(t3 - 2.0 * t2 + t))
@@ -140,12 +132,12 @@ priv fn sweep(mut mesh: pdbv.gfx.Mesh, k: [Knot], smooth: bool) {
             let color = if smooth { mix(k[i].color, k[i + 1].color, t) } else if t < 0.5 { k[i].color } else { k[i + 1].color }
             if s == 0 && arrow {
                 // The back of the arrow is flat.
-                let shaft = ring(at, along, side, width_at(k, i), color)
+                let shaft = ring(at, along, side, width_at(k, i, style), style.tube, color)
                 if last is .Some(before) { join(mut mesh, before, shaft) }
                 last = .None
-                cap(mut mesh, ring(at, along, side, w1, color), -1.0)
+                cap(mut mesh, ring(at, along, side, w1, style.tube, color), -1.0)
             }
-            let next = ring(at, along, side, w1 + (w2 - w1) * eased, color)
+            let next = ring(at, along, side, w1 + (w2 - w1) * eased, style.tube, color)
             if last is .Some(before) { join(mut mesh, before, next) } else if !(s == 0 && arrow) { cap(mut mesh, next, -1.0) }
             last = .Some(move next)
         }
@@ -169,7 +161,7 @@ priv fn any_across(along: V3) -> V3 {
 }
 
 /// The ribbons of all protein chains. They break where the chain does.
-pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring) {
+pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring, style: Style) {
     let calphas: Vec<u64> = [i for i in 0..m.len() if m.atoms[i].kind == ATOM_CA]
     if calphas.len() == 0 { return }
     let range = m.bfact_range()
@@ -226,7 +218,7 @@ pub fn Shape.ribbons(mut s: Shape, m: Model, folds: [Fold], coloring: Coloring) 
                     knots[x].at = old[x].at.times(0.5).add(old[x - 1].at.mid(old[x + 1].at).times(0.5))
                     knots[x].side = old[x].side.times(2.0).add(old[x - 1].side).add(old[x + 1].side).unit()
                 }
-                sweep(mut s.mesh, knots, coloring == .Rainbow || coloring == .Bfactor)
+                sweep(mut s.mesh, knots, coloring == .Rainbow || coloring == .Bfactor, style)
             }
             begin = stop
         }

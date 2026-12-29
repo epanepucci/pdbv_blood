@@ -55,7 +55,7 @@ test "a lone stretched chain is coil" {
 test "a ribbon is closed, and its normals have length 1 and point outwards" {
     let m = chain(14, -57.0, -47.0)
     let s = Shape.new()
-    s.ribbons(m, m.folds(), .Fold)
+    s.ribbons(m, m.folds(), .Fold, Style {})
     assert s.picks.len() == 14 && s.mesh.runs.len() == 1 && !s.mesh.runs[0].lines
     let v = s.mesh.verts.clone()
     assert v.len() > 1000 && v.len() % 3 == 0
@@ -76,12 +76,12 @@ test "a ribbon is closed, and its normals have length 1 and point outwards" {
 test "ribbons break where the chain does, and need a protein" {
     let m = chain(8, -57.0, -47.0)
     let whole = Shape.new()
-    whole.ribbons(m, m.folds(), .Rainbow)
+    whole.ribbons(m, m.folds(), .Rainbow, Style {})
     for i in 16..32u64 { m.atoms[i].at = m.atoms[i].at.add(v3(30.0, 0.0, 0.0)) }
     let broken = Shape.new()
-    broken.ribbons(m, m.folds(), .Rainbow)
+    broken.ribbons(m, m.folds(), .Rainbow, Style {})
     assert broken.picks.len() == 8 && broken.mesh.verts.len() < whole.mesh.verts.len()
     let none = Shape.new()
-    none.ribbons(Model.new(), Model.new().folds(), .Chain)
+    none.ribbons(Model.new(), Model.new().folds(), .Chain, Style {})
     assert none.mesh.verts.len() == 0
 }

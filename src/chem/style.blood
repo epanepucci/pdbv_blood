@@ -1,0 +1,46 @@
+/// How atoms, ribbons and light look. These are what the display settings change.
+namespace pdbv.chem
+
+/// Which atoms are spheres. Single atoms that are not are crosses.
+@derive(Copy, Eq)
+pub enum Balls { Crosses, Water, Single, All }
+
+@derive(Copy)
+pub struct Style {
+    pub balls: Balls = .Water
+    /// The radius of a sphere, as a part of the atom's own.
+    pub ball: f32 = 0.2
+    /// The half thickness of ribbons and the half width of each kind, in Å.
+    pub tube: f32 = 0.27
+    pub helix: f32 = 1.35
+    pub strand: f32 = 1.1
+    pub arrow: f32 = 1.9
+    /// Rings of the ribbon for each residue.
+    pub steps: u64 = 8
+    /// How much of the fading with depth there is, and how strong the highlights are, from 0 to 1.
+    pub fade: f32 = 1.0
+    pub shine: f32 = 0.5
+    /// The size of the labels of atoms and measurements.
+    pub label: f32 = 13.0
+}
+
+/// The van der Waals radius of an atom in Å, from Bondi (1964); calcium is from Mantina (2009).
+/// Elements without one there get 2.
+pub fn atom_radius(kind: u32, name: str) -> f32 {
+    if is_carbon(kind) { return 1.7 }
+    if is_nitrogen(kind) { return 1.55 }
+    if is_oxygen(kind) { return 1.52 }
+    if is_phosphor(kind) { return 1.8 }
+    if is_sulphur(kind) { return if name.starts_with("SE") { 1.9 } else { 1.8 } }
+    for e in [("CL", 1.75f32), ("BR", 1.85), ("NA", 2.27), ("MG", 1.73), ("ZN", 1.39), ("CA", 2.31), ("CU", 1.4), ("NI", 1.63), ("CD", 1.58), ("HG", 1.55), ("LI", 1.82)] {
+        if name.starts_with(e.0) { return e.1 }
+    }
+    // One letter, perhaps with a number.
+    if name.len() == 0 || (name.len() > 1 && !(name.byte(1) >= '0' && name.byte(1) <= '9')) { return 2.0 }
+    match name.byte(0) {
+        'F' => 1.47,
+        'I' => 1.98,
+        'K' => 2.75,
+        _ => 2.0,
+    }
+}

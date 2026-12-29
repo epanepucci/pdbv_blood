@@ -34,6 +34,8 @@ pub struct Object {
     pub visible: bool
     /// Whether the graphics card still has an older shape.
     pub stale: bool
+    /// Whether the shape has its spheres and crosses.
+    pub dressed: bool
 }
 
 /// Atoms `from..=to`. `color` is a colour for a trace; for zones, 0 colours by atom and
@@ -169,8 +171,9 @@ pub struct View {
     pub stereo_gap: f32 = 20.0
     pub stereo_angle: f32 = 5.0
     pub depth_cue: bool = true
-    /// Whether waters are crosses rather than spheres.
-    pub water_crosses: bool = false
+    pub style: pdbv.chem.Style = pdbv.chem.Style {}
+    /// Whether the ribbon was made with other settings.
+    ribbon_stale: bool = false
     pub background: u32 = 0
     pub width: u32 = 2
     pub help: bool = false
@@ -213,7 +216,7 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
         bfact: bfact_plot
         model
         file: file.clone()
-        objects: Vec.from_fn(OBJ_COUNT) { _ => Object { shape: pdbv.chem.Shape.new(), visible: false, stale: false } }
+        objects: Vec.from_fn(OBJ_COUNT) { _ => Object { shape: pdbv.chem.Shape.new(), visible: false, stale: false, dressed: false } }
         calphas: []
         backbones: []
         zones: []
@@ -294,9 +297,8 @@ pub fn View.focus(mut v: View, atom: u64) {
 
 priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
     let i = index.to_u64()
-    let crosses = v.water_crosses
     v.objects[i].shape = shape
-    v.objects[i].shape.draw_waters(crosses)
+    v.objects[i].dressed = false
     v.objects[i].stale = true
 }
 
@@ -348,10 +350,11 @@ pub fn View.build_custom(mut v: View, n: u64) {
 }
 
 /// Ribbons are only made when they are wanted, because they are large.
-priv fn View.build_ribbons(mut v: View) {
+pub fn View.build_ribbons(mut v: View) {
     if v.folds.len() == 0 { v.folds = v.model.folds() }
     let s = pdbv.chem.Shape.new()
-    s.ribbons(v.model, v.folds, v.coloring)
+    s.ribbons(v.model, v.folds, v.coloring, v.style)
+    v.ribbon_stale = false
     if s.mesh.verts.len() == 0 {
         v.message = "There is no protein chain to draw as a ribbon"
         v.bell = true
@@ -359,7 +362,7 @@ priv fn View.build_ribbons(mut v: View) {
     v.put(OBJ_RIBBON, move s)
 }
 
-priv fn View.build_sphere(mut v: View) {
+pub fn View.build_sphere(mut v: View) {
     let s = pdbv.chem.Shape.new()
     s.sphere(v.model, v.at(v.picks[0]), v.sphere_radius)
     v.put(OBJ_SPHERE, move s)
@@ -624,7 +627,7 @@ pub fn View.act(mut v: View, action: Action) {
             if v.lacks_map(i) { return }
             v.objects[k].visible = !v.objects[k].visible
             if i == OBJ_MAP || i == OBJ_DIFFERENCE { v.contoured = .None }
-            if i == OBJ_RIBBON && v.objects[k].visible && v.objects[k].shape.mesh.verts.len() == 0 { v.build_ribbons() }
+            if i == OBJ_RIBBON && v.objects[k].visible && (v.ribbon_stale || v.objects[k].shape.mesh.verts.len() == 0) { v.build_ribbons() }
         }
         .Ribbons(by) => {
             v.coloring = by
@@ -692,14 +695,9 @@ pub fn View.act(mut v: View, action: Action) {
         .TextColor(i) => if v.note < v.notes.len() { v.notes[v.note].color = i },
         .ToggleText => v.show_text = !v.show_text,
 
-        .ToggleWaters => {
-            let crosses = !v.water_crosses
-            v.water_crosses = crosses
-            for i in 0..v.objects.len() {
-                v.objects[i].shape.draw_waters(crosses)
-                v.objects[i].stale = true
-            }
-        }
+        .Balls(b) => v.set_balls(b),
+        .Turn(k, x) => v.set_knob(k, x),
+        .PlainStyle => v.plain_style(),
         .ToggleDepth => v.depth_cue = !v.depth_cue,
         .ToggleHelp => v.help = !v.help,
         .ToggleStereo => v.stereo = !v.stereo,

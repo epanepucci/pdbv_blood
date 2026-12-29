@@ -4,6 +4,8 @@ namespace pdbv.desk
 pub enum Msg {
     Do(pdbv.app.Action)
     Theme
+    /// Opens or closes the display settings.
+    Settings
     /// How much of a slider is filled.
     Slider(Dial, f32)
     /// The mouse over the molecule, in points from its top left.
@@ -38,7 +40,7 @@ pub enum Msg {
 
 /// What a slider sets.
 @derive(Copy, Eq)
-pub enum Dial { Slab, Level, Difference, Radius }
+pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
 pub enum Modal { None, Commands, Files, Text, Code }
@@ -76,6 +78,8 @@ const TOAST_NS: u64 = 4_000_000_000
 pub struct State {
     pub view: pdbv.app.View
     pub dark: bool = true
+    /// Whether the display settings are open.
+    pub settings: bool = false
     /// The molecule, in bands from the top.
     pub bands: Vec<Band> = []
     pub docks: Vec<Dock> = []
@@ -416,6 +420,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.stale = true
             s.plots_stale = true
         }
+        .Settings => {
+            s.settings = !s.settings
+            s.menu = .None
+        }
         .Slider(dial, filled) => {
             let k = std.f32.clamp(filled, 0.0, 1.0)
             match dial {
@@ -428,6 +436,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 .Level => s.view.set_level(false, k * HIGHEST),
                 .Difference => s.view.set_level(true, k * HIGHEST),
                 .Radius => s.view.set_map_radius(k * WIDEST),
+                .Knob(knob) => {
+                    let (least, most, _) = knob.range()
+                    s.view.set_knob(knob, least + k * (most - least))
+                }
             }
             // The slider's label says it.
             s.view.message = ""

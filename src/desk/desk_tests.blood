@@ -95,3 +95,12 @@ test "the Ramachandran plot opens with all residues" {
     let _ = on(mut s, .Do(.TogglePlot(.Rama)), ui.Cmds.new<Msg>())
     assert s.has_plot(.Rama) && s.view.rama.rows[0].show && s.view.rama.rows[1].show
 }
+
+test "the display settings open, and their sliders set them" {
+    let s = sample()
+    let _ = on(mut s, .Settings, ui.Cmds.new<Msg>())
+    assert s.settings
+    let _ = on(mut s, .Slider(.Knob(.Line), 1.0), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Slider(.Knob(.Ball), 0.0), ui.Cmds.new<Msg>())
+    assert s.view.width == 10 && s.view.style.ball == 0.05 && s.stale
+}
