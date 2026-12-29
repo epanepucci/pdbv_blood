@@ -2,26 +2,26 @@
 
 A viewer for protein structures in PDB and mmCIF files.
 
-I am Ezequiel Panepucci, and I work at the [MAX IV Laboratory](https://www.maxiv.lu.se/), Lund University, Sweden. I wrote the first pdbv in the 1990s; this is its new version.
+Author: Ezequiel Panepucci, [MAX IV Laboratory](https://www.maxiv.lu.se/), Lund University, Sweden
 
-It is written in [Blood](https://github.com/anomalyco/blood) and has no C code of its own: it calls X11, OpenGL 3.3 (GLX), FreeType, fontconfig and libcurl directly. pdbv is free software under the [GPL 3.0](#license).
+pdbv is written in [Blood](https://github.com/anomalyco/blood) and has no C code of its own: it calls X11, OpenGL 3.3 (GLX), FreeType, fontconfig and libcurl directly. It is free software under the [GPL 3.0](#license).
 
 ## History
 
-- **1992–1995:** I wrote pdbv in C and IRIS GL for Silicon Graphics workstations, at the Institute of Physics of São Carlos, University of São Paulo, Brazil. The oldest date in its source is 15 June 1992.
-- **2 June 1995:** I announced it on the newsgroup `bionet.molec-model` as a "PDB viewer for SGI IRIX 4.0.5 or later". It already had the four-atom buffer, the sphere of atoms around a picked one, and the Ramachandran plot.
-- **March 1998:** my last dated changes to the IRIX version.
-- **December 2026:** the C program ran again, on Linux, over a small layer that stands in for IRIS GL. Then came the rewrite in Blood, version 2.0. New are mmCIF files, downloads, electron density, ribbons, a second interface, and current reference data for the plots.
+- **1992–1995:** pdbv was written in C and IRIS GL for Silicon Graphics workstations, at the Institute of Physics of São Carlos, University of São Paulo, Brazil. The oldest date in its source is 15 June 1992.
+- **2 June 1995:** it was announced on the newsgroup `bionet.molec-model` as a "PDB viewer for SGI IRIX 4.0.5 or later". It already had the four-atom buffer, the sphere of atoms around a picked one, and the Ramachandran plot.
+- **March 1998:** the last dated changes were made to the IRIX version.
+- **December 2026:** the C program was ported to Linux, over a small layer that stands in for IRIS GL, and then rewritten in Blood as version 2.0. New are mmCIF files, downloads, electron density, ribbons, a second interface, and current reference data for the plots.
 
 "The original" below is the C program.
 
 ## Developed by Claude
 
-The Blood version was developed by [Claude](https://claude.com/claude-code), Anthropic's AI model, working in Claude Code. I decided what the program should do, tried it out and asked for changes; Claude wrote the Blood code, its tests and this documentation. It worked from my original C program, whose design, commands and file format live on here.
+The Blood version was developed by [Claude](https://claude.com/claude-code), Anthropic's AI model, working in Claude Code. The Blood code, its tests and this documentation were written by Claude, under the direction of the author, who decided what the program should do and tried it out. The work was based on the original C program, whose design, commands and file format live on here.
 
 ## Collaborate
 
-I would like to hear from you if you want to work on pdbv, use it in your teaching or research, or have an idea for it. Contact me through [my GitHub profile](https://github.com/epanepucci), or open an issue in this repository. Bug reports are welcome too: please name the PDB entry, and say what you did and what you saw.
+Collaboration is welcome, whether on the code, on using pdbv in teaching or research, or on new ideas. The author can be contacted through [GitHub](https://github.com/epanepucci) or by opening an issue in this repository. Bug reports are welcome too: please name the PDB entry, and say what was done and what was seen.
 
 ## Build and run
 
