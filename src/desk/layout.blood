@@ -315,10 +315,9 @@ priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     }
 }
 
-/// The bookmarks. One can be dragged to another place, which a line shows.
+/// The bookmarks. One can be dragged to another place.
 priv fn cards(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
     let dim = small(mut v, t.muted)
-    let goal = s.goal()
     let source = ""
     for i in 0..s.shelf.marks.len() {
         let b: view pdbv.app.Bookmark = s.shelf.marks[i]
@@ -330,25 +329,23 @@ priv fn cards(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
                 if source != "" { tool(mut v, "drop", "Delete all", false, true, t, .DropPaper(source.clone())) }
             }
         }
-        slot(mut v, i, goal == .Some(i), t)
+        v.spacer("slot$i", .Fixed(1.0), .Fixed(8.0))
         let on = s.mark == .Some(b.id)
         let held = s.carry is .Some(c) && c.moved && c.id == b.id
         let card = v.style(ui.Style {
             bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(if on { t.accent } else { t.border }), pad: ui.Insets.xy(8.0, 6.0)
-            hover_bg: .Some(t.surface), opacity: if held { 0.45 } else { 1.0 }
+            hover_bg: .Some(t.surface), opacity: if held { 0.3 } else { 1.0 }
         })
         v.col_ix(b.id, ui.Box { gap: 4.0, style: card }) { mut v =>
             let id = b.id
             v.on_click(.Do(.GoTo(id)))
             v.on_drag { e => .Some(match e.kind {
-                .Start => .Carry(id, e.y),
+                .Start => .Carry(id, e.y, e.rect),
                 .Move => .CarryTo(e.y),
                 .End => .Drop,
                 .Cancel => .LetGo,
             }) }
-            v.text("name", pdbv.app.shorten(b.name, 26, false), ink(mut v, t, 13.0, true))
-            if b.note != "" { v.col("note", ui.Box { gap: 1.0 }) { mut v => paragraph(mut v, b.note, dim, 6) } }
-            if b.from == "" && b.measures is .Some(_) { v.text("kept", "with measurements", small(mut v, t.subtle)) }
+            summary_of(mut v, b, t)
             v.row("tools", ui.Box { gap: 2.0 }) { mut v =>
                 tool(mut v, "edit", "Edit", false, true, t, .EditMark(b.id))
                 tool(mut v, "renew", "Update", false, true, t, .Do(.RenewMark(b.id)))
@@ -356,13 +353,37 @@ priv fn cards(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
             }
         }
     }
-    slot(mut v, s.shelf.marks.len(), goal == .Some(s.shelf.marks.len()), t)
 }
 
-/// The room between two bookmarks, with a line where the one that is dragged would go.
-priv fn slot(mut v: ui.View<Msg>, i: u64, on: bool, t: ui.Theme) {
-    v.col("slot$i", ui.Box { h: .Fixed(8.0), justify: .Center }) { mut v =>
-        v.rect("line", ui.Box { h: .Fixed(3.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(if on { t.accent } else { ui.Color.clear() }) }) })
+/// What the list says about a bookmark.
+priv fn summary_of(mut v: ui.View<Msg>, b: pdbv.app.Bookmark, t: ui.Theme) {
+    v.text("name", pdbv.app.shorten(b.name, 26, false), ink(mut v, t, 13.0, true))
+    if b.note != "" { v.col("note", ui.Box { gap: 1.0 }) { mut v => paragraph(mut v, b.note, small(mut v, t.muted), 6) } }
+    if b.from == "" && b.measures is .Some(_) { v.text("kept", "with measurements", small(mut v, t.subtle)) }
+}
+
+/// The bookmark that is dragged, under the pointer. Its place in the list stays, but faint.
+priv fn carried(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let .Some(c) = s.carry else { return }
+    if !c.moved { return }
+    let .Some(at) = s.shelf.place(c.id) else { return }
+    let top = std.f32.clamp(c.top(), TOOLBAR, std.f32.max(h - STRIP - 40.0, TOOLBAR))
+    // A little to the left, as if it was lifted.
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: c.rect.x - 8.0, top } })
+    v.col("carried", ui.Box { h: .Fill, style: place }) { mut v =>
+        let card = v.style(ui.Style {
+            overlay: true, blocks_input: false, bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(t.accent), pad: ui.Insets.xy(8.0, 6.0)
+            shadow_blur: 22.0, shadow_dy: 8.0, shadow_alpha: 0.45
+        })
+        v.col("card", ui.Box { w: .Fixed(c.rect.w), h: .Hug, gap: 4.0, style: card }) { mut v => summary_of(mut v, s.shelf.marks[at], t) }
+    }
+    // The line where it would go is above it, or a large card would hide it.
+    let .Some(i) = s.goal() else { return }
+    let last = s.cards[s.cards.len() - 1]
+    let y = if i < s.cards.len() { s.cards[i].y - 4.0 } else { last.y + last.h + 4.0 }
+    let spot = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: c.rect.x, top: std.f32.max(y - 1.5, TOOLBAR) } })
+    v.col("goal", ui.Box { h: .Fill, style: spot }) { mut v =>
+        v.rect("line", ui.Box { w: .Fixed(c.rect.w), h: .Fixed(3.0), style: v.style(ui.Style { overlay: true, blocks_input: false, radius: 1.5, bg: .Some(t.accent) }) })
     }
 }
 
@@ -874,6 +895,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             strip(s, mut v, t)
         }
         inset(s, mut v, t, stage_w, stage_h)
+        carried(s, mut v, t, h)
         tooltip(s, mut v, t, w, h)
         menu(s, mut v, t, w, h)
         modal(s, mut v, t, h)

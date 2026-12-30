@@ -12,7 +12,7 @@ priv fn three() -> State {
 }
 
 priv fn drag(mut s: State, id: u64, from: f32, to: f32) {
-    for m in [Msg.Carry(id, from), .CarryTo(to), .Drop] { let _ = on(mut s, m.clone(), ui.Cmds.new<Msg>()) }
+    for m in [Msg.Carry(id, from, ui.Rect.zero()), .CarryTo(to), .Drop] { let _ = on(mut s, m.clone(), ui.Cmds.new<Msg>()) }
 }
 
 test "dragging a bookmark puts it in front of another" {
@@ -29,8 +29,10 @@ test "dragging a bookmark puts it in front of another" {
     // Not far enough to change anything.
     drag(mut s, 2, 220.0, 270.0)
     assert s.todo.len() == 0 && s.mark is .None
-    let _ = on(mut s, .Carry(2, 220.0), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Carry(2, 220.0, ui.Rect.zero()), ui.Cmds.new<Msg>())
     let _ = on(mut s, .CarryTo(0.0), ui.Cmds.new<Msg>())
+    // The card moves as far as the pointer.
+    assert s.carry is .Some(c) && c.moved && c.top() == -220.0
     let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
     let _ = on(mut s, .Drop, ui.Cmds.new<Msg>())
     assert s.todo.len() == 0

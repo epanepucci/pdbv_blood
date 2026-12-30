@@ -17,8 +17,9 @@ pub enum Msg {
     EditMark(u64)
     /// Closes the inset with the note.
     CloseNote
-    /// Dragging a bookmark in the list: which one, and the height of the pointer in the window.
-    Carry(u64, f32)
+    /// Dragging a bookmark in the list: which one, the height of the pointer in the window, and
+    /// where the bookmark is.
+    Carry(u64, f32, ui.Rect)
     CarryTo(f32)
     Drop
     LetGo
@@ -129,7 +130,10 @@ struct Glide {
 
 /// A bookmark that is dragged from one height of the window to another.
 @derive(Copy)
-pub struct Carry { pub id: u64, from: f32, pub y: f32, pub moved: bool }
+pub struct Carry { pub id: u64, from: f32, pub y: f32, pub moved: bool, pub rect: ui.Rect }
+
+/// The top of the bookmark that is dragged, which hangs where it was taken.
+pub fn Carry.top(c: Carry) -> f32 { c.rect.y + c.y - c.from }
 
 /// Where a bookmark is in the window.
 @derive(Copy)
@@ -755,7 +759,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .NewMark => s.act(.Bookmark, mut cmds)
         .EditMark(id) => s.open_form(.Some(id), mut cmds)
         .CloseNote => s.inset = false
-        .Carry(id, y) => s.carry = .Some(Carry { id, from: y, y, moved: false })
+        .Carry(id, y, rect) => s.carry = .Some(Carry { id, from: y, y, moved: false, rect })
         .CarryTo(y) => if s.carry is .Some(c) { s.carry = .Some(Carry { y, moved: c.moved || (y - c.from).abs() > 5.0, ..c }) }
         .Drop => if s.carry is .Some(c) {
             let goal = s.goal()
