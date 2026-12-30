@@ -93,6 +93,7 @@ pub fn commands(s: State) -> Vec<Choice> {
     out.push(command("Stereo: smaller angle", "Ctrl ←", .StereoAngle(-0.5)))
     out.push(command("Full screen", "F11", .FullScreen))
     if v.model.len() > 0 { out.push(Choice { label: "About this structure", keys: "", on: false, msg: .Summary }) }
+    if v.model.len() > 0 { out.push(Choice { label: "Bookmarks from papers and PDFs…", keys: "", on: false, msg: .Papers }) }
     out.push(Choice { label: "About pdbv", keys: "", on: false, msg: .About })
     out.push(Choice { label: if s.dark { "Light theme" } else { "Dark theme" }, keys: "", on: false, msg: .Theme })
     out.push(command("Thicker lines", "+", .Width(1)))
@@ -216,8 +217,9 @@ const SOME: u64 = 4
 /// The recent files, and the folders and structures of `s.folder`, that fit what was typed.
 pub fn search_files(s: State, typed: str) -> Vec<Choice> {
     let query = typed.lower()
-    let out = search_recent(s, typed, SOME)
-    if query == "" && s.recents.list.len() > SOME { out.push(Choice { label: "All recent files…", keys: "", on: false, msg: .Recent }) }
+    let papers = s.modal == .PaperFiles
+    let out = if papers { [] } else { search_recent(s, typed, SOME) }
+    if !papers && query == "" && s.recents.list.len() > SOME { out.push(Choice { label: "All recent files…", keys: "", on: false, msg: .Recent }) }
     if query == "" && s.folder != "/" { out.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)), more: "up from ${pdbv.app.shorten(s.folder, 50, true)}" }) }
     for f in s.files {
         if out.len() >= MOST { break }
@@ -226,7 +228,7 @@ pub fn search_files(s: State, typed: str) -> Vec<Choice> {
         out.push(if f.1 {
             Choice { label: "${f.0}/", keys: "folder", on: false, msg: .Folder(path) }
         } else {
-            Choice { label: f.0.clone(), keys: "", on: false, msg: .Open(path) }
+            Choice { label: f.0.clone(), keys: "", on: false, msg: if papers { .PaperFile(path) } else { .Open(path) } }
         })
     }
     out

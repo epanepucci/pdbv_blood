@@ -21,11 +21,13 @@ pub struct Shelf {
     pub marks: Vec<Bookmark> = []
     /// The last one that was deleted here, to bring it back.
     pub removed: Option<Bookmark> = .None
+    /// The same for all bookmarks of an article.
+    pub gone: Vec<Bookmark> = []
     /// Why the file can't be used, or nothing.
     pub trouble: str = ""
 }
 
-enum Change { Add(Bookmark), Replace(Bookmark), Remove(u64) }
+enum Change { Add(Bookmark), Replace(Bookmark), Remove(u64), AddAll(Vec<Bookmark>), RemoveFrom(str), PutBack(Vec<Bookmark>) }
 
 priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("HOME") ?? "." }
 
@@ -65,6 +67,7 @@ priv fn read_book(path: str) -> Result<Book, str> needs { std.sys.Fs } {
 pub fn Shelf.open(mut s: Shelf, v: View) needs { std.sys.Fs } {
     s.marks = []
     s.removed = .None
+    s.gone = []
     s.trouble = ""
     s.path = ""
     if v.model.len() == 0 { return }
@@ -115,7 +118,7 @@ priv fn Shelf.change(mut s: Shelf, change: Change) -> Option<str> needs { std.sy
     }
 }
 
-priv fn Book.apply(mut b: Book, change: Change) {
+fn Book.apply(mut b: Book, change: Change) {
     match change {
         .Add(m) => {
             let new = m.clone()
@@ -133,6 +136,14 @@ priv fn Book.apply(mut b: Book, change: Change) {
             b.bookmarks.push(m.clone())
         }
         .Remove(id) => b.bookmarks.retain { m => m.id != id },
+        // Those that are there already stay as they are, because they may have been changed.
+        .AddAll(list) => for m in list {
+            let old = false
+            for x in b.bookmarks { if x.from == m.from && x.place.center == m.place.center { old = true } }
+            if !old { b.apply(.Add(m.clone())) }
+        },
+        .RemoveFrom(source) => b.bookmarks.retain { m => m.from != source },
+        .PutBack(list) => for m in list { b.apply(.Replace(m.clone())) },
     }
 }
 
@@ -178,15 +189,47 @@ pub fn Shelf.renew(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
     let .Some(old) = s.find(id) else { return }
     let b = v.bookmark(old.name, old.note, old.measures is .Some(_))
     b.id = id
+    b.from = old.from.clone()
     let _ = s.tell(mut v, .Replace(b), "Bookmark ${old.name} has this view now")
 }
 
 pub fn Shelf.remove(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
     let .Some(old) = s.find(id) else { return }
-    if s.tell(mut v, .Remove(id), "Bookmark ${old.name} deleted") { s.removed = .Some(old) }
+    if s.tell(mut v, .Remove(id), "Bookmark ${old.name} deleted") {
+        s.removed = .Some(old)
+        s.gone = []
+    }
+}
+
+/// Adds bookmarks that were made from articles. Returns whether that worked.
+pub fn Shelf.add_all(mut s: Shelf, mut v: View, list: Vec<Bookmark>) -> bool needs { std.sys.Fs } {
+    let before = s.marks.len()
+    if !s.tell(mut v, .AddAll(list.clone()), "") { return false }
+    let new = if s.marks.len() > before { s.marks.len() - before } else { 0 }
+    let there = if list.len() > new { list.len() - new } else { 0 }
+    v.message = if new == 0 { "These bookmarks are there already" }
+        else if there > 0 { "$new bookmarks made; $there were there already" }
+        else if new == 1 { "1 bookmark made" }
+        else { "$new bookmarks made" }
+    true
+}
+
+/// Deletes all bookmarks that were made from an article.
+pub fn Shelf.remove_from(mut s: Shelf, mut v: View, source: str) needs { std.sys.Fs } {
+    if source == "" { return }
+    let old: Vec<Bookmark> = [m.clone() for m in s.marks if m.from == source]
+    if s.tell(mut v, .RemoveFrom(source.clone()), if old.len() == 1 { "1 bookmark deleted" } else { "${old.len()} bookmarks deleted" }) {
+        s.removed = .None
+        s.gone = old
+    }
 }
 
 pub fn Shelf.bring_back(mut s: Shelf, mut v: View) needs { std.sys.Fs } {
+    if s.gone.len() > 0 {
+        let list = s.gone.clone()
+        if s.tell(mut v, .PutBack(list), "The bookmarks are back") { s.gone = [] }
+        return
+    }
     let old: Bookmark = if s.removed is .Some(b) { b.clone() } else { return }
     let done = "Bookmark ${old.name} is back"
     if s.tell(mut v, .Replace(old), done) { s.removed = .None }

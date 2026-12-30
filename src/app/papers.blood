@@ -1,0 +1,133 @@
+/// Bookmarks from articles about the open structure.
+namespace pdbv.app
+
+/// The program that gets the text out of a PDF file, from the poppler tools.
+const READER: str = "pdftotext"
+/// The largest file to read as an article.
+const LARGEST_PAPER: u64 = 100_000_000
+
+/// Whether a file name looks like that of an article.
+pub fn is_paper(name: str) -> bool {
+    let n = name.lower()
+    n.ends_with(".pdf") || n.ends_with(".xml") || n.ends_with(".nxml") || n.ends_with(".txt")
+}
+
+/// The paragraphs of an article in a file: a PDF, the XML of PubMed Central, or plain text.
+pub fn read_paper(path: str) -> Result<Vec<pdbv.paper.Paragraph>, str> needs { std.sys.Fs, std.sys.Process } {
+    let file = std.sys.Fs.resolve(path) catch { _ => return .Err("Can't open $path") }
+    let name = file.lower()
+    let text: Vec<pdbv.paper.Paragraph> = if name.ends_with(".pdf") {
+        let c = std.sys.command(READER)
+        // The path starts with a slash, so it can't be taken for an option.
+        for a in ["-q", "-enc", "UTF-8", file.clone(), "-"] { std.sys.arg(mut c, a) }
+        c.stderr = .Null
+        std.sys.timeout(mut c, 30_000_000_000)
+        let got = std.sys.Process.run_status(c) catch { _ => return .Err("Reading PDF files needs the program $READER. It is in the package poppler-utils.") }
+        if got.timed_out || got.status != .Code(0) { return .Err("Can't read ${short_name(file)}. It may be damaged or need a password.") }
+        pdbv.paper.read_text(got.stdout)
+    } else {
+        let data = std.sys.Fs.read(file) catch { _ => return .Err("Can't open $path") }
+        if data.len() > LARGEST_PAPER { return .Err("${short_name(file)} is too large") }
+        if name.ends_with("xml") { pdbv.paper.read_xml(data) } else { pdbv.paper.read_text(std.text.from_utf8_lossy(data)) }
+    }
+    if text.len() == 0 { return .Err("There is no text in ${short_name(file)}. Scanned pages are only pictures.") }
+    .Ok(text)
+}
+
+/// The name of a file without its folder.
+pub fn short_name(path: str) -> str {
+    let cut = path.rfind("/") ?? return path.clone()
+    path[cut + 1..path.len()].clone()
+}
+
+/// What finds the main paper of a structure in PubMed Central, or nothing if the file names none.
+pub fn paper_term(a: pdbv.chem.About) -> str {
+    let number = std.num.parse_u64(a.pubmed.trim()) ?? 0
+    if number > 0 { "$number[pmid]" } else { doi_term(a) }
+}
+
+/// The same by its DOI. PubMed Central doesn't know the PubMed numbers of all new articles.
+pub fn doi_term(a: pdbv.chem.About) -> str {
+    let doi = a.doi.trim()
+    // A quote would end the text of the search.
+    if doi.starts_with("10.") && doi.contains("/") && doi.len() < 300 && !doi.contains("\"") { "\"$doi\"" } else { "" }
+}
+
+/// How the main paper is called in lists: `Cell 2020`.
+pub fn paper_title(a: pdbv.chem.About) -> str {
+    let source = "${a.journal} ${a.year}".trim()
+    if source == "" { "Main paper" } else { source }
+}
+
+/// The rotation that shows a place from outside the molecule.
+priv fn facing(v: View, at: pdbv.chem.V3) -> pdbv.gfx.Mat {
+    let out = pdbv.gfx.Mat.identity()
+    let d = at.sub(v.model.center())
+    let far = std.f32.sqrt(d.dot(d))
+    if far < 2.0 { return out }
+    let z = d.times(1.0 / far)
+    let up = if z.y.abs() > 0.9 { pdbv.chem.v3(1.0, 0.0, 0.0) } else { pdbv.chem.v3(0.0, 1.0, 0.0) }
+    let side = up.cross(z)
+    let x = side.times(1.0 / std.f32.sqrt(side.dot(side)))
+    let y = z.cross(x)
+    let row: u64 = 0
+    for a in [x, y, z] {
+        out.m[row] = a.x
+        out.m[4 + row] = a.y
+        out.m[8 + row] = a.z
+        row += 1
+    }
+    out
+}
+
+/// A bookmark of a place: its residues and ligands as sticks, with labels, filling the window.
+/// Everything else is as it is now.
+pub fn View.place_mark(v: View, p: pdbv.paper.Place, source: str) -> Bookmark {
+    let m: view pdbv.chem.Model = v.model
+    let list = p.residues.clone()
+    for g in p.guests { list.push(g) }
+    let sum = pdbv.chem.v3(0.0, 0.0, 0.0)
+    let count: f32 = 0.0
+    // The residues decide the middle, because a ligand can be long.
+    for r in p.residues {
+        let (from, to) = m.span(r)
+        for i in from..to {
+            sum = sum.add(m.atoms[i].at)
+            count += 1.0
+        }
+    }
+    let center = sum.times(1.0 / std.f32.max(count, 1.0))
+    let reach: f32 = 8.0
+    for r in p.residues {
+        let (from, to) = m.span(r)
+        for i in from..to { reach = std.f32.max(reach, m.atoms[i].at.dist(center) + 2.0) }
+    }
+
+    let note = if p.title == "" { "“${p.quote}”" } else { p.quote.clone() }
+    if p.section != "" { note = "$note\n${p.section}" }
+    let b = v.bookmark(p.label(3), note, false)
+    b.from = source.clone()
+    b.atoms = []
+    let turn = pdbv.gfx.Mat.scaling(EDGE / reach).mul(facing(v, center))
+    b.place = Place { center: xyz(center), shift: [0.0, 0.0, 0.0], turn: [turn.m[i] for i in 0..16], slab: [-EDGE * 1.3, EDGE * 1.3] }
+    let n = names_of(m)
+    b.show.residues = []
+    b.show.looks = []
+    for r in 1..m.residues() + 1 {
+        if !m.is_guest(r) || list.contains(r) { continue }
+        b.show.residues.push(n.residue(m, r))
+        b.show.looks.push(look_name(if m.sort(r) == .Ion { .Balls } else { .Sticks }))
+    }
+    for r in list {
+        b.show.residues.push(n.residue(m, r))
+        // Around a ligand, the residues are thinner than the ligand.
+        let thin = p.title != "" && !m.is_guest(r)
+        b.show.looks.push(look_name(if m.sort(r) == .Ion { .Balls } else if thin { .Lines } else { .Sticks }))
+    }
+    b.show.sphere = .None
+    b.show.objects.retain { o => o == "ribbons" || o == "trace" }
+    if b.show.objects.len() == 0 { b.show.objects.push("trace") }
+    b.show.objects.push("residues")
+    b.measures = .Some(Measures { labels: [n.atom(m, m.main_atom(r)) for r in p.residues] })
+    b
+}

@@ -1,0 +1,187 @@
+/// The dialog that makes bookmarks from articles about the structure.
+namespace pdbv.desk
+
+/// A place that was found, and whether it gets a bookmark.
+pub struct Find { pub place: pdbv.paper.Place, pub ligands: str = "", pub on: bool = true }
+
+/// What was found in one article.
+pub struct Source { pub title: str, pub note: str = "", pub finds: Vec<Find> = [] }
+
+pub struct Papers {
+    pub list: Vec<Source> = []
+    /// What is asked of PubMed Central now, or nothing.
+    pub waiting: str = ""
+    /// What went wrong. It stays until something else is tried.
+    pub trouble: str = ""
+}
+
+pub fn Papers.count(p: Papers) -> u64 {
+    let n: u64 = 0
+    for x in p.list { for f in x.finds { if f.on { n += 1 } } }
+    n
+}
+
+pub const NO_PAPER: str = "PubMed Central doesn't have the main paper. If you have its PDF, you can add it here."
+
+const SITES: str = "Ligand sites"
+
+fn plural(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+/// Adds what was found. The same article again takes the place of the old one.
+priv fn State.add_source(mut s: State, title: str, note: str, move places: Vec<pdbv.paper.Place>) {
+    s.papers.trouble = ""
+    let finds: Vec<Find> = []
+    for p in places {
+        let ligands = p.ligands(s.view.model)
+        finds.push(Find { place: p.clone(), ligands })
+    }
+    s.papers.list.retain { x => x.title != title }
+    s.papers.list.push(Source { title: title.clone(), note: note.clone(), finds })
+}
+
+/// Looks for places in the text of an article.
+pub fn State.read_article(mut s: State, title: str, text: [pdbv.paper.Paragraph], remark: str) {
+    let r = pdbv.paper.read_places(s.view.model, text)
+    let note = if r.named == 0 { "It names no residues by number." }
+        else if r.places.len() == 0 { "It names ${plural(r.named, "residue")}, but none that make a place in this structure." }
+        else { "${r.fitting} of the ${plural(r.named, "residue")} that it names are in this structure." }
+    s.add_source(title, if remark == "" { note } else { "$remark $note" }, move r.places)
+}
+
+pub fn State.find_sites(mut s: State) {
+    let places = pdbv.paper.ligand_places(s.view.model)
+    let note = if places.len() == 0 { "There are no ligands besides water, salts and the like." } else { "From the structure alone: residues close to each ligand." }
+    s.add_source(SITES, note, move places)
+}
+
+/// The article that arrived from PubMed Central.
+pub fn State.take_article(mut s: State, data: [u8]) {
+    s.papers.waiting = ""
+    let a: view pdbv.chem.About = s.view.model.about
+    let own = pdbv.paper.xml_doi(data)
+    // A search by DOI also finds articles that cite it.
+    if a.doi.starts_with("10.") && own != "" && own.lower() != a.doi.trim().lower() {
+        s.papers.trouble = NO_PAPER.clone()
+        return
+    }
+    let title = "Main paper: ${pdbv.app.paper_title(a)}"
+    let whole = pdbv.paper.has_body(data)
+    let text = pdbv.paper.read_xml(data)
+    s.toast = ""
+    s.read_article(title, text, if whole { "" } else { "Only the abstract is free to use. The PDF can be added." })
+}
+
+/// The bookmarks that were ticked.
+pub fn State.chosen_marks(s: State) -> Vec<pdbv.app.Bookmark> {
+    let out: Vec<pdbv.app.Bookmark> = []
+    for x in s.papers.list { for f in x.finds { if f.on { out.push(s.view.place_mark(f.place, x.title)) } } }
+    out
+}
+
+const WIDE: f32 = 640.0
+
+pub fn papers(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 60.0 } })
+    // The list is as high as its lines, if the window has room for that.
+    let tall: f32 = 0.0
+    let quotes: Vec<Vec<Vec<str>>> = []
+    let notes: Vec<Vec<str>> = []
+    for x in s.papers.list {
+        let rows: Vec<Vec<str>> = []
+        let note = wrap(x.note, 88)
+        tall += 38.0 + 16.0 * note.len().to_f32()
+        for f in x.finds {
+            let q = wrap(f.place.quote, 84)
+            if q.len() > 2 {
+                q.truncate(2)
+                q[1] = "${q[1]} …"
+            }
+            tall += 34.0 + 16.0 * q.len().to_f32()
+            rows.push(q)
+        }
+        quotes.push(rows)
+        notes.push(note)
+    }
+    let room = std.f32.max(h - 300.0, 80.0)
+    let n = s.papers.count()
+    v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
+        v.on_click(.Dismiss)
+        escape(mut v)
+        v.key(.Enter, ui.Mods {}, .PaperKeep)
+        let card = v.style(ui.Style {
+            overlay: true, bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(12.0)
+            shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.45
+        })
+        let dim = small(mut v, t.muted)
+        v.col("card", ui.Box { w: .Fixed(WIDE), gap: 6.0, style: card }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                v.text("name", "Bookmarks from papers", ink(mut v, t, 18.0, true))
+                v.space()
+                tool(mut v, "close", "Close", false, true, t, .Dismiss)
+            }
+            v.col("what", ui.Box { pad: ui.Insets { left: 8.0, bottom: 4.0 } }) { mut v =>
+                for line in ["Finds the residues that an article names together and that are close together in the", "structure. Files are read on this computer only."] { v.row(line, ui.Box { h: .Fixed(17.0) }) { mut v => v.text("text", line, dim) } }
+            }
+            v.row("ways", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                let has = pdbv.app.paper_term(s.view.model.about) != ""
+                tool(mut v, "main", if has { "Get the main paper" } else { "No main paper in the file" }, has, has && s.papers.waiting == "", t, .PaperMain)
+                tool(mut v, "file", "Add a PDF…", true, true, t, .PaperFiles)
+                tool(mut v, "sites", "Ligand sites", true, true, t, .PaperSites)
+            }
+            // The dialog covers the place of messages.
+            let said = if s.papers.trouble != "" { s.papers.trouble.clone() } else { s.toast.clone() }
+            if said != "" {
+                v.col("toast", ui.Box { pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+                    let look = small(mut v, if s.papers.trouble != "" || s.toast_bad { t.text } else { t.muted })
+                    let lines = wrap(said, 88)
+                    for i in 0..lines.len() { v.row_ix(i, ui.Box { h: .Fixed(17.0) }) { mut v => v.text("line", lines[i], look) } }
+                }
+            }
+            if s.papers.list.len() == 0 { return }
+            v.scroll("list", ui.Box { h: .Fixed(std.f32.min(tall, room)), pad: ui.Insets { right: 8.0 } }) { mut v =>
+                for i in 0..s.papers.list.len() {
+                    let x: view Source = s.papers.list[i]
+                    v.row("title$i", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                        v.text("text", pdbv.app.shorten(x.title, 62, false), ink(mut v, t, 13.0, true))
+                        v.space()
+                        if x.finds.len() > 1 {
+                            let all = !x.finds.any({ f => !f.on })
+                            tool(mut v, "all", if all { "Untick all" } else { "Tick all" }, false, true, t, .PaperAll(i))
+                        }
+                    }
+                    v.col("note$i", ui.Box { h: .Fixed(16.0 * notes[i].len().to_f32() + 4.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
+                        for k in 0..notes[i].len() { v.row_ix(k, ui.Box { h: .Fixed(16.0) }) { mut v => v.text("line", notes[i][k], dim) } }
+                    }
+                    for k in 0..x.finds.len() { found(mut v, "find$i-$k", x.finds[k], quotes[i][k], t, dim, .PaperTick(i, k)) }
+                }
+            }
+            v.row("buttons", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                v.text("hint", if tall > room { "Scroll for more" } else { "" }, small(mut v, t.subtle))
+                v.space()
+                tool(mut v, "keep", if n == 1 { "Make 1 bookmark" } else { "Make $n bookmarks" }, true, n > 0, t, .PaperKeep)
+            }
+        }
+    }
+}
+
+/// One place, with a box to tick.
+priv fn found(mut v: ui.View<Msg>, key: str, f: Find, quote: [str], t: ui.Theme, dim: ui.StyleId, move msg: Msg) {
+    let style = v.style(ui.Style { radius: 6.0, hover_bg: .Some(t.text.with_alpha(0.07)), pad: ui.Insets.xy(8.0, 6.0) })
+    v.row(key, ui.Box { h: .Fixed(34.0 + 16.0 * quote.len().to_f32()), gap: 10.0, style }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(f.on)
+        let look = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(if f.on { t.accent } else { t.subtle }), bg: .Some(if f.on { t.accent } else { ui.Color.clear() }) })
+        v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: look }) { mut v =>
+            if f.on { v.text("tick", "✓", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: ui.Font { size_pt: 11.0 } })) }
+        }
+        v.col("text", ui.Box {}) { mut v =>
+            v.row("name", ui.Box { h: .Fixed(20.0), align: .Center, gap: 10.0 }) { mut v =>
+                v.text("name", pdbv.app.shorten(f.place.label(5), 60, false), ink(mut v, t, 13.0, false))
+                if f.ligands != "" && f.place.title == "" { v.text("ligands", "with ${pdbv.app.shorten(f.ligands, 14, false)}", dim) }
+                v.space()
+                v.text("where", pdbv.app.shorten(f.place.section, 22, false), small(mut v, t.subtle))
+            }
+            for i in 0..quote.len() { v.row_ix(i, ui.Box { h: .Fixed(16.0) }) { mut v => v.text("line", quote[i], dim) } }
+        }
+    }
+}

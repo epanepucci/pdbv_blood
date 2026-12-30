@@ -123,6 +123,25 @@ Ctrl B keeps the view you see: the selected atoms, center, orientation, zoom and
 
 They are JSON files in `~/.local/share/pdbv/bookmarks`, one for each structure. The PDB code decides, so `3poz.pdb` and `3POZ.cif.gz` have the same bookmarks. Files without a code go by their path, and lose their bookmarks when they are moved. Atoms go by name; measurements of atoms that a file doesn't have are left out, which the program says.
 
+## Bookmarks from papers
+
+"Papers" in the list of bookmarks, or "Bookmarks from papers and PDFs" in Ctrl K, looks for the places that an article writes about. This is in the new window; the classic one lists the bookmarks that were made.
+
+- "Get the main paper" gets the paper that the file names from PubMed Central. Only its PubMed number or DOI is sent. Many papers aren't free to use there; then only the abstract comes, which hardly ever names residues.
+- "Add a PDF" reads an article from a file. Several can be added, also other papers about the structure. Besides PDF files, it takes plain text and the XML of PubMed Central. Files are read on this computer only.
+- "Ligand sites" needs no article: it takes the residues within 4 Å of each ligand, or 3.2 Å of a metal. Salts and buffers are left out, and so are the same sites in other copies of a chain.
+
+The list shows what was found, with the sentence and the section or page. Untick what isn't needed; the rest become bookmarks with the sentence as their note. They are listed under the name of the article, and "Delete all" removes those of one article. Your own bookmarks are never touched.
+
+This works by fixed rules, without a language model:
+
+- Names such as `Asp171`, `D171`, `aspartate 171` and `D297A` count if the structure has that residue with that number, or if the file says that it was mutated. Methods and references are skipped.
+- A place is a group of residues that one paragraph names and whose C-alphas are within 14 Å of one of them. A residue that is named at least 4 times can be a place alone. The 12 places that are named most are kept for each article.
+- An article that numbers residues differently from the file, or writes about several proteins, can lead to wrong places. The sentence in the note helps to check that.
+- Pages that are scanned pictures have no text to read.
+
+Reading PDF files needs `pdftotext`, from the package `poppler-utils`.
+
 ## The sphere
 
 A shows the atoms around the selected one, Ctrl A whole residues and Shift A side chains. While this sphere is shown, centering on another atom moves it there. F4 hides it.
@@ -195,10 +214,11 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 
 - `src/chem`: reading PDB and mmCIF files, atom types, geometry, bonds, helices and strands, ribbons
 - `src/density`: crystal symmetry, Fourier transform, contours
-- `src/net`: downloads
+- `src/net`: downloads from the Protein Data Bank and PubMed Central
 - `src/plots`: Ramachandran, chi and B-factor data
 - `src/gfx`: matrices and meshes
 - `src/win`: the C functions, windows and events, OpenGL, fonts
+- `src/paper`: articles as text, the residues they name, and the places these make
 - `src/app`: the viewer's state and actions, menus, bookmarks, the classic window
 - `src/desk`: the new interface
 

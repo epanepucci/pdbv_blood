@@ -1,0 +1,77 @@
+namespace pdbv.paper
+
+priv fn said(text: str) -> str {
+    let out = ""
+    for m in mentions(text) {
+        let into = ""
+        if m.into != 0 { into.push_scalar(m.into.to_u32()) }
+        out = "$out${short_name(m.kind)}${m.number}$into "
+    }
+    out.trim()
+}
+
+test "residues in a text" {
+    assert said("Asp171 and D172 face aspartate 173, Glu-174 and Tyr 175.") == "Asp171 Asp172 Asp173 Glu174 Tyr175"
+    assert said("the D297A mutant, Glu360Ala, K745M") == "Asp297A Glu360A Lys745M"
+    assert said("Cys6, 9 and 39") == "Cys6" && said("Cys39, 42 and 65 are near iron") == "Cys39 Cys42 Cys65"
+    assert said("aspartic acid 25; serine-195") == "Asp25 Ser195"
+    assert said("(R53Cζ–D462Cγ)") == "Arg53 Asp462"
+}
+
+test "what looks like a residue but isn't one" {
+    assert said("Fig. S13 and Table S12, supplementary Figs. S10 and S11") == ""
+    assert said("his 25 students met 12 people") == "" && said("C2 symmetry, B12, 3POZ, H2O, PF00069, Asp") == ""
+    assert said("distances to Tyr103 of 2.5 and 3 Å") == "Tyr103"
+}
+
+test "where a sentence ends" {
+    let s = sentences("See Fig. 2 for it. Smith et al. (2015) and J. Doe agree. Is it so? Yes.")
+    assert s.len() == 4 && s[0] == "See Fig. 2 for it." && s[1] == "Smith et al. (2015) and J. Doe agree." && s[3] == "Yes."
+}
+
+const ARTICLE: str = "<article><front><article-meta><article-id pub-id-type=\"doi\">10.1/a</article-id><abstract><p>Short &amp; sweet.</p></abstract></article-meta></front><body><sec><title>Results</title><p>Asp<sup>171</sup> binds<xref ref-type=\"bibr\">12</xref> &#945;.</p><!-- <p>no</p> --></sec><sec sec-type=\"methods\"><title>How</title><p>Primers for D5A.</p></sec></body><back><ref-list><ref><p>Old D9</p></ref></ref-list></back></article>"
+
+test "an article as XML" {
+    let data = std.bytes.of_str(ARTICLE)
+    let p = read_xml(data)
+    assert p.len() == 2 && p[0].section == "Abstract" && p[0].text == "Short & sweet."
+    assert p[1].section == "Results" && p[1].text == "Asp171 binds α."
+    assert has_body(data) && !has_body(std.bytes.of_str("<article><front/></article>")) && xml_doi(data) == "10.1/a"
+    // Cut off anywhere, it still ends.
+    for n in 0..data.len() { let _ = read_xml(data[0..n]) }
+}
+
+test "the text of a PDF" {
+    let p = read_text("Results\n\nThe residues are im-\nportant, as Asp-\n171 shows.\n\n\u{c}Next page.\n\nReferences\n\n1. Old D9 paper.\n")
+    assert p.len() == 2 && p[0].text == "The residues are important, as Asp-171 shows." && p[0].section == "page 1" && p[1].section == "page 2"
+    assert said(p[0].text) == "Asp171"
+}
+
+/// Residues at these places along a line, all in chain A.
+priv fn chain(list: [(str, u64, f32)]) -> pdbv.chem.Model fails { pdbv.chem.BadFile } {
+    let text = ""
+    let n: u64 = 0
+    for r in list {
+        n += 1
+        text.push("${if r.0 == "ZN" { "HETATM" } else { "ATOM  " }}${pdbv.plots.right("$n", 5)}  ${if r.0 == "ZN" { "ZN " } else { "CA " }} ${pdbv.plots.right(r.0, 3)} A${pdbv.plots.right("${r.1}", 4)}    ${pdbv.plots.fixed(r.2, 8, 3)}   0.000   0.000  1.00 10.00\n")
+    }
+    let m = pdbv.chem.Model.new()
+    m.add(std.bytes.of_str(text))?
+    m
+}
+
+test "a place is named together and close together" {
+    let m = chain([("ASP", 20, 0.0), ("TYR", 40, 4.0), ("GLU", 60, 8.0), ("LYS", 80, 90.0), ("ZN", 200, 2.0)])?
+    let r = read_places(m, [Paragraph { text: "We saw much. Here Asp20, Tyr40, Glu60 and Lys80 matter, not Trp99.", section: "Results" }])
+    assert r.named == 5 && r.fitting == 4 && r.places.len() == 1
+    let p: view Place = r.places[0]
+    assert p.residues.len() == 3 && p.name(2) == "Asp20, Tyr40 +1" && p.ligands(m) == "ZN" && p.section == "Results"
+    assert p.quote == "Here Asp20, Tyr40, Glu60 and Lys80 matter, not Trp99."
+    assert read_places(m, [Paragraph { text: "Asp20 and Lys80." }]).places.len() == 0
+}
+
+test "places of ligands need no article" {
+    let m = chain([("HIS", 20, 0.0), ("HIS", 40, 4.0), ("GLU", 60, 30.0), ("ZN", 200, 2.0)])?
+    let p = ligand_places(m)
+    assert p.len() == 1 && p[0].title == "ZN 200A" && p[0].residues.len() == 2
+}

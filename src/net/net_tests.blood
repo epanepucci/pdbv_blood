@@ -12,3 +12,10 @@ test "addresses" {
     assert address("3POZ", .Map) == "https://files.rcsb.org/validation/download/3poz_validation_2fo-fc_map_coef.cif.gz"
     assert address("3POZ", .Difference) == "https://files.rcsb.org/validation/download/3poz_validation_fo-fc_map_coef.cif.gz"
 }
+
+test "articles of PubMed Central" {
+    assert address("21454582[pmid]", .Search) == "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pmc&term=21454582%5Bpmid%5D"
+    assert address("3099692", .Article) == "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=3099692&rettype=xml"
+    assert first_id(std.bytes.of_str("<R><Count>1</Count><IdList>\n<Id>3099692</Id>\n</IdList></R>")) == .Some("3099692")
+    for bad in ["", "<IdList/>", "<IdList></IdList>", "<IdList><Id>1&x=2</Id></IdList>", "<IdList><Id></Id>"] { assert first_id(std.bytes.of_str(bad)) is .None }
+}

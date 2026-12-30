@@ -48,6 +48,18 @@ pub enum Msg {
     Folder(str)
     Open(str)
     Fetch(str)
+    /// Opens the dialog that makes bookmarks from articles.
+    Papers
+    PaperMain
+    PaperFiles
+    PaperFile(str)
+    PaperSites
+    /// Ticks a place of an article, or all of them.
+    PaperTick(u64, u64)
+    PaperAll(u64)
+    PaperKeep
+    /// Deletes all bookmarks of an article.
+    DropPaper(str)
     /// Opens a web address in the browser.
     Web(str)
     Query(str)
@@ -63,7 +75,7 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Recent, Text, Code, Mark, Summary }
+pub enum Modal { None, Commands, Files, Recent, Text, Code, Mark, Summary, Papers, PaperFiles }
 
 @derive(Copy, Eq)
 pub enum NoteKey { Enter, Back, Up, Down }
@@ -113,6 +125,8 @@ struct Grab { dock: u64, x: f32, y: f32, moved: bool }
 /// Work that needs files, done after the messages.
 pub enum Task {
     Act(pdbv.app.Action), List(str), Open(str), Fetch(str), Recent, Web(str)
+    /// Gets the main paper, reads one from a file, makes the ticked bookmarks, or deletes those of an article.
+    Article, Read(str), Keep, DropPaper(str)
     /// Saves a bookmark: a new one or the one with this number, its name, note, and whether to keep measurements.
     Mark(Option<u64>, str, str, bool)
 }
@@ -130,6 +144,7 @@ pub struct State {
     pub shelf: pdbv.app.Shelf = pdbv.app.Shelf { folder: "" }
     pub recents: pdbv.app.Recents = pdbv.app.Recents { folder: "" }
     pub form: Form = Form {}
+    pub papers: Papers = Papers {}
     /// The molecule, in bands from the top.
     pub bands: Vec<Band> = []
     pub docks: Vec<Dock> = []
@@ -505,14 +520,14 @@ priv fn State.open_modal(mut s: State, modal: Modal, mut cmds: ui.Cmds<Msg>) {
     s.query = ""
     s.choice = 0
     s.refresh()
-    if modal != .Summary { cmds.focus(FIELD()) }
+    if modal != .Summary && modal != .Papers { cmds.focus(FIELD()) }
 }
 
 /// Looks up what was typed again.
 pub fn State.refresh(mut s: State) {
     s.found = match s.modal {
         .Commands => search(s, s.query),
-        .Files => search_files(s, s.query),
+        .Files | .PaperFiles => search_files(s, s.query),
         .Recent => search_recent(s, s.query, 100),
         _ => [],
     }
@@ -755,7 +770,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.todo.push(.List(s.folder.clone()))
         }
         .Folder(path) => {
-            s.open_modal(.Files, mut cmds)
+            s.open_modal(if s.modal == .PaperFiles { .PaperFiles } else { .Files }, mut cmds)
             s.todo.push(.List(move path))
         }
         .Open(path) => {
@@ -766,6 +781,36 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.modal = .None
             s.todo.push(.Fetch(move code))
         }
+        .Papers => if s.view.model.len() == 0 { s.notify("Open a structure first", true) } else {
+            s.toast = ""
+            s.papers.trouble = ""
+            s.open_modal(.Papers, mut cmds)
+        }
+        .PaperMain => if s.papers.waiting == "" {
+            s.papers.trouble = ""
+            s.todo.push(.Article)
+        }
+        .PaperFiles => {
+            s.open_modal(.PaperFiles, mut cmds)
+            s.todo.push(.List(s.folder.clone()))
+        }
+        .PaperFile(path) => {
+            s.toast = ""
+            s.papers.trouble = ""
+            s.open_modal(.Papers, mut cmds)
+            s.todo.push(.Read(move path))
+        }
+        .PaperSites => {
+            s.toast = ""
+            s.find_sites()
+        }
+        .PaperTick(i, k) => if i < s.papers.list.len() && k < s.papers.list[i].finds.len() { s.papers.list[i].finds[k].on = !s.papers.list[i].finds[k].on }
+        .PaperAll(i) => if i < s.papers.list.len() {
+            let on = s.papers.list[i].finds.any({ f => !f.on })
+            for k in 0..s.papers.list[i].finds.len() { s.papers.list[i].finds[k].on = on }
+        }
+        .PaperKeep => if s.papers.count() > 0 { s.todo.push(.Keep) }
+        .DropPaper(source) => s.todo.push(.DropPaper(move source))
         .Web(address) => s.todo.push(.Web(move address))
         .Query(text) => {
             s.query = move text
@@ -798,12 +843,13 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                     .None => if s.query.trim() == "" { s.modal = .None } else { s.notify("${s.query.trim()} is not a PDB code", true) },
                 }
             } else if s.choice < s.found.len() {
-                s.modal = .None
+                // Folders have to know which files are wanted.
+                if s.modal != .PaperFiles { s.modal = .None }
                 cmds.send(s.found[s.choice].msg.clone())
             }
         }
         .Choose(i) => if i < s.found.len() {
-            s.modal = .None
+            if s.modal != .PaperFiles { s.modal = .None }
             cmds.send(s.found[i].msg.clone())
         }
         .MenuInto(i) => if s.menu is .Some(m) && i < m.items.len() {
@@ -813,6 +859,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Dismiss => {
             // The innermost thing that is open closes.
             if s.menu is .Some(_) { s.menu = .None }
+            else if s.modal == .PaperFiles { s.open_modal(.Papers, mut cmds) }
             else if s.modal != .None { s.modal = .None }
             else {
                 s.sketch = .None

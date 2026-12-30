@@ -155,10 +155,15 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     let marks = main.child("body").child("marks")
     g.base = marks.child("head")
     g.act("new", "Keep the view you see", .Bookmark)
+    g.add("papers", "Make bookmarks from the main paper or a PDF", "")
     g.add("close", "Close the bookmarks", "")
     g.base = marks.child("removed")
     g.add("back", "Bring the bookmark back", "")
     for b in s.shelf.marks {
+        if b.from != "" {
+            g.base = marks.child("from${b.id}")
+            g.add("drop", "Delete all bookmarks from ${pdbv.app.shorten(b.from, 40, false)}", "")
+        }
         if marks.index(b.id) == id { g.found = .Some(Tip { text: "Go to this view", keys: "" }) }
         g.base = marks.index(b.id).child("tools")
         g.add("edit", "Change the name and the note", "")

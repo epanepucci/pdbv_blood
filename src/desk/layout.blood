@@ -35,12 +35,12 @@ pub fn plot_title(plot: pdbv.app.Plot) -> str {
     }
 }
 
-priv fn small(mut v: ui.View<Msg>, color: ui.Color) -> ui.StyleId {
+fn small(mut v: ui.View<Msg>, color: ui.Color) -> ui.StyleId {
     v.style(ui.Style { color: .Some(color), font: ui.Font { size_pt: 12.0 } })
 }
 
 /// Plain text.
-priv fn ink(mut v: ui.View<Msg>, t: ui.Theme, size_pt: f32, strong: bool) -> ui.StyleId {
+fn ink(mut v: ui.View<Msg>, t: ui.Theme, size_pt: f32, strong: bool) -> ui.StyleId {
     v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt, face: if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } } })
 }
 
@@ -261,10 +261,17 @@ priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
             v.text("title", "Bookmarks", ink(mut v, t, 13.0, true))
             v.space()
+            tool(mut v, "papers", "Papers", false, s.view.model.len() > 0, t, .Papers)
             tool(mut v, "new", "New", false, s.view.model.len() > 0, t, .NewMark)
             tool(mut v, "close", "×", false, true, t, .Marks)
         }
-        if s.shelf.removed is .Some(b) {
+        if s.shelf.gone.len() > 0 {
+            v.row("removed", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                v.text("text", "Deleted ${plural(s.shelf.gone.len(), "bookmark")}", dim)
+                v.space()
+                tool(mut v, "back", "Undo", false, true, t, .Do(.BringBackMark))
+            }
+        } else if s.shelf.removed is .Some(b) {
             v.row("removed", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
                 v.text("text", "Deleted ${pdbv.app.shorten(b.name, 16, false)}", dim)
                 v.space()
@@ -274,15 +281,26 @@ priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         if s.shelf.trouble != "" {
             v.col("trouble", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, s.shelf.trouble, dim, 100) }
         } else if s.shelf.marks.len() == 0 {
-            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, "Ctrl B keeps the view you see, with its measurements and a note.", dim, 100) }
+            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, "Ctrl B keeps the view you see, with its measurements and a note. Papers makes bookmarks from articles about this structure.", dim, 100) }
         }
         let card = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(t.text.with_alpha(0.07)) })
+        let source = ""
         for b in s.shelf.marks {
+            if b.from != source {
+                source = b.from.clone()
+                if source != "" {
+                    v.row("from${b.id}", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                        v.text("text", pdbv.app.shorten(source, 24, false), dim)
+                        v.space()
+                        tool(mut v, "drop", "Delete all", false, true, t, .DropPaper(source.clone()))
+                    }
+                }
+            }
             v.col_ix(b.id, ui.Box { gap: 4.0, style: card }) { mut v =>
                 v.on_click(.Do(.GoTo(b.id)))
                 v.text("name", pdbv.app.shorten(b.name, 26, false), ink(mut v, t, 13.0, true))
                 if b.note != "" { v.col("note", ui.Box { gap: 1.0 }) { mut v => paragraph(mut v, b.note, dim, 6) } }
-                if b.measures is .Some(_) { v.text("kept", "with measurements", small(mut v, t.subtle)) }
+                if b.from == "" && b.measures is .Some(_) { v.text("kept", "with measurements", small(mut v, t.subtle)) }
                 v.row("tools", ui.Box { gap: 2.0 }) { mut v =>
                     tool(mut v, "edit", "Edit", false, true, t, .EditMark(b.id))
                     tool(mut v, "renew", "Update", false, true, t, .Do(.RenewMark(b.id)))
@@ -374,7 +392,7 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
                 v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", describe(s.view, atom), small(mut v, t.text)) }
             }
         }
-        if s.toast != "" && s.modal != .Summary {
+        if s.toast != "" && s.modal != .Summary && s.modal != .Papers {
             let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { bottom: 18.0 } })
             v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, style: place }) { mut v =>
                 let pill = v.style(ui.Style {
@@ -580,6 +598,7 @@ priv fn fact(mut v: ui.View<Msg>, key: str, name: str, value: [str], more: [str]
 priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     if s.modal == .None { return }
     if s.modal == .Summary { return summary(s, mut v, t, h) }
+    if s.modal == .Papers { return papers(s, mut v, t, h) }
     let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 84.0 } })
     v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
         v.on_click(.Dismiss)
@@ -591,6 +610,7 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         v.col("card", ui.Box { w: .Fixed(560.0), gap: 4.0, style: card }) { mut v =>
             let hint = match s.modal {
                 .Files => "Open a PDB or mmCIF file",
+                .PaperFiles => "Add an article: PDF, XML or text",
                 .Recent => "Recent files",
                 .Mark => "Name of the bookmark",
                 .Code => "PDB code, for example 3POZ",
@@ -657,7 +677,7 @@ priv fn form(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
 }
 
 /// Keys outside an overlay don't work while it is open, so each one has its own Escape.
-priv fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
+fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 
 /// The keys that are characters.
 const PLAIN_KEYS: str = "abcdefghilmnoprstuvwxyz123-=+,.[]"

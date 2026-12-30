@@ -25,7 +25,7 @@ priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
     for folders in [true, false] {
         for e in found {
             let is_folder = e.kind == .Dir
-            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !is_model(e.name)) { continue }
+            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !(if s.modal == .PaperFiles { pdbv.app.is_paper(e.name) } else { is_model(e.name) })) { continue }
             s.files.push((e.name.clone(), is_folder))
         }
     }
@@ -61,6 +61,7 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             view.dress_like(s.view)
             s.view = move view
             s.shelf.open(s.view)
+            s.papers = Papers {}
             s.recents.add(path, s.view.model.title)
             s.hover = .None
             s.menu = .None
@@ -80,7 +81,22 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
 priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
     let done = net.poll(0)
     for g in done {
-        if g.error != "" { s.notify(g.error, true) } else if g.want != .Model {
+        if g.want.text() {
+            // Not for a structure that was closed in the meantime.
+            if g.code != s.papers.waiting { continue }
+            if g.error != "" {
+                s.papers.waiting = ""
+                s.papers.trouble = g.error.clone()
+            } else if g.want == .Article { s.take_article(g.data) }
+            else if pdbv.net.first_id(g.data) is .Some(id) && net.get(id, .Article) { s.papers.waiting = id }
+            else {
+                let next = pdbv.app.doi_term(s.view.model.about)
+                if g.want == .Search && next != "" && next != g.code && net.get(next, .Search) { s.papers.waiting = next } else {
+                    s.papers.waiting = ""
+                    s.papers.trouble = NO_PAPER.clone()
+                }
+            }
+        } else if g.error != "" { s.notify(g.error, true) } else if g.want != .Model {
             s.view.take_map(g, net)
             s.tell()
             s.stale = true
@@ -92,7 +108,7 @@ priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.
         }
     }
     if net.busy() {
-        let text = "Fetching from the Protein Data Bank: ${net.progress()}"
+        let text = "${if s.papers.waiting != "" { "Getting the paper from PubMed Central" } else { "Fetching from the Protein Data Bank" }}: ${net.progress()}"
         if text == s.toast { return false }
         s.notify(text, false)
         return true
@@ -136,6 +152,29 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 s.tell()
             }
             .Open(path) => s.open(path),
+            .Article => {
+                let term = pdbv.app.paper_term(s.view.model.about)
+                if term == "" { s.papers.trouble = "The file doesn't say which paper it belongs to" }
+                else if net.get(term, .Search) { s.papers.waiting = term }
+                else { s.papers.trouble = "Can't use libcurl" }
+            }
+            .Read(path) => match pdbv.app.read_paper(path) {
+                .Ok(text) => s.read_article(pdbv.app.short_name(path), text, ""),
+                .Err(why) => s.papers.trouble = why,
+            }
+            .Keep => {
+                let list = s.chosen_marks()
+                if s.shelf.add_all(mut s.view, list) {
+                    s.modal = .None
+                    s.settings = false
+                    s.marks = true
+                }
+                s.tell()
+            }
+            .DropPaper(source) => {
+                s.shelf.remove_from(mut s.view, source)
+                s.tell()
+            }
             .Web(address) => if browse(address) { s.notify("Opening $address", false) } else { s.notify("No browser found for $address", true) },
             .Fetch(code) => {
                 let path = pdbv.app.model_name(code)

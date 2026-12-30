@@ -108,3 +108,27 @@ test "a link waits for the main loop, and leaves the summary open" {
     send(mut s, .Web("https://doi.org/10.1/a"))
     assert s.modal == .Summary && s.todo.len() == 1 && s.todo[0] is .Web(address) && address == "https://doi.org/10.1/a"
 }
+
+test "places are ticked, and only those become bookmarks" {
+    let s = two()
+    send(mut s, .Papers)
+    assert s.modal == .Papers
+    s.read_article("a.pdf", [pdbv.paper.Paragraph { text: "Nothing here." }], "")
+    assert s.papers.list.len() == 1 && s.papers.count() == 0
+    send(mut s, .PaperKeep)
+    assert s.todo.len() == 0
+    let place = pdbv.paper.Place { residues: [1], names: ["Ala1"], quote: "Ala1 is here.", section: "page 2" }
+    s.papers.list[0].finds = [Find { place: place.clone() }, Find { place }]
+    send(mut s, .PaperTick(0, 1))
+    assert s.papers.count() == 1
+    let marks = s.chosen_marks()
+    assert marks.len() == 1 && marks[0].from == "a.pdf" && marks[0].name == "Ala1" && marks[0].note == "“Ala1 is here.”\npage 2"
+    send(mut s, .PaperAll(0))
+    assert s.papers.count() == 2
+    send(mut s, .PaperAll(0))
+    assert s.papers.count() == 0
+    // Closing the list of files leads back.
+    send(mut s, .PaperFiles)
+    send(mut s, .Dismiss)
+    assert s.modal == .Papers
+}

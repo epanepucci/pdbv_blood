@@ -14,6 +14,8 @@ pub struct Bookmark {
     pub show: Show
     /// The measurements, if they are kept.
     pub measures: Option<Measures> = .None
+    /// The article that it was made from, or nothing.
+    pub from: str = ""
 }
 
 @derive(std.Json)
@@ -71,7 +73,7 @@ const CONTENTS_NAMES: [(Contents, str); 3] = [(.Atoms, "atoms"), (.Residues, "re
 
 const LOOK_NAMES: [(pdbv.chem.Look, str); 3] = [(.Lines, "lines"), (.Sticks, "sticks"), (.Balls, "balls and sticks")]
 
-priv fn look_name(look: pdbv.chem.Look) -> str {
+fn look_name(look: pdbv.chem.Look) -> str {
     for l in LOOK_NAMES { if l.0 == look { return l.1.clone() } }
     ""
 }
@@ -93,7 +95,7 @@ pub struct Kept {
 /// models, gets a number: `12A#2`.
 struct NameTable { at: std.Map<str, Vec<u64>> }
 
-priv fn names_of(m: pdbv.chem.Model) -> NameTable {
+fn names_of(m: pdbv.chem.Model) -> NameTable {
     let at: std.Map<str, Vec<u64>> = std.Map.new<str, Vec<u64>>()
     for r in 1..m.residues() + 1 {
         let (from, to) = m.span(r)
@@ -103,7 +105,7 @@ priv fn names_of(m: pdbv.chem.Model) -> NameTable {
     NameTable { at }
 }
 
-priv fn NameTable.residue(n: NameTable, m: pdbv.chem.Model, r: u64) -> str {
+fn NameTable.residue(n: NameTable, m: pdbv.chem.Model, r: u64) -> str {
     let id = m.atoms[m.span(r).0].resid.clone()
     let list = n.at.get_view_str(id) ?? return id
     for i in 1..list.len() { if list[i] == r { return "$id#${i + 1}" } }
@@ -170,7 +172,7 @@ priv fn NameTable.range(n: NameTable, m: pdbv.chem.Model, s: Stretch) -> Option<
     .Some(Range { from: m.span(std.num.min(from, to)).0, to: m.span(std.num.max(from, to)).1 - 1, color: s.color })
 }
 
-priv fn xyz(p: pdbv.chem.V3) -> Vec<f32> { [p.x, p.y, p.z] }
+fn xyz(p: pdbv.chem.V3) -> Vec<f32> { [p.x, p.y, p.z] }
 
 priv fn point(list: [f32]) -> Option<pdbv.chem.V3> {
     if list.len() != 3 { return .None }

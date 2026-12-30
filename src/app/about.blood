@@ -20,17 +20,7 @@ priv fn Facts.add(mut f: Facts, name: str, value: str, more: str) {
 pub fn paper_link(a: pdbv.chem.About) -> str {
     let doi = a.doi.trim()
     if doi.starts_with("10.") && doi.contains("/") && doi.len() < 300 {
-        let out = "https://doi.org/"
-        for b in std.bytes.of_str(doi) {
-            let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '.' || b == '-' || b == '_'
-            if plain { out.push_scalar(b.to_u32()) } else {
-                let digits = "0123456789ABCDEF"
-                let high = (b / 16).to_u64()
-                let low = (b % 16).to_u64()
-                out = "$out%${digits[high..high + 1]}${digits[low..low + 1]}"
-            }
-        }
-        return out
+        return "https://doi.org/${pdbv.net.encoded(doi)}"
     }
     // Entries without a number have -1.
     let number = std.num.parse_u64(a.pubmed) ?? 0

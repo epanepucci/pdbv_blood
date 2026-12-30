@@ -1,0 +1,146 @@
+/// Finds the residues that a text names, such as `Asp171`, `D171`, `aspartate 171` and `D297A`.
+namespace pdbv.paper
+
+@derive(Copy, Eq)
+pub struct Mention {
+    /// The one-letter code of the amino acid, and its number.
+    pub kind: u8
+    pub number: u32
+    /// What it was changed to, or 0.
+    pub into: u8
+    /// Where it is in the text.
+    pub from: u64
+    pub to: u64
+}
+
+const NAMES: [(str, str, u8); 20] = [
+    ("ala", "alanine", 'A'), ("arg", "arginine", 'R'), ("asn", "asparagine", 'N'), ("asp", "aspartate", 'D'), ("cys", "cysteine", 'C'),
+    ("gln", "glutamine", 'Q'), ("glu", "glutamate", 'E'), ("gly", "glycine", 'G'), ("his", "histidine", 'H'), ("ile", "isoleucine", 'I'),
+    ("leu", "leucine", 'L'), ("lys", "lysine", 'K'), ("met", "methionine", 'M'), ("phe", "phenylalanine", 'F'), ("pro", "proline", 'P'),
+    ("ser", "serine", 'S'), ("thr", "threonine", 'T'), ("trp", "tryptophan", 'W'), ("tyr", "tyrosine", 'Y'), ("val", "valine", 'V'),
+]
+const ACIDS: [(str, u8); 2] = [("aspartic acid", 'D'), ("glutamic acid", 'E')]
+
+pub fn amino(b: u8) -> bool {
+    for n in NAMES { if n.2 == b { return true } }
+    false
+}
+
+/// The code of an amino acid as in `Asp`.
+pub fn short_name(kind: u8) -> str {
+    for n in NAMES { if n.2 == kind { return "${n.0[0..1].upper()}${n.0[1..3]}" } }
+    "?"
+}
+
+/// Whether `word`, in small letters, is at `at`, whatever the case there.
+priv fn here(data: [u8], at: u64, word: str) -> bool {
+    if at + word.len() > data.len() { return false }
+    for i in 0..word.len() { if std.text.ascii_lower(data[at + i]) != word.byte(i) { return false } }
+    true
+}
+
+/// How long a space, hyphen or bracket between a name and its number is.
+priv fn gap(data: [u8], at: u64) -> u64 {
+    if at >= data.len() { return 0 }
+    if data[at] == ' ' || data[at] == '-' || data[at] == '(' { return 1 }
+    if data[at] == 0xc2 && at + 1 < data.len() && data[at + 1] == 0xa0 { return 2 }
+    // Hyphens, dashes and thin spaces: U+2009 to U+2013, and U+202F.
+    if data[at] == 0xe2 && at + 2 < data.len() && data[at + 1] == 0x80 && ((data[at + 2] >= 0x89 && data[at + 2] <= 0x93) || data[at + 2] == 0xaf) { return 3 }
+    0
+}
+
+/// The number at `at`, of one to four digits, and where it ends.
+priv fn number(data: [u8], at: u64) -> Option<(u32, u64)> {
+    let i = at
+    let n: u32 = 0
+    while i < data.len() && digit(data[i]) {
+        if i - at >= 4 { return .None }
+        n = n * 10 + (data[i] - '0').to_u32()
+        i += 1
+    }
+    if i == at || n == 0 { .None } else { .Some((n, i)) }
+}
+
+/// The three-letter code or the name of an amino acid at `at`, and where it ends.
+priv fn long_name(data: [u8], at: u64) -> Option<(u8, u64)> {
+    for a in ACIDS { if here(data, at, a.0) { return .Some((a.1, at + a.0.len())) } }
+    for n in NAMES {
+        if !here(data, at, n.0) { continue }
+        if here(data, at, n.1) { return .Some((n.2, at + n.1.len())) }
+        // `his` and `met` are words too.
+        let capital = data[at] >= 'A' && data[at] <= 'Z'
+        if capital && (at + 3 >= data.len() || !letter(data[at + 3])) { return .Some((n.2, at + 3)) }
+    }
+    .None
+}
+
+/// Whether the words before a one-letter code say that it is a figure or a table, such as `S13`.
+priv fn is_figure(data: [u8], at: u64) -> bool {
+    let from = if at > 48 { at - 48 } else { 0 }
+    for i in from..at {
+        for word in ["fig", "table", "movie", "video", "supp", "si appendix", "dataset", "scheme", "section", "text s"] { if here(data, i, word) { return true } }
+    }
+    false
+}
+
+pub fn mentions(text: str) -> Vec<Mention> {
+    let data = std.bytes.of_str(text)
+    let out: Vec<Mention> = []
+    let i: u64 = 0
+    while i < data.len() {
+        // Only at the start of a word.
+        if !letter(data[i]) || (i > 0 && (letter(data[i - 1]) || digit(data[i - 1]) || data[i - 1] >= 0xc3 && data[i - 1] < 0xe0)) {
+            i += 1
+            continue
+        }
+        if long_name(data, i) is .Some((kind, end)) {
+            let start = end + gap(data, end)
+            if number(data, start) is .Some((n, stop)) {
+                let into: u8 = 0
+                let last = stop
+                // `Asp297Ala`, and also `Asp297A`.
+                if long_name(data, stop) is .Some((k, e)) {
+                    into = k
+                    last = e
+                } else if stop < data.len() && amino(data[stop]) && (stop + 1 >= data.len() || (!letter(data[stop + 1]) && !digit(data[stop + 1]) && data[stop + 1] < 0x80)) {
+                    into = data[stop]
+                    last = stop + 1
+                }
+                out.push(Mention { kind, number: n, into, from: i, to: last })
+                i = last
+                // `Asp82, 85 and 171`: the name counts for all of them.
+                loop {
+                    let next = i
+                    if here(data, next, ", and ") { next += 6 } else if here(data, next, ", ") { next += 2 } else if here(data, next, " and ") { next += 5 } else if here(data, next, "/") { next += 1 } else { break }
+                    let .Some((m, e)) = number(data, next) else { break }
+                    // Not `5 Å`, `3 of` or `2.5`.
+                    let after: u8 = if e < data.len() { data[e] } else { '.' }
+                    let far = if m > n { m - n } else { n - m }
+                    let ends = after == ',' || after == ')' || after == ';' || (after == '.' && !(e + 1 < data.len() && digit(data[e + 1]))) || here(data, e, " and ") || here(data, e, " are ") || here(data, e, " in ") || here(data, e, " of ")
+                    if m < 10 || far > 600 || !ends { break }
+                    out.push(Mention { kind, number: m, into: 0, from: next, to: e })
+                    i = e
+                }
+                continue
+            }
+            i = end
+            continue
+        }
+        // `D171`. One digit would be too little, as in `C2`.
+        if amino(data[i]) && number(data, i + 1) is .Some((n, stop)) && stop - i > 2 {
+            let next: u8 = if stop < data.len() { data[stop] } else { ' ' }
+            let after: u8 = if stop + 1 < data.len() { data[stop + 1] } else { ' ' }
+            let changed = amino(next) && !letter(after) && !digit(after) && after < 0x80
+            // An atom may follow, as in `R53Cζ`.
+            let atom = (next == 'C' || next == 'N' || next == 'O' || next == 'S') && (after == 0xce || after == 0xcf)
+            if (!letter(next) || changed || atom) && !is_figure(data, i) {
+                let last = if changed { stop + 1 } else { stop }
+                out.push(Mention { kind: data[i], number: n, into: if changed { next } else { 0 }, from: i, to: last })
+                i = last
+                continue
+            }
+        }
+        while i < data.len() && (letter(data[i]) || digit(data[i])) { i += 1 }
+    }
+    out
+}

@@ -47,6 +47,7 @@ priv fn display_menu(v: View) -> Vec<Item> {
 /// The bookmarks, each with its note and what can be done with it.
 priv fn mark_menu(shelf: Shelf) -> Vec<Item> {
     let out: Vec<Item> = [item("Add: ctrl-B", .Bookmark)]
+    if shelf.gone.len() > 0 { out.push(item("Undo: delete ${shelf.gone.len()} bookmarks", .BringBackMark)) }
     if shelf.removed is .Some(b) { out.push(item("Undo: delete ${shorten(b.name, 24, false)}", .BringBackMark)) }
     for b in shelf.marks {
         // More would not fit on the screen.

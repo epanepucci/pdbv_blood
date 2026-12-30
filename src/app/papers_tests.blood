@@ -1,0 +1,44 @@
+namespace pdbv.app
+
+test "how the main paper is looked up" {
+    let a = pdbv.chem.About {}
+    assert paper_term(a) == ""
+    a.pubmed = "-1"
+    assert paper_term(a) == ""
+    a.pubmed = "21454582"
+    assert paper_term(a) == "21454582[pmid]"
+    a.doi = "10.1074/jbc.M110.206193"
+    assert paper_term(a) == "21454582[pmid]"
+    assert doi_term(a) == "\"10.1074/jbc.M110.206193\""
+    a.pubmed = "?"
+    assert paper_term(a) == "\"10.1074/jbc.M110.206193\""
+    a.doi = "10.1/a\" OR b"
+    assert paper_term(a) == ""
+}
+
+test "files of articles" {
+    assert is_paper("A.PDF") && is_paper("x.nxml") && !is_paper("x.cif.gz") && short_name("/a/b.pdf") == "b.pdf"
+}
+
+priv fn mark(name: str, from: str, x: f32) -> Bookmark {
+    let v = View.new(pdbv.chem.Model.new(), "a.pdb")
+    let b = v.bookmark(name, "", false)
+    b.from = from.clone()
+    b.place.center = [x, 0.0, 0.0]
+    b
+}
+
+test "bookmarks of a paper come and go together" {
+    let b = Book {}
+    b.apply(.Add(mark("own", "", 1.0)))
+    b.apply(.AddAll([mark("a", "p.pdf", 1.0), mark("b", "p.pdf", 2.0)]))
+    assert b.bookmarks.len() == 3
+    // Again, nothing is doubled.
+    b.apply(.AddAll([mark("a", "p.pdf", 1.0), mark("c", "q.pdf", 1.0)]))
+    assert b.bookmarks.len() == 4
+    let old: Vec<Bookmark> = [m.clone() for m in b.bookmarks if m.from == "p.pdf"]
+    b.apply(.RemoveFrom("p.pdf"))
+    assert b.bookmarks.len() == 2
+    b.apply(.PutBack(old))
+    assert b.bookmarks.len() == 4
+}

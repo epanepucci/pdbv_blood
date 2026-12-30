@@ -1,5 +1,5 @@
-/// Downloads files from the Protein Data Bank a little at a time, so that the window goes on
-/// working. Only the name of the entry is sent.
+/// Downloads files from the Protein Data Bank, and articles from PubMed Central, a little at a time,
+/// so that the window goes on working. Only the name of the entry or of the article is sent.
 namespace pdbv.net
 
 /// What a download is for.
@@ -9,6 +9,9 @@ pub enum Want {
     /// Map coefficients: 2Fo-Fc, or the difference map Fo-Fc.
     Map
     Difference
+    /// Which article of PubMed Central this is, from a search text, and the article itself.
+    Search
+    Article
 }
 
 struct Job { easy: u64, file: u64, memory: u64, code: str, want: Want }
@@ -43,12 +46,47 @@ pub fn entry_code(text: str) -> Option<str> {
     .Some(t)
 }
 
+/// The service of the National Center for Biotechnology Information for programs.
+const NCBI: str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+
+/// A text as a part of a web address.
+pub fn encoded(text: str) -> str {
+    let digits = std.bytes.of_str("0123456789ABCDEF")
+    let out = ""
+    for b in std.bytes.of_str(text) {
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '.' || b == '-' || b == '_'
+        if plain { out.push_scalar(b.to_u32()) } else {
+            out.push_scalar(37)
+            out.push_scalar(digits[(b / 16).to_u64()].to_u32())
+            out.push_scalar(digits[(b % 16).to_u64()].to_u32())
+        }
+    }
+    out
+}
+
+/// The number of the first article that a search found.
+pub fn first_id(answer: [u8]) -> Option<str> {
+    let text = std.text.from_utf8_lossy(answer)
+    let at = text.find("<IdList>") ?? return .None
+    let rest = text[at..text.len()].clone()
+    let from = (rest.find("<Id>") ?? return .None) + 4
+    let to = rest.find("</Id>") ?? return .None
+    if to <= from || to - from > 12 { return .None }
+    for b in std.bytes.of_str(rest[from..to]) { if b < '0' || b > '9' { return .None } }
+    .Some(rest[from..to].clone())
+}
+
+/// Whether it comes from PubMed Central.
+pub fn Want.text(w: Want) -> bool { w == .Search || w == .Article }
+
 pub fn address(code: str, want: Want) -> str {
     let c = code.lower()
     match want {
         .Model => "https://files.rcsb.org/download/${if c.len() == 4 { code.clone() } else { c.clone() }}.cif.gz",
         .Map => "https://files.rcsb.org/validation/download/${c}_validation_2fo-fc_map_coef.cif.gz",
         .Difference => "https://files.rcsb.org/validation/download/${c}_validation_fo-fc_map_coef.cif.gz",
+        .Search => "$NCBI/esearch.fcgi?db=pmc&term=${encoded(code)}",
+        .Article => "$NCBI/efetch.fcgi?db=pmc&id=${encoded(code)}&rettype=xml",
     }
 }
 
@@ -142,9 +180,11 @@ pub fn Net.poll(mut n: Net, ms: i32) -> Vec<Got> needs { Curl, std.Unsafe } {
         let code = n.jobs[k].code.clone()
         let want = n.jobs[k].want
         let data = n.end(k)
-        let error = if result != 0 { "Can't reach the Protein Data Bank: ${Curl.error_text(result).to_str() ?? "unknown error"}" }
+        let who = if want.text() { "PubMed Central" } else { "The Protein Data Bank" }
+        let error = if result != 0 { "Can't reach ${if want.text() { who } else { "the Protein Data Bank" }}: ${Curl.error_text(result).to_str() ?? "unknown error"}" }
             else if status == 404 { missing(code, want) }
-            else if status != 200 { "The Protein Data Bank answered with error $status" }
+            else if status == 429 { "$who has too many requests now. Try again in a moment." }
+            else if status != 200 { "$who answered with error $status" }
             else { "" }
         out.push(Got { code, want, data, error })
     }
@@ -154,6 +194,7 @@ pub fn Net.poll(mut n: Net, ms: i32) -> Vec<Got> needs { Curl, std.Unsafe } {
 priv fn missing(code: str, want: Want) -> str {
     match want {
         .Model => "The Protein Data Bank has no entry $code",
+        .Search | .Article => "PubMed Central doesn't have this article",
         _ => "There is no electron density for $code. Only crystal structures with deposited data have it.",
     }
 }

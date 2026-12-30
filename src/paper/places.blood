@@ -1,0 +1,354 @@
+/// The places in a structure that an article writes about: residues that it names together and that
+/// are also close together. That leaves out most of those that only fit by chance.
+namespace pdbv.paper
+
+pub struct Place {
+    /// Residues of the model, in the order of the text, and the ligands beside them.
+    pub residues: Vec<u64>
+    /// Their names as the article writes them, such as `Asp297`. One that is changed in the
+    /// structure has that behind it: `Asp297Ala`.
+    pub names: Vec<str> = []
+    pub guests: Vec<u64> = []
+    /// What it is called, if not by its residues.
+    pub title: str = ""
+    pub section: str = ""
+    /// The sentence that names most of them.
+    pub quote: str = ""
+    pub score: u64 = 0
+    /// How many residues the paragraph of the quote names.
+    strength: u64 = 0
+}
+
+pub struct Reading {
+    /// How many different residues the text names, and how many of them the structure has.
+    pub named: u64 = 0
+    pub fitting: u64 = 0
+    pub places: Vec<Place> = []
+}
+
+/// How far from the middle one of a place its other residues are, in Å between C-alphas.
+const REACH: f32 = 14.0
+/// How close a ligand is to a place it belongs to.
+const TOUCH: f32 = 4.5
+const MOST: u64 = 12
+/// How often a residue has to be named to be a place alone.
+const OFTEN: u64 = 4
+const QUOTE: u64 = 320
+
+/// Changed residues that files name differently.
+const CHANGED: [(str, u8); 10] = [("SEP", 'S'), ("TPO", 'T'), ("PTR", 'Y'), ("CSO", 'C'), ("CME", 'C'), ("CSD", 'C'), ("KCX", 'K'), ("MLY", 'K'), ("LLP", 'K'), ("HYP", 'P')]
+
+priv fn code_of(resname: str) -> u8 {
+    for c in CHANGED { if c.0 == resname { return c.1 } }
+    if resname.len() == 3 && pdbv.chem.one_letter(resname) is .Some(l) { l.byte(0) } else { 0 }
+}
+
+priv fn key(kind: u8, number: u32) -> u64 { number.to_u64() * 256 + kind.to_u64() }
+
+/// Finds the residues of a structure by type and number.
+struct Index {
+    at: std.Map<u64, Vec<(u64, u8)>>
+    /// Residues that the file says were changed: which and into what.
+    made: Vec<(u64, u8)>
+    spots: Vec<pdbv.chem.V3>
+}
+
+priv fn index_of(m: pdbv.chem.Model) -> Index {
+    let at: std.Map<u64, Vec<(u64, u8)>> = std.Map.new()
+    let spots: Vec<pdbv.chem.V3> = [pdbv.chem.v3(0.0, 0.0, 0.0)]
+    for r in 1..m.residues() + 1 {
+        spots.push(m.atoms[m.main_atom(r)].at)
+        if m.sort(r) != .Protein { continue }
+        let a: view pdbv.chem.Atom = m.atoms[m.span(r).0]
+        let code = code_of(a.resname)
+        if code == 0 { continue }
+        let n: u64 = 0
+        for b in std.bytes.of_str(a.resid) { if digit(b) { n = n * 10 + (b - '0').to_u64() } else { break } }
+        if n == 0 { continue }
+        let list = at.get(n) ?? []
+        list.push((r, code))
+        at.insert(n, list)
+    }
+    let made: Vec<(u64, u8)> = []
+    for x in m.about.molecules { for c in mentions(x.mutation.replace(",", " ")) { if c.into != 0 { made.push((key(c.kind, c.number), c.into)) } } }
+    Index { at, made, spots }
+}
+
+/// All residues that a mention can mean: one in each copy of the chain.
+priv fn Index.find(x: Index, m: Mention) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let list = x.at.get(m.number.to_u64()) ?? return out
+    for e in list {
+        let fits = e.1 == m.kind || (m.into != 0 && e.1 == m.into)
+        if !fits { for c in x.made { if c.0 == key(m.kind, m.number) && c.1 == e.1 { fits = true } } }
+        if fits { out.push(e.0) }
+    }
+    out
+}
+
+/// A residue that a paragraph names, and those of the structure that it can be.
+struct Named { id: u64, options: Vec<u64> }
+
+/// The largest group of close residues, one for each name, and which names they are.
+priv fn gather(x: Index, list: [Named]) -> (Vec<u64>, Vec<u64>) {
+    let best: Vec<u64> = []
+    let names: Vec<u64> = []
+    let least: f32 = std.f32.INFINITY
+    for seed in list {
+        for s in seed.options {
+            let group: Vec<u64> = []
+            let who: Vec<u64> = []
+            let sum: f32 = 0.0
+            for k in 0..list.len() {
+                let near: u64 = 0
+                let d: f32 = REACH
+                for o in list[k].options {
+                    let e = x.spots[o].dist(x.spots[s])
+                    if e < d {
+                        d = e
+                        near = o
+                    }
+                }
+                if near == 0 || group.contains(near) { continue }
+                group.push(near)
+                who.push(k)
+                sum += d
+            }
+            // A little closer isn't a reason to prefer another copy of the chain.
+            if group.len() > best.len() || (group.len() == best.len() && sum < least - 1.0) {
+                best = group
+                names = who
+                least = sum
+            }
+        }
+    }
+    (best, names)
+}
+
+/// The sentence with most of the names, without the rest of the paragraph.
+priv fn quote(text: str, ids: [u64]) -> str {
+    let best = ""
+    let most: u64 = 0
+    for s in sentences(text) {
+        let seen: Vec<u64> = []
+        for m in mentions(s) {
+            let id = key(m.kind, m.number)
+            for i in ids { if i == id && !seen.contains(id) { seen.push(id) } }
+        }
+        if seen.len() > most {
+            most = seen.len()
+            best = s.clone()
+        }
+    }
+    pdbv.app.shorten(best, QUOTE, false)
+}
+
+/// The ligands, sugars and ions that touch one of these residues.
+priv fn guests_of(m: pdbv.chem.Model, guests: [u64], residues: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for g in guests {
+        let (from, to) = m.span(g)
+        let near = false
+        for r in residues {
+            let (a, b) = m.span(r)
+            for i in from..to { for j in a..b { if !near && m.atoms[i].at.dist(m.atoms[j].at) < TOUCH { near = true } } }
+            if near { break }
+        }
+        if near { out.push(g) }
+    }
+    out
+}
+
+/// Whether most of the smaller group is also in the other one.
+priv fn alike(a: [u64], b: [u64]) -> bool {
+    let same: u64 = 0
+    for x in a { for y in b { if x == y { same += 1 } } }
+    same * 2 > std.num.min(a.len(), b.len()) && same * 4 >= std.num.max(a.len(), b.len())
+}
+
+pub fn read_places(m: pdbv.chem.Model, text: [Paragraph]) -> Reading {
+    let x = index_of(m)
+    let found: Vec<Vec<Mention>> = [mentions(p.text) for p in text]
+
+    // How often each residue is named. A short code that is everywhere is the name of something,
+    // such as the protein M45.
+    let counts: std.Map<u64, u64> = std.Map.new()
+    let short: std.Map<u64, u64> = std.Map.new()
+    let all: u64 = 0
+    for list in found {
+        for a in list {
+            let id = key(a.kind, a.number)
+            counts.insert(id, (counts.get(id) ?? 0) + 1)
+            if a.to - a.from <= 5 && a.into == 0 { short.insert(id, (short.get(id) ?? 0) + 1) }
+            all += 1
+        }
+    }
+
+    let out = Reading {}
+    let seen: Vec<u64> = []
+    let single: Vec<(u64, u64, u64)> = []
+    let ids: Vec<Vec<u64>> = []
+    for p in 0..text.len() {
+        let list: Vec<Named> = []
+        for a in found[p] {
+            let id = key(a.kind, a.number)
+            let often = short.get(id) ?? 0
+            if often > 30 && often * 4 > all { continue }
+            let options = x.find(a)
+            if !seen.contains(id) {
+                seen.push(id)
+                out.named += 1
+                if options.len() > 0 { out.fitting += 1 }
+                if options.len() > 0 && (counts.get(id) ?? 0) >= OFTEN { single.push((id, options[0], p)) }
+            }
+            let old = false
+            for e in list { if e.id == id { old = true } }
+            if options.len() > 0 && !old { list.push(Named { id, options }) }
+        }
+        while list.len() > 1 {
+            let (group, who) = gather(x, list)
+            if group.len() < 2 { break }
+            let names: Vec<u64> = [list[k].id for k in who]
+            let rest: Vec<Named> = []
+            for k in 0..list.len() { if !who.contains(k) { rest.push(Named { id: list[k].id, options: list[k].options.clone() }) } }
+            list = rest
+            // The same place may be in several paragraphs.
+            let k: u64 = 0
+            while k < ids.len() && !alike(ids[k], names) { k += 1 }
+            let strength = names.len()
+            if k == ids.len() {
+                out.places.push(Place { residues: group, section: text[p].section.clone(), quote: quote(text[p].text, names), strength })
+                ids.push(names)
+                continue
+            }
+            if strength > out.places[k].strength {
+                out.places[k].section = text[p].section.clone()
+                out.places[k].quote = quote(text[p].text, names)
+                out.places[k].strength = strength
+            }
+            out.places[k].score += 2
+            for i in 0..names.len() {
+                if ids[k].contains(names[i]) || ids[k].len() >= 16 { continue }
+                // The copy that belongs to this place.
+                let number = names[i] / 256
+                let kind = (names[i] % 256).to_u8()
+                let near: u64 = 0
+                let d = REACH
+                for o in x.find(Mention { kind, number: number.to_u32(), into: 0, from: 0, to: 0 }) {
+                    let e = x.spots[o].dist(x.spots[out.places[k].residues[0]])
+                    if e < d {
+                        d = e
+                        near = o
+                    }
+                }
+                if near == 0 { continue }
+                ids[k].push(names[i])
+                out.places[k].residues.push(near)
+            }
+        }
+    }
+    for s in single {
+        let old = false
+        for list in ids { if list.contains(s.0) { old = true } }
+        if old { continue }
+        ids.push([s.0])
+        out.places.push(Place { residues: [s.1], section: text[s.2].section.clone(), quote: quote(text[s.2].text, [s.0]), strength: 1 })
+    }
+
+    let guests: Vec<u64> = [r for r in 1..m.residues() + 1 if m.is_guest(r)]
+    for k in 0..out.places.len() {
+        out.places[k].guests = guests_of(m, guests, out.places[k].residues)
+        for id in ids[k] { out.places[k].score += std.num.min(counts.get(id) ?? 0, 6) }
+        if out.places[k].guests.len() > 0 { out.places[k].score += 3 }
+    }
+    for k in 0..out.places.len() {
+        for i in 0..out.places[k].residues.len() {
+            let kind = (ids[k][i] % 256).to_u8()
+            let now = code_of(m.atoms[m.span(out.places[k].residues[i]).0].resname)
+            out.places[k].names.push("${short_name(kind)}${ids[k][i] / 256}${if now != kind { short_name(now) } else { "" }}")
+        }
+    }
+    // The most important ones first.
+    out.places.sort_by_key { p => 1000000 - p.score }
+    if out.places.len() > MOST { out.places.truncate(MOST) }
+    out
+}
+
+/// The names of the residues, at most `most` of them: `Asp82, Tyr103, Arg106 +4`.
+pub fn Place.name(p: Place, most: u64) -> str {
+    let out = ""
+    for i in 0..std.num.min(p.names.len(), most) { out = if out == "" { p.names[i].clone() } else { "$out, ${p.names[i]}" } }
+    if p.names.len() > most { "$out +${p.names.len() - most}" } else { out }
+}
+
+/// What a place is called in lists.
+pub fn Place.label(p: Place, most: u64) -> str { if p.title != "" { p.title.clone() } else { p.name(most) } }
+
+/// Parts of buffers and the like, which are seldom of interest.
+const COMMON: [str; 40] = [
+    "SO4", "PO4", "GOL", "EDO", "PEG", "PG4", "PGE", "1PE", "P6G", "PE4", "MPD", "DMS", "ACT", "ACY", "FMT", "CIT", "FLC", "TRS", "MES", "EPE",
+    "BME", "DTT", "IPA", "EOH", "MOH", "IMD", "NH4", "NO3", "NA", "CL", "K", "BR", "IOD", "UNX", "UNL", "TLA", "MLI", "BCT", "CO3", "DOD",
+]
+
+/// The residues around each ligand, sugar and metal of a structure, without an article. Of the same
+/// site in several copies of a chain, only the first counts.
+pub fn ligand_places(m: pdbv.chem.Model) -> Vec<Place> {
+    let out: Vec<Place> = []
+    let seen: Vec<Vec<u64>> = []
+    let done: Vec<u64> = []
+    for g in 1..m.residues() + 1 {
+        if out.len() >= MOST { break }
+        if !m.is_guest(g) || done.contains(g) { continue }
+        let a: view pdbv.chem.Atom = m.atoms[m.span(g).0]
+        if among(COMMON, a.resname.trim()) { continue }
+        // The other sugars of a chain belong to it.
+        let whole: Vec<u64> = [g]
+        let k: u64 = 0
+        while k < whole.len() && whole.len() < 40 {
+            for r in m.residues_beside(whole[k], 1.8) { if m.is_guest(r) && !whole.contains(r) { whole.push(r) } }
+            k += 1
+        }
+        for r in whole { done.push(r) }
+        let residues: Vec<u64> = []
+        let ids: Vec<u64> = []
+        let names: Vec<str> = []
+        for w in whole {
+            for r in m.residues_beside(w, if m.sort(w) == .Ion { 3.2 } else { 4.0 }) {
+                if m.sort(r) != .Protein || residues.contains(r) { continue }
+                let b: view pdbv.chem.Atom = m.atoms[m.span(r).0]
+                let n: u64 = 0
+                for c in std.bytes.of_str(b.resid) { if digit(c) { n = n * 10 + (c - '0').to_u64() } else { break } }
+                let code = code_of(b.resname)
+                residues.push(r)
+                ids.push(n * 256 + code.to_u64())
+                names.push(if code == 0 { "${b.resname}$n" } else { "${short_name(code)}$n" })
+            }
+        }
+        // One residue alone is a sugar on the surface, or an ion in water.
+        if residues.len() < 2 { continue }
+        let old = false
+        for list in seen { if alike(list, ids) { old = true } }
+        if old { continue }
+        seen.push(ids)
+        let p = Place { residues, names, guests: whole }
+        let what = p.ligands(m)
+        p.title = "$what ${a.resid.trim()}"
+        p.quote = "${p.name(16)}"
+        p.section = m.full_name(g)
+        out.push(p)
+    }
+    out
+}
+
+/// The names of the ligands of a place, each once.
+pub fn Place.ligands(p: Place, m: pdbv.chem.Model) -> str {
+    let names: Vec<str> = []
+    let out = ""
+    for g in p.guests {
+        let n = m.atoms[m.span(g).0].resname.clone()
+        if names.contains(n) { continue }
+        out = if out == "" { n.clone() } else { "$out, $n" }
+        names.push(n)
+    }
+    out
+}

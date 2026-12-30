@@ -1,0 +1,333 @@
+/// Articles as plain paragraphs: from the XML of PubMed Central, and from the text of a PDF.
+namespace pdbv.paper
+
+pub struct Paragraph {
+    /// The title of the part of the article that it is in, or the page of a PDF.
+    pub section: str = ""
+    pub text: str
+}
+
+/// The longest paragraph. PDF files often don't show where one ends, so longer ones are cut.
+const LONGEST: u64 = 1800
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+priv fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn among(list: [str], word: str) -> bool {
+    for w in list { if w == word { return true } }
+    false
+}
+
+/// Whether nothing of interest is said in a part with this title. Methods name the residues of
+/// constructs and primers, and other parts those of other people's papers.
+pub fn dull(title: str) -> bool {
+    let t = title.lower()
+    for word in ["method", "material", "experimental procedure", "acknowledg", "reference", "bibliography", "literature cited", "funding", "data availability", "author contribution", "conflict", "competing", "supporting information", "supplementa", "abbreviation", "footnote", "ethic"] {
+        if t.contains(word) { return true }
+    }
+    false
+}
+
+/// One space between words.
+priv fn tidy(text: str) -> str {
+    let out = std.text.Builder.new()
+    let gap = false
+    let any = false
+    let from: u64 = 0
+    let data = std.bytes.of_str(text)
+    for i in 0..data.len() + 1 {
+        if i < data.len() && data[i] > ' ' { continue }
+        if i > from {
+            if any { out.push_str(" ") }
+            out.push_str(text[from..i])
+            any = true
+        }
+        from = i + 1
+    }
+    out.finish()
+}
+
+/// What an entity such as `&amp;` or `&#945;` stands for.
+priv fn entity(name: str) -> str {
+    match name {
+        "lt" => return "<",
+        "gt" => return ">",
+        "amp" => return "&",
+        "quot" => return "\"",
+        "apos" => return "'",
+        _ => (),
+    }
+    if !name.starts_with("#") { return " " }
+    let n: u32 = 0
+    let hex = name.starts_with("#x") || name.starts_with("#X")
+    let data = std.bytes.of_str(name)
+    for i in (if hex { 2 } else { 1u64 })..data.len() {
+        let b = data[i]
+        let d: u32 = if digit(b) { (b - '0').to_u32() } else if hex && b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if hex && b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { return " " }
+        n = n * (if hex { 16 } else { 10 }) + d
+        if n > 0x10ffff { return " " }
+    }
+    // Halves of a pair are no characters.
+    if n < 32 || (n >= 0xd800 && n < 0xe000) { return " " }
+    let out = ""
+    out.push_scalar(n)
+    out
+}
+
+/// Parts of an article's XML that are no sentences of its own.
+const SKIPPED: [str; 17] = [
+    "ref-list", "table-wrap", "author-notes", "permissions", "funding-group", "custom-meta-group", "trans-abstract", "sub-article", "response",
+    "tex-math", "mml:math", "contrib-group", "supplementary-material", "fn-group", "ack", "processing-meta", "object-id",
+]
+
+/// The value of an attribute in what is between `<` and `>`.
+priv fn attribute(tag: str, name: str) -> str {
+    let at = tag.find(" $name=\"") ?? return ""
+    let rest = tag[at + name.len() + 3..tag.len()].clone()
+    rest[0..rest.find("\"") ?? rest.len()].clone()
+}
+
+/// The paragraphs of an article in the XML format of PubMed Central (JATS). Without a body, only
+/// the abstract is there.
+pub fn read_xml(data: [u8]) -> Vec<Paragraph> {
+    let out: Vec<Paragraph> = []
+    let titles: Vec<str> = []
+    // Text of the open paragraphs and titles. A figure can be inside a paragraph.
+    let open: Vec<std.text.Builder> = []
+    // The elements that are skipped, by name, while one is open.
+    let skip = ""
+    let deep: u64 = 0
+    let at: u64 = 0
+    while at < data.len() {
+        let end = at
+        while end < data.len() && data[end] != '<' && data[end] != '&' { end += 1 }
+        if end > at && deep == 0 && open.len() > 0 { open[open.len() - 1].push_str(std.text.from_utf8_lossy(data[at..end])) }
+        if end >= data.len() { break }
+        at = end + 1
+        if data[end] == '&' {
+            let stop = at
+            while stop < data.len() && stop < at + 12 && data[stop] != ';' { stop += 1 }
+            if stop < data.len() && data[stop] == ';' {
+                if deep == 0 && open.len() > 0 { open[open.len() - 1].push_str(entity(std.text.from_utf8_lossy(data[at..stop]))) }
+                at = stop + 1
+            }
+            continue
+        }
+        // Comments and the like.
+        if at < data.len() && (data[at] == '!' || data[at] == '?') {
+            let comment = at + 2 < data.len() && data[at + 1] == '-' && data[at + 2] == '-'
+            while at < data.len() && !(data[at] == '>' && (!comment || (data[at - 1] == '-' && data[at - 2] == '-'))) { at += 1 }
+            at += 1
+            continue
+        }
+        let stop = at
+        while stop < data.len() && data[stop] != '>' { stop += 1 }
+        let tag = std.text.from_utf8_lossy(data[at..std.num.min(stop, data.len())])
+        at = stop + 1
+        let closing = tag.starts_with("/")
+        let single = tag.ends_with("/")
+        let from: u64 = if closing { 1 } else { 0 }
+        let to = from
+        while to < tag.len() && tag.byte(to) > ' ' && tag.byte(to) != '/' { to += 1 }
+        let name = tag[from..to].clone()
+        if deep > 0 {
+            if name == skip && !single { if closing { deep -= 1 } else { deep += 1 } }
+            continue
+        }
+        if !closing && !single {
+            // Numbers of references would join those of residues.
+            if among(SKIPPED, name) || (name == "xref" && attribute(tag, "ref-type") == "bibr") {
+                skip = name
+                deep = 1
+                continue
+            }
+        }
+        if single { continue }
+        match name {
+            "sec" => if closing { let _ = titles.pop() catch { _ => "" } } else { titles.push(if attribute(tag, "sec-type").contains("method") { "Methods" } else { "" }) },
+            "abstract" => if closing { titles.clear() } else { titles = ["Abstract"] },
+            "fig" => if closing { let _ = titles.pop() catch { _ => "" } } else { titles.push("Figure") },
+            "p" | "title" => {
+                if !closing {
+                    open.push(std.text.Builder.new())
+                    continue
+                }
+                let b = open.pop() catch { _ => continue }
+                let text = tidy(b.finish())
+                if text == "" { continue }
+                if name == "title" {
+                    let k = titles.len()
+                    // The caption of a figure has a title too, which is a sentence.
+                    if k > 0 && titles[k - 1] == "Figure" { out.push(Paragraph { section: "Figure", text }) }
+                    else if k > 0 && titles[k - 1] != "Methods" { titles[k - 1] = text }
+                    continue
+                }
+                let bad = false
+                for t in titles { if dull(t) { bad = true } }
+                if bad { continue }
+                let section = ""
+                for t in titles { if t != "" { section = t.clone() } }
+                out.push(Paragraph { section, text })
+            }
+            // Cells and lines are separate words.
+            "break" | "td" | "list-item" | "label" => if open.len() > 0 { open[open.len() - 1].push_str(" ") },
+            _ => (),
+        }
+    }
+    out
+}
+
+/// The DOI of the article itself, not of one that it cites.
+pub fn xml_doi(data: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(data[0..std.num.min(data.len(), 20000)])
+    let at = text.find("<article-id pub-id-type=\"doi\">") ?? return ""
+    let rest = text[at + 30..text.len()].clone()
+    let end = rest.find("<") ?? return ""
+    rest[0..end].trim()
+}
+
+/// Whether XML has the article itself, not only its abstract.
+pub fn has_body(data: [u8]) -> bool {
+    let word = std.bytes.of_str("<body")
+    let i: u64 = 0
+    while i + word.len() < data.len() {
+        if data[i] == '<' && data[i..i + word.len()] == word { return true }
+        i += 1
+    }
+    false
+}
+
+/// Whether a line stands alone as the title of a part.
+priv fn is_title(line: str) -> bool {
+    if line.len() < 5 || line.len() > 90 { return false }
+    let first = line.byte(0)
+    if !((first >= 'A' && first <= 'Z') || digit(first)) { return false }
+    let last = line.byte(line.len() - 1)
+    if last == '.' || last == ',' || last == ';' || last == ':' || last == '-' { return false }
+    // Names, numbers and addresses aren't titles.
+    let letters: u64 = 0
+    for b in std.bytes.of_str(line) { if letter(b) || b == ' ' || b >= 0x80 { letters += 1 } }
+    letters * 10 >= line.len() * 8 && !line.contains("@") && !line.lower().contains("doi")
+}
+
+/// The well-known titles, which count also when they are at the start of a block.
+priv fn known_title(line: str) -> bool {
+    let t = line.trim().lower()
+    let from: u64 = 0
+    while from < t.len() && (digit(t.byte(from)) || t.byte(from) == '.' || t.byte(from) == ' ') { from += 1 }
+    let word = t[from..t.len()].clone()
+    among(["abstract", "introduction", "results", "results and discussion", "discussion", "conclusion", "conclusions", "methods", "materials and methods", "experimental procedures", "references", "acknowledgments", "acknowledgements", "supporting information", "literature cited", "data availability", "bibliography"], word)
+}
+
+/// Whether a text goes on in the next block.
+priv fn unfinished(text: str) -> bool {
+    if text == "" { return false }
+    let b = text.byte(text.len() - 1)
+    !(b == '.' || b == '?' || b == '!' || b == ':')
+}
+
+/// Adds a line to a text, without the hyphen of a word that was cut. One before a number or a
+/// capital stays, as in `Asp-` and `171`.
+priv fn joined(text: str, line: str) -> str {
+    if text == "" { return line.clone() }
+    if line == "" { return text.clone() }
+    let first = line.byte(0)
+    if text.ends_with("-") {
+        let small = text.len() > 1 && letter(text.byte(text.len() - 2)) && first >= 'a' && first <= 'z'
+        return if small { "${text[0..text.len() - 1]}$line" } else { "$text$line" }
+    }
+    "$text $line"
+}
+
+/// A paragraph with the title above it, as far as one can tell, and its page.
+struct Block { title: str, page: u64, text: str }
+
+/// The paragraphs in the plain text of a PDF file, where a form feed ends a page.
+pub fn read_text(text: str) -> Vec<Paragraph> {
+    let blocks: Vec<Block> = []
+    let section = ""
+    let page: u64 = 1
+    let start: u64 = 1
+    let paged = text.contains("\u{c}")
+    let now = ""
+    let lines = text.replace("\u{ad}", "").replace("\u{c}", "\n\u{c}\n").lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].trim()
+        let alone = (i == 0 || lines[i - 1].trim() == "") && (i + 1 >= lines.len() || lines[i + 1].trim() == "")
+        i += 1
+        if lines[i - 1].contains("\u{c}") {
+            page += 1
+            continue
+        }
+        if known_title(line) || (alone && is_title(line) && !unfinished(now)) {
+            if now != "" { blocks.push(Block { title: section.clone(), page: start, text: now }) }
+            now = ""
+            section = line
+            continue
+        }
+        if line == "" {
+            // A paragraph may go on in the next column.
+            if now != "" && !unfinished(now) {
+                blocks.push(Block { title: section.clone(), page: start, text: now })
+                now = ""
+            }
+            continue
+        }
+        if now == "" { start = page }
+        now = joined(now, line)
+        if now.len() > 4 * LONGEST {
+            blocks.push(Block { title: section.clone(), page: start, text: now })
+            now = ""
+        }
+    }
+    if now != "" { blocks.push(Block { title: section, page: start, text: now }) }
+    let out: Vec<Paragraph> = []
+    let ended = false
+    for b in blocks {
+        let t = b.title.lower()
+        // The list of references goes on until the end, with titles that look like those of parts.
+        if t.contains("reference") || t.contains("literature cited") || t.contains("bibliography") { ended = true }
+        if t.contains("supp") { ended = false }
+        if ended || dull(b.title) { continue }
+        for piece in cut(tidy(b.text)) { out.push(Paragraph { section: if paged { "page ${b.page}" } else { b.title.clone() }, text: piece.clone() }) }
+    }
+    out
+}
+
+/// Cuts a long text between sentences.
+priv fn cut(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for s in sentences(text) {
+        if now != "" && now.len() + s.len() > LONGEST {
+            out.push(now)
+            now = ""
+        }
+        now = if now == "" { s.clone() } else { "$now $s" }
+    }
+    if now != "" { out.push(now) }
+    out
+}
+
+/// The sentences of a text. `Fig. 2` and `et al. (2015)` don't end one.
+pub fn sentences(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let data = std.bytes.of_str(text)
+    for i in 0..data.len() {
+        if !(data[i] == '.' || data[i] == '?' || data[i] == '!') || i + 2 >= data.len() || data[i + 1] != ' ' { continue }
+        let next = data[i + 2]
+        if !((next >= 'A' && next <= 'Z') || next >= 0x80) { continue }
+        let start = i
+        while start > from && data[start - 1] > ' ' { start -= 1 }
+        let word = text[start..i].lower()
+        while word.starts_with("(") { word = word[1..word.len()].clone() }
+        // Initials and short forms.
+        if among(["fig", "figs", "al", "ref", "refs", "eq", "eqs", "e.g", "i.e", "vs", "cf", "approx", "no", "dr", "ca", "resp"], word) || (word.len() == 1 && letter(word.byte(0))) { continue }
+        out.push(text[from..i + 1].trim())
+        from = i + 2
+    }
+    if from < text.len() { out.push(text[from..text.len()].trim()) }
+    out
+}
