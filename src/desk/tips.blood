@@ -124,6 +124,8 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("skin1", "The surface of ligands, sugars, ions, DNA and RNA", .Toggle(pdbv.app.OBJ_OTHERS))
     g.act("map", "Electron density of the crystal", .Toggle(pdbv.app.OBJ_MAP))
     g.act("difference", "Density that the model lacks (green) or has too much of (red)", .Toggle(pdbv.app.OBJ_DIFFERENCE))
+    g.add("cell", "The unit cell around the molecule, with the axes a, b and c from its origin o", "")
+    g.add("symmetry", "Rotation axes, and screw axes as dashed lines, in the unit cell", "")
     g.act("depth", "Fade what is far away", .ToggleDepth)
     g.act("stereo", "Two images, for the left and the right eye", .ToggleStereo)
     g.add("auto", "Measure the distance after each selected atom", "")

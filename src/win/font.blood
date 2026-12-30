@@ -82,13 +82,14 @@ priv fn Font.load(mut f: Font) needs { C, std.Unsafe } {
     C.texture_parameter(TEXTURE_2D, 0x2803, 0x812F)
 }
 
-/// The characters of `s`, with a question mark for those outside Latin-1.
-priv fn codes(s: str) -> Vec<u64> {
-    let out: Vec<u64> = []
+/// The characters of `s`, with a question mark for those outside Latin-1. Small digits, such as the one
+/// in `2₁`, are normal ones that sit lower, because not every font has them. The second number is 1 there.
+priv fn codes(s: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
     let i: u64 = 0
     while i < s.len() {
         let c = std.text.scalar_at(s, i).to_u64()
-        out.push(if c < 256 { c } else { '?' })
+        out.push(if c < 256 { (c, 0) } else if c >= 0x2080 && c <= 0x2089 { (c - 0x2080 + 48, 1) } else { (63, 0) })
         i += std.text.scalar_len(s.byte(i))
     }
     out
@@ -96,7 +97,7 @@ priv fn codes(s: str) -> Vec<u64> {
 
 pub fn Font.width(f: Font, s: str) -> f32 {
     let w: f32 = 0.0
-    for c in codes(s) { w += f.glyphs[c].advance }
+    for c in codes(s) { w += f.glyphs[c.0].advance }
     w
 }
 
@@ -106,10 +107,10 @@ pub fn Font.layout(f: Font, x: f32, y: f32, s: str, mut out: Vec<f32>) {
     let pen = (x + 0.5).floor()
     let base = (y + 0.5).floor()
     for c in codes(s) {
-        let g = f.glyphs[c]
+        let g = f.glyphs[c.0]
         if g.w > 0 && g.h > 0 {
             let x0 = pen + g.left.to_f32()
-            let y0 = base + g.top.to_f32()
+            let y0 = base + g.top.to_f32() - c.1.to_f32() * (f.ascent * 0.35).floor()
             let x1 = x0 + g.w.to_f32()
             let y1 = y0 - g.h.to_f32()
             let u0 = g.x.to_f32() / ATLAS.to_f32()

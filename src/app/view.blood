@@ -18,7 +18,10 @@ pub const OBJ_DIFFERENCE: u32 = 10
 /// The surfaces of the protein and of everything else, which are in `View.skins`.
 pub const OBJ_SURFACE: u32 = 11
 pub const OBJ_OTHERS: u32 = 12
-pub const OBJ_COUNT: u64 = 13
+/// The unit cell of the crystal, and its symmetry elements.
+pub const OBJ_CELL: u32 = 13
+pub const OBJ_SYMMETRY: u32 = 14
+pub const OBJ_COUNT: u64 = 15
 
 /// The colours of the density; the difference map has one for what is missing in the model and one
 /// for what is too much.
@@ -147,6 +150,9 @@ pub struct View {
     pub map_radius: f32 = 12.0
     /// Where the contours that are shown were made, or nothing when they have to be made again.
     contoured: Option<pdbv.chem.V3> = .None
+
+    /// The unit cell, once it was shown.
+    pub lattice: Option<Lattice> = .None
 
     /// The last four picked atoms, newest first.
     pub picks: [u64; 4]
@@ -297,7 +303,7 @@ fn View.renew_plots(mut v: View) {
 
 /// Zooms out until a molecule that is larger than the window fits.
 pub fn View.fit(mut v: View) {
-    let r = v.model.radius(v.home)
+    let r = v.frame().1
     v.set_scale(if r > EDGE { EDGE * 0.97 / r } else { 1.0 })
 }
 
@@ -656,7 +662,7 @@ pub fn View.act(mut v: View, action: Action) {
         .MapLevel(difference, by) => v.set_level(difference, by + (if difference { v.difference_level } else { v.map_level })),
         .MapRadius(by) => v.set_map_radius(v.map_radius + by),
         .ResetCenter => {
-            v.center = v.home
+            v.center = v.frame().0
             v.shift = zero
             v.fit()
         }
@@ -740,6 +746,10 @@ pub fn View.act(mut v: View, action: Action) {
         .Toggle(i) => {
             let k = i.to_u64()
             if v.lacks_map(i) { return }
+            if i == OBJ_CELL || i == OBJ_SYMMETRY {
+                v.toggle_cell(i)
+                return
+            }
             for s in 0..2u64 {
                 if i != skin_object(s) { continue }
                 if !v.has_part(s) {
@@ -1059,6 +1069,7 @@ pub fn View.measures(v: View) -> (pdbv.gfx.Mesh, Vec<Label>) {
         mesh.pen(j.width, j.style)
         mesh.line(v.at(j.a), v.at(j.b), pdbv.chem.rgb(j.color))
     }
+    v.cell_labels(mut labels)
     (mesh, labels)
 }
 

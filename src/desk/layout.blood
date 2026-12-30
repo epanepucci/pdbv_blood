@@ -207,6 +207,12 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         toggle(mut v, "difference", "Fo-Fc", difference, t, .Do(.Toggle(pdbv.app.OBJ_DIFFERENCE)))
         if difference { dial(mut v, "difference-level", "Level", "±${pdbv.plots.fixed(v0.difference_level, 0, 1)} σ", .Difference, v0.difference_level / HIGHEST, t, dim) }
         if map || difference { dial(mut v, "radius", "Radius", "${pdbv.plots.fixed(v0.map_radius, 0, 0)} Å", .Radius, v0.map_radius / WIDEST, t, dim) }
+        if v0.has_cell() {
+            v.spacer("s4", .Fill, .Fixed(8.0))
+            heading(mut v, "crystal", if v0.model.group == "" { "  CRYSTAL" } else { "  CRYSTAL  ${v0.model.group}" }, t)
+            toggle(mut v, "cell", "Unit cell", v0.objects[pdbv.app.OBJ_CELL.to_u64()].visible, t, .Do(.Toggle(pdbv.app.OBJ_CELL)))
+            toggle(mut v, "symmetry", "Symmetry elements", v0.objects[pdbv.app.OBJ_SYMMETRY.to_u64()].visible, t, .Do(.Toggle(pdbv.app.OBJ_SYMMETRY)))
+        }
         v.spacer("s1", .Fill, .Fixed(8.0))
         heading(mut v, "view", "  VIEW", t)
         toggle(mut v, "depth", "Depth cue", v0.depth_cue, t, .Do(.ToggleDepth))

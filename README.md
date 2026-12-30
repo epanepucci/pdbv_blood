@@ -105,6 +105,17 @@ M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map F
 - Only crystal structures have these maps. The map has to fit the open file: it needs the same unit cell, and 2Fo-Fc needs density at the atoms.
 - A map takes about 0.1 s to make. For the largest crystals it can take some seconds, during which the window waits.
 
+## Unit cell and symmetry
+
+Structures from X-ray diffraction have "Crystal" in the side panel, with the name of the space group.
+
+- "Unit cell" draws the cell that has the middle of the molecule in it. The edges a (red), b (green) and c (blue) start at its origin, o. The view goes back until all of the cell can be seen, and Space then does the same.
+- "Symmetry elements" adds the axes that go through this cell, its faces included: solid lines are rotation axes, and dashed ones screw axes. The ends have the signs of the International Tables (a lens for 2, a triangle for 3, a square for 4, a hexagon for 6) and the symbol, such as 2₁. Each order has its own colour. Cells with more than 90 axes have no symbols.
+- Centres of symmetry are small crosses. They, mirror planes and glide planes only occur in crystals of both hands of a molecule; the planes aren't drawn.
+- The axes are worked out from the operations of the space group, of which pdbv knows the 92 that crystals in the Protein Data Bank have.
+
+Bookmarks remember both. Molecules that symmetry makes from the one in the file are not drawn.
+
 ## Ribbons
 
 G shows the protein as ribbons: flat bands for helices, arrows for strands and a tube for the rest. They can be coloured by structure, chain, position in the chain (rainbow) or B-factor.

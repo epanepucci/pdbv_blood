@@ -67,11 +67,12 @@ pub struct Measures {
 @derive(std.Json)
 pub struct Line { pub from: str, pub to: str, pub color: u32 = 7, pub style: u32 = 0, pub width: u32 = 2 }
 
-const OBJECT_NAMES: [(u32, str); 12] = [
+const OBJECT_NAMES: [(u32, str); 14] = [
     (OBJ_CALPHA, "c-alphas"), (OBJ_BACKBONE, "backbone"), (OBJ_ZONE, "all atoms"), (OBJ_SPHERE, "sphere"),
     (OBJ_RESIDUES, "residues"), (OBJ_SIDES, "side chains"), (OBJ_SUPPORT, "trace"), (OBJ_RIBBON, "ribbons"),
     (OBJ_MAP, "2fo-fc"), (OBJ_DIFFERENCE, "fo-fc"),
     (OBJ_SURFACE, "protein surface"), (OBJ_OTHERS, "other surface"),
+    (OBJ_CELL, "unit cell"), (OBJ_SYMMETRY, "symmetry"),
 ]
 const COLORING_NAMES: [(pdbv.chem.Coloring, str); 4] = [(.Fold, "structure"), (.Chain, "chain"), (.Rainbow, "rainbow"), (.Bfactor, "b-factor")]
 const CONTENTS_NAMES: [(Contents, str); 3] = [(.Atoms, "atoms"), (.Residues, "residues"), (.Sides, "side chains")]
@@ -354,10 +355,11 @@ pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
     v.set_level(true, b.show.difference_level)
     v.set_map_radius(b.show.map_radius)
     for o in OBJECT_NAMES {
-        let on = b.show.objects.contains(o.1) && !(o.0 == OBJ_SURFACE && !v.has_part(0)) && !(o.0 == OBJ_OTHERS && !v.has_part(1))
+        let on = b.show.objects.contains(o.1) && !(o.0 == OBJ_SURFACE && !v.has_part(0)) && !(o.0 == OBJ_OTHERS && !v.has_part(1)) && !((o.0 == OBJ_CELL || o.0 == OBJ_SYMMETRY) && !v.has_cell())
         if on && v.lacks_map(o.0) { wanted.push(o.0) } else { v.objects[o.0.to_u64()].visible = on }
     }
     v.contoured = .None
+    if v.shows_cell() { v.build_cell() }
     if v.objects[OBJ_RIBBON.to_u64()].visible && (v.ribbon_stale || v.objects[OBJ_RIBBON.to_u64()].shape.mesh.verts.len() == 0) { v.build_ribbons() }
     v.objects[OBJ_SPHERE.to_u64()].visible = false
     if b.show.sphere is .Some(ball) && point(ball.center) is .Some(at) && ball.radius > 0.0 && ball.radius <= 1000.0 {

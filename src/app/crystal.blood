@@ -1,0 +1,150 @@
+/// The unit cell of a crystal and its symmetry elements, as objects around the molecule.
+namespace pdbv.app
+
+/// The edges of the cell. Those from the origin have the colours that axes usually have.
+const EDGE_COLOR: u32 = 0xb0a8a0
+const AXIS_COLORS: [(u32, str); 3] = [(0x6060ff, "a"), (0x60d860, "b"), (0xff9060, "c")]
+
+/// The colours of the symmetry elements, by their order. 1 is a centre of symmetry.
+const ELEMENT_COLORS: [(i32, u32); 5] = [(1, 0xf0f0f0), (2, 0x50c8ff), (3, 0xb8d850), (4, 0xc070ff), (6, 0xffa090)]
+
+/// More labels than this would cover the drawing. The colours and shapes still tell the axes apart.
+const MOST_SYMBOLS: u64 = 90
+
+/// What the drawings of the cell need besides lines.
+pub struct Lattice {
+    /// The middle of the cell, and its corners.
+    pub middle: pdbv.chem.V3
+    pub corners: Vec<pdbv.chem.V3>
+    /// The names of the axes, and the symbols of the symmetry elements.
+    names: Vec<Label>
+    symbols: Vec<Label>
+    /// The number of symmetry elements.
+    count: u64
+}
+
+/// Whether the structure is of a crystal in X-rays, with a cell that makes sense.
+pub fn View.has_cell(v: View) -> bool { v.model.len() > 0 && v.model.xray() && v.model.cell is .Some(_) }
+
+pub fn View.shows_cell(v: View) -> bool { v.objects[OBJ_CELL.to_u64()].visible || v.objects[OBJ_SYMMETRY.to_u64()].visible }
+
+/// Makes the cell and its symmetry elements once, when either is first seen. It is the cell that has the
+/// middle of the molecule in it: all cells are the same, and this one is around what is shown.
+pub fn View.build_cell(mut v: View) {
+    if v.lattice is .Some(_) || !v.has_cell() { return }
+    let u: pdbv.chem.UnitCell = if v.model.cell is .Some(u) { u } else { return }
+    let axes = pdbv.density.Axes.new(u, v.model.frac)
+    let f = axes.to_frac(v.model.center())
+    let base: [f64; 3] = [f[0].floor(), f[1].floor(), f[2].floor()]
+
+    let l = Lattice { middle: spot(axes, base, [0.5, 0.5, 0.5]), corners: [], names: [], symbols: [], count: 0 }
+    let box = pdbv.chem.Shape.new()
+    for i in 0..8u64 { l.corners.push(spot(axes, base, [(i & 1).to_f64(), ((i >> 1) & 1).to_f64(), ((i >> 2) & 1).to_f64()])) }
+    box.mesh.pen(0, 0)
+    for i in 0..8u64 { for k in 0..3u64 {
+        let j = i | (1 << k)
+        if j == i { continue }
+        if i != 0 { box.mesh.line(l.corners[i], l.corners[j], EDGE_COLOR) } else {
+            box.mesh.line(l.corners[0], l.corners[j], AXIS_COLORS[k].0)
+            // A little beyond the end of the edge.
+            let end = l.corners[j].add(l.corners[j].sub(l.corners[0]).times(0.03))
+            l.names.push(Label { at: end, text: AXIS_COLORS[k].1, color: AXIS_COLORS[k].0 })
+        }
+    } }
+    l.names.push(Label { at: l.corners[0], text: "o", color: EDGE_COLOR })
+    v.put(OBJ_CELL, move box)
+
+    let size = std.f32.clamp((u.a + u.b + u.c) / 3.0 * 0.016, 0.8, 2.6)
+    let s = pdbv.chem.Shape.new()
+    let list = pdbv.density.elements(pdbv.density.operations(v.model.group, u))
+    l.count = list.len()
+    for e in list {
+        let color: u32 = EDGE_COLOR
+        for c in ELEMENT_COLORS { if c.0 == e.order { color = c.1 } }
+        if e.order == 1 {
+            let at = spot(axes, base, e.place())
+            s.mesh.pen(0, 0)
+            for d in [pdbv.chem.v3(size, 0.0, 0.0), pdbv.chem.v3(0.0, size, 0.0), pdbv.chem.v3(0.0, 0.0, size)] { s.mesh.line(at.sub(d), at.add(d), color) }
+            continue
+        }
+        let (from, to) = e.ends() ?? continue
+        let a = spot(axes, base, from)
+        let b = spot(axes, base, to)
+        // Screw axes are dashed.
+        s.mesh.pen(0, if e.screw > 0 { 1 } else { 0 })
+        s.mesh.line(a, b, color)
+        for end in [a, b] { badge(mut s.mesh, end, b.sub(a).unit(), e.order, size, color) }
+        if list.len() <= MOST_SYMBOLS { l.symbols.push(Label { at: b, text: e.symbol(), color }) }
+    }
+    v.put(OBJ_SYMMETRY, move s)
+    v.lattice = .Some(move l)
+}
+
+/// A fractional position in the cell whose origin is `base`.
+priv fn spot(axes: pdbv.density.Axes, base: [f64; 3], f: [f64; 3]) -> pdbv.chem.V3 { axes.to_place([base[0] + f[0], base[1] + f[1], base[2] + f[2]]) }
+
+/// The sign that crystallographers use for an axis, across its end: a lens, triangle, square or hexagon.
+priv fn badge(mut mesh: pdbv.gfx.Mesh, at: pdbv.chem.V3, along: pdbv.chem.V3, order: i32, size: f32, color: u32) {
+    let x = along.cross(if along.x.abs() < 0.8 { pdbv.chem.v3(1.0, 0.0, 0.0) } else { pdbv.chem.v3(0.0, 1.0, 0.0) }).unit()
+    let y = along.cross(x)
+    let points: Vec<pdbv.chem.V3> = []
+    let n: u64 = if order == 2 { 16 } else { order.to_u64() }
+    for i in 0..n {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / n.to_f32())
+        points.push(at.add(x.times(c * size)).add(y.times(s * size * (if order == 2 { 0.45 } else { 1.0 }))))
+    }
+    mesh.polygon(points, true, color)
+}
+
+/// The labels of what is shown of the cell.
+fn View.cell_labels(v: View, mut out: Vec<Label>) {
+    if v.lattice is .Some(l) {
+        if v.objects[OBJ_CELL.to_u64()].visible { for x in l.names { out.push(x.clone()) } }
+        if v.objects[OBJ_SYMMETRY.to_u64()].visible { for x in l.symbols { out.push(x.clone()) } }
+    }
+}
+
+/// Shows or hides the cell or its symmetry elements. When the cell comes, the view goes back until all
+/// of it can be seen.
+fn View.toggle_cell(mut v: View, object: u32) {
+    let k = object.to_u64()
+    if v.objects[k].visible {
+        v.objects[k].visible = false
+        return
+    }
+    if !v.has_cell() {
+        v.message = if v.model.xray() { "The file doesn't have a unit cell" } else { "Only structures from X-ray diffraction have a unit cell here" }
+        v.bell = true
+        return
+    }
+    v.build_cell()
+    if object == OBJ_SYMMETRY && (if v.lattice is .Some(l) { l.count } else { 0 }) == 0 {
+        v.message = v.no_symmetry()
+        v.bell = true
+        return
+    }
+    let before = v.shows_cell()
+    v.show(object)
+    // Axes mean nothing without the cell that they go through.
+    if object == OBJ_SYMMETRY { v.show(OBJ_CELL) }
+    if !before { v.act(.ResetCenter) }
+}
+
+/// Why there are no symmetry elements.
+priv fn View.no_symmetry(v: View) -> str {
+    let name = v.model.group.trim()
+    if name == "" { return "The file doesn't name the space group" }
+    let known = if v.model.cell is .Some(u) { pdbv.density.operations(name, u).len() > 0 } else { false }
+    if !known { return "The space group $name isn't known here" }
+    if name == "P 1" { "P 1 has no symmetry elements" } else { "$name has no axes of symmetry" }
+}
+
+/// The middle of what is shown, and how far it reaches: the molecule, or the cell as well.
+fn View.frame(v: View) -> (pdbv.chem.V3, f32) {
+    if v.shows_cell() && v.lattice is .Some(l) {
+        let r = v.model.radius(l.middle)
+        for c in l.corners { r = std.f32.max(r, c.dist(l.middle)) }
+        return (l.middle, r)
+    }
+    (v.home, v.model.radius(v.home))
+}

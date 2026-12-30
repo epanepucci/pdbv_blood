@@ -1,0 +1,77 @@
+namespace pdbv.app
+
+/// A molecule in the cell beside the one at the origin.
+priv fn crystalline(group: str, method: str) -> View {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str("""
+        EXPDTA    $method
+        CRYST1   40.000   50.000   60.000  90.00  90.00  90.00 $group${std.text.repeat(" ", 11 - group.len())}   4
+        ATOM      1  CA  ALA A   1      50.000  10.000  10.000  1.00 10.00           C
+        ATOM      2  CA  ALA A   2      53.800  10.000  10.000  1.00 10.00           C
+        """))
+    let v = View.new(move m, "x.pdb")
+    v.start(true, true, true)
+    v
+}
+
+test "the cell is the one with the molecule, and all of it can be seen" {
+    let v = crystalline("P 21 21 21", "X-RAY DIFFRACTION")
+    assert v.has_cell() && !v.shows_cell() && v.lattice is .None
+    let home = v.center
+    v.act(.Toggle(OBJ_CELL))
+    let corners: Vec<pdbv.chem.V3> = if v.lattice is .Some(l) { l.corners.clone() } else { [] }
+    assert corners[0].dist(pdbv.chem.v3(40.0, 0.0, 0.0)) < 0.01 && corners[7].dist(pdbv.chem.v3(80.0, 50.0, 60.0)) < 0.01
+    assert v.center.dist(pdbv.chem.v3(60.0, 25.0, 30.0)) < 0.01
+    for c in corners {
+        let p = v.matrix(0.0).apply(c)
+        assert p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && p.z.abs() <= 1.0
+    }
+    assert v.objects[OBJ_CELL.to_u64()].shape.mesh.verts.len() == 24 && v.measures().1.len() == 4
+    v.act(.Toggle(OBJ_CELL))
+    v.act(.ResetCenter)
+    assert !v.shows_cell() && v.center == home && v.measures().1.len() == 0
+}
+
+test "the symmetry elements bring the cell with them, and bookmarks both" {
+    let v = crystalline("P 21 21 21", "X-RAY DIFFRACTION")
+    v.act(.Toggle(OBJ_SYMMETRY))
+    assert v.objects[OBJ_CELL.to_u64()].visible && v.objects[OBJ_SYMMETRY.to_u64()].visible
+    assert v.measures().1.len() == 4 + 18
+    let b = v.bookmark("cell", "", false)
+    let w = crystalline("P 21 21 21", "X-RAY DIFFRACTION")
+    let _ = w.go_to(b)
+    assert w.shows_cell() && w.lattice is .Some(_) && w.measures().1.len() == 22
+    let n = crystalline("P 21 21 21", "SOLUTION NMR")
+    let _ = n.go_to(b)
+    assert !n.shows_cell()
+}
+
+test "what has no cell or no symmetry says so" {
+    let v = crystalline("P 1", "X-RAY DIFFRACTION")
+    v.act(.Toggle(OBJ_SYMMETRY))
+    assert !v.shows_cell() && v.bell && v.message == "P 1 has no symmetry elements"
+    let n = crystalline("P 21 21 21", "ELECTRON MICROSCOPY")
+    n.act(.Toggle(OBJ_CELL))
+    assert !n.has_cell() && !n.shows_cell() && n.bell
+    let u = crystalline("Q 9", "X-RAY DIFFRACTION")
+    u.act(.Toggle(OBJ_SYMMETRY))
+    assert u.message == "The space group Q 9 isn't known here"
+}
+
+test "the cell goes along with the copy" {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str("""
+        CRYST1   40.000   50.000   60.000  90.00  90.00  90.00 P 21 21 21    4
+        ATOM      1  CA  ALA A   1      10.000  10.000  10.000  1.00 10.00           C
+        ATOM      2  CA  ALA A   2      13.800  10.000  10.000  1.00 10.00           C
+        ATOM      3  CA  ALA B   1      50.000  10.000  10.000  1.00 10.00           C
+        ATOM      4  CA  ALA B   2      53.800  10.000  10.000  1.00 10.00           C
+        """))
+    let v = View.new(move m, "y.pdb")
+    v.start(true, true, true)
+    v.act(.ShowCopy(1))
+    v.act(.Toggle(OBJ_CELL))
+    assert (v.center.x - 20.0).abs() < 0.01
+    v.act(.ShowCopy(2))
+    assert v.shows_cell() && (v.center.x - 60.0).abs() < 0.01
+}

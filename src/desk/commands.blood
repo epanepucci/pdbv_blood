@@ -92,6 +92,10 @@ pub fn commands(s: State) -> Vec<Choice> {
     }
     out.push(switch("Electron density: 2Fo-Fc", "M", v.objects[pdbv.app.OBJ_MAP.to_u64()].visible, .Toggle(pdbv.app.OBJ_MAP)))
     out.push(switch("Electron density: Fo-Fc (difference)", "Shift M", v.objects[pdbv.app.OBJ_DIFFERENCE.to_u64()].visible, .Toggle(pdbv.app.OBJ_DIFFERENCE)))
+    if v.has_cell() {
+        out.push(switch("Crystal: unit cell", "", v.objects[pdbv.app.OBJ_CELL.to_u64()].visible, .Toggle(pdbv.app.OBJ_CELL)))
+        out.push(switch("Crystal: symmetry elements", "", v.objects[pdbv.app.OBJ_SYMMETRY.to_u64()].visible, .Toggle(pdbv.app.OBJ_SYMMETRY)))
+    }
     if v.shows_map() {
         out.push(command("Electron density: higher 2Fo-Fc level", "Ctrl wheel", .MapLevel(false, 0.1)))
         out.push(command("Electron density: lower 2Fo-Fc level", "Ctrl wheel", .MapLevel(false, -0.1)))

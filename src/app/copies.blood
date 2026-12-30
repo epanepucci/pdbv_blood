@@ -126,7 +126,10 @@ pub fn View.show_copy(mut v: View, k: u64) {
     if !v.objects[OBJ_SPHERE.to_u64()].visible { v.put(OBJ_SPHERE, pdbv.chem.Shape.new()) }
 
     v.home = v.model.center()
-    v.center = v.home
+    // The cell around the other copy can be another one.
+    v.lattice = .None
+    if v.shows_cell() { v.build_cell() }
+    v.center = v.frame().0
     v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
     v.fit()
 }

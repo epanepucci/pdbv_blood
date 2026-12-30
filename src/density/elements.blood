@@ -1,0 +1,167 @@
+/// The symmetry elements of a crystal: the axes and the centres of symmetry in one unit cell, worked
+/// out from the operations of its space group. All numbers are exact, in parts of `PARTS`.
+namespace pdbv.density
+
+/// An axis that turns by 360° / `order`, or a centre of symmetry when that is 1. A screw axis also
+/// moves along itself, by `screw` / `order` of the distance after which the crystal repeats there.
+@derive(Copy, Eq)
+pub struct Element {
+    pub order: i32
+    pub screw: i32
+    /// The direction in steps along the edges of the cell, and a point on it.
+    dir: [i32; 3]
+    at: [i32; 3]
+}
+
+/// Positions count in these parts of an edge. An operation has 24ths, which an axis of order 6 divides
+/// by 6 to find its screw, and by 6 again to find its place.
+const PARTS: i32 = 3456
+
+priv fn turned(r: [i32; 9], v: [i32; 3]) -> [i32; 3] {
+    [r[0] * v[0] + r[1] * v[1] + r[2] * v[2], r[3] * v[0] + r[4] * v[1] + r[5] * v[2], r[6] * v[0] + r[7] * v[1] + r[8] * v[2]]
+}
+
+priv fn plus(a: [i32; 3], b: [i32; 3]) -> [i32; 3] { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+
+priv fn determinant(m: [i32; 9]) -> i32 {
+    m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6])
+}
+
+priv fn divisor(a: i32, b: i32) -> i32 {
+    let x = a.abs()
+    let y = b.abs()
+    while y != 0 {
+        let rest = x % y
+        x = y
+        y = rest
+    }
+    x
+}
+
+/// The direction that a rotation of this order leaves alone, in the smallest whole steps. The first
+/// one that isn't 0 is positive.
+priv fn direction(r: [i32; 9], order: i32) -> [i32; 3] {
+    for start in [[1i32, 0, 0], [0i32, 1, 0], [0i32, 0, 1]] {
+        let sum: [i32; 3] = [0, 0, 0]
+        let v: [i32; 3] = start
+        for _ in 0..order {
+            sum = plus(sum, v)
+            v = turned(r, v)
+        }
+        let d = divisor(divisor(sum[0], sum[1]), sum[2])
+        if d == 0 { continue }
+        let first = if sum[0] != 0 { sum[0] } else if sum[1] != 0 { sum[1] } else { sum[2] }
+        if first < 0 { d = -d }
+        return [sum[0] / d, sum[1] / d, sum[2] / d]
+    }
+    [0, 0, 1]
+}
+
+/// Whether a rotation of more than 2 steps goes counterclockwise, seen from the end of `u`.
+priv fn forward(r: [i32; 9], u: [i32; 3]) -> bool {
+    for v in [[1i32, 0, 0], [0i32, 1, 0], [0i32, 0, 1]] {
+        let w = turned(r, v)
+        let d = determinant([u[0], u[1], u[2], v[0], v[1], v[2], w[0], w[1], w[2]])
+        if d != 0 { return d > 0 }
+    }
+    false
+}
+
+/// After how many 24ths of `u` the crystal repeats. Centred cells repeat before the next corner.
+priv fn repeat(ops: [Op], u: [i32; 3]) -> i32 {
+    for k in 1..24i32 {
+        let t: [i32; 3] = [((u[0] * k) % 24 + 24) % 24, ((u[1] * k) % 24 + 24) % 24, ((u[2] * k) % 24 + 24) % 24]
+        for o in ops { if o.r == [1, 0, 0, 0, 1, 0, 0, 0, 1] && o.t == t { return k } }
+    }
+    24
+}
+
+/// Where an axis enters and leaves the cell, as fractions. Nothing if it only touches a corner or misses it.
+pub fn Element.ends(e: Element) -> Option<([f64; 3], [f64; 3])> {
+    let low: f64 = -1000.0
+    let high: f64 = 1000.0
+    for i in 0..3 {
+        let p = e.at[i].to_f64() / PARTS.to_f64()
+        if e.dir[i] == 0 {
+            if e.at[i] < 0 || e.at[i] > PARTS { return .None }
+            continue
+        }
+        let a = -p / e.dir[i].to_f64()
+        let b = (1.0 - p) / e.dir[i].to_f64()
+        low = std.f64.max(low, std.f64.min(a, b))
+        high = std.f64.min(high, std.f64.max(a, b))
+    }
+    if high - low < 0.000001 { return .None }
+    .Some((e.point(low), e.point(high)))
+}
+
+/// The point `k` directions away from the one that the axis is known by.
+priv fn Element.point(e: Element, k: f64) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { out[i] = e.at[i].to_f64() / PARTS.to_f64() + k * e.dir[i].to_f64() }
+    out
+}
+
+/// The place of a centre of symmetry, as fractions.
+pub fn Element.place(e: Element) -> [f64; 3] { e.point(0.0) }
+
+/// The usual symbol, such as `2` or `2₁`.
+pub fn Element.symbol(e: Element) -> str {
+    let small = ["", "₁", "₂", "₃", "₄", "₅"]
+    "${e.order}${small[e.screw.to_u64()]}"
+}
+
+/// All axes and centres of symmetry in the cell from 0 to 1, its faces included. An axis on which
+/// several operations are counts once, as the one with the smallest angle. The mirror planes and glide
+/// planes of racemic crystals are not among them.
+pub fn elements(ops: [Op]) -> Vec<Element> {
+    let out: Vec<Element> = []
+    for o in ops {
+        let trace = o.r[0] + o.r[4] + o.r[8]
+        let turns = determinant(o.r) > 0
+        if (turns && trace == 3) || (!turns && trace != -3) { continue }
+        let order: i32 = if !turns { 1 } else if trace == -1 { 2 } else if trace == 0 { 3 } else if trace == 1 { 4 } else { 6 }
+        let u: [i32; 3] = if turns { direction(o.r, order) } else { [0, 0, 1] }
+        // The turn the other way is another operation on the same axis.
+        if order > 2 && !forward(o.r, u) { continue }
+        let step = if turns { repeat(ops, u) } else { 24 }
+        for x in -4..5i32 { for y in -4..5i32 { for z in -4..5i32 {
+            let t: [i32; 3] = [(o.t[0] + 24 * x) * (PARTS / 24), (o.t[1] + 24 * y) * (PARTS / 24), (o.t[2] + 24 * z) * (PARTS / 24)]
+            if !turns {
+                let at: [i32; 3] = [t[0] / 2, t[1] / 2, t[2] / 2]
+                if at[0] >= 0 && at[0] <= PARTS && at[1] >= 0 && at[1] <= PARTS && at[2] >= 0 && at[2] <= PARTS { out.push(Element { order, screw: 0, dir: u, at }) }
+                continue
+            }
+            // What is left of the shift after a whole turn is along the axis.
+            let w: [i32; 3] = [0, 0, 0]
+            let v = t
+            for _ in 0..order {
+                w = plus(w, v)
+                v = turned(o.r, v)
+            }
+            let k: u64 = if u[0] != 0 { 0 } else if u[1] != 0 { 1 } else { 2 }
+            let along = w[k] / u[k]
+            let whole = step * (PARTS / 24)
+            // The same axis comes again with every further repeat along it.
+            if along < 0 || along >= whole * order { continue }
+            let b: [i32; 3] = [t[0] - w[0] / order, t[1] - w[1] / order, t[2] - w[2] / order]
+            // The rest turns the corner of the cell around a point of the axis, the middle of where it goes.
+            let sum: [i32; 3] = [0, 0, 0]
+            let p: [i32; 3] = [0, 0, 0]
+            for _ in 0..order {
+                sum = plus(sum, p)
+                p = plus(turned(o.r, p), b)
+            }
+            let e = Element { order, screw: along / whole, dir: u, at: [sum[0] / order, sum[1] / order, sum[2] / order] }
+            if e.ends() is .None { continue }
+            let known = false
+            for i in 0..out.len() {
+                if out[i].order == 1 || out[i].dir != e.dir || out[i].at != e.at { continue }
+                known = true
+                if e.order > out[i].order { out[i] = e }
+            }
+            if !known { out.push(e) }
+        } } }
+    }
+    out
+}
