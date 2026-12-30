@@ -13,7 +13,7 @@ pdbv is written in [Blood](https://github.com/anomalyco/blood) and has no C code
 - **1992–1995:** pdbv was written in C and IRIS GL for Silicon Graphics workstations, at the Institute of Physics of São Carlos, University of São Paulo, Brazil. The oldest date in its source is 15 June 1992.
 - **2 June 1995:** it was announced on the newsgroup `bionet.molec-model` as a "PDB viewer for SGI IRIX 4.0.5 or later". It already had the four-atom buffer, the sphere of atoms around a picked one, and the Ramachandran plot.
 - **March 1998:** the last dated changes were made to the IRIX version.
-- **December 2026:** the C program was ported to Linux, over a small layer that stands in for IRIS GL, and then rewritten in Blood as version 2.0. New are mmCIF files, downloads, electron density, ribbons, a second interface, and current reference data for the plots.
+- **December 2026:** the C program was ported to Linux, over a small layer that stands in for IRIS GL, and then rewritten in Blood as version 2.0. New are mmCIF files, downloads, electron density, ribbons, a new interface, and current reference data for the plots.
 
 "The original" below is the C program.
 
@@ -40,8 +40,6 @@ build/pdbv --fetch 3POZ
 
 `build/pdbv --help` lists the options. Press Ctrl K or F10 in the window for the commands and keys.
 
-`build/pdbv --legacy protein.pdb` opens the classic window, which looks like the original.
-
 | Mouse | |
 | --- | --- |
 | Left click | pick an atom |
@@ -57,9 +55,6 @@ build/pdbv --fetch 3POZ
 
 To install pdbv for yourself, build it and run `./install.sh`. It copies `build/pdbv` to `~/.local/bin`, so that `pdbv` works in any folder if that is in your `PATH`, and it writes an icon and an entry for the applications of the desktop in `~/.local/share`. Wayland desktops take the icon of a window from there. Run it again after each build to install the new version. `./install.sh --remove` deletes all three.
 
-`PDBV_SAMPLES` sets the antialiasing (4 by default, 0 for none). `PDBV_VSYNC=0` stops waiting
-for the screen's refresh.
-
 Blood warns that Clang 23.1.6 can miscompile loops. Use Clang 23.1.8 or later, or name another
 one with `BLOOD_CC`.
 
@@ -67,22 +62,20 @@ one with `BLOOD_CC`.
 
 It opens PDB files and mmCIF files, also when gzip has packed them. Large structures only come as mmCIF; they start zoomed out so that all of them is visible.
 
-In the new window, "Open", Ctrl O and F lead to one dialog for files and for the Protein Data Bank. What you type decides:
+"Open", Ctrl O and F lead to one dialog for files and for the Protein Data Bank. What you type decides:
 
 - Nothing yet: the recent files come first, then the current folder.
 - A PDB code, such as `3POZ` or `pdb_00003poz`, or the pasted address of an entry's page: files that are this entry come first, then "Fetch 3POZ".
 - A part of a name: the recent files and those of the folder that have it. Titles of recent files count too.
 - A path that starts with `/` or `~/`: the list follows it from folder to folder.
 
-In the classic window, F asks for a PDB code.
-
 A fetched entry comes from the RCSB. The file is kept in the current folder, for example as `3POZ.cif.gz`. If it is already there, that file is opened. Only the code is sent.
 
-Both windows remember the last 15 files, in `~/.config/pdbv/recent`. `pdbv` without a file starts with the dialog that lists them. The classic menu has "Open recent".
+The last 15 files are remembered in `~/.config/pdbv/recent`. `pdbv` without a file starts with the dialog that lists them.
 
 ## Electron density
 
-M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map Fo-Fc: green (+3 sigma) where the model lacks something, red (-3 sigma) where it has too much. The menu of the classic window and the side panel of the new one change the levels, and how far the contours reach.
+M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map Fo-Fc: green (+3 sigma) where the model lacks something, red (-3 sigma) where it has too much. The side panel changes the levels, and how far the contours reach.
 
 - The contours follow the middle of the window. Center on an atom and zoom in to see them well.
 - Maps come from the coefficients that the RCSB computes for its validation reports. They are kept in `~/.cache/pdbv`.
@@ -98,7 +91,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 
 ## Display settings
 
-"Display" in the toolbar of the new window opens a panel with sliders; the menu of the classic window has the same settings under "Display".
+"Display" in the toolbar opens a panel with sliders.
 
 - Spheres: for no atoms, for water (at the start), for all single atoms such as ions, or for every atom. Single atoms that are not spheres are crosses, as in the original.
 - How thick sticks are, and how large the balls between them.
@@ -108,14 +101,14 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 - How strongly things fade with depth, and how strong the highlights are.
 - How far the sphere around a selection reaches, and how far neighbours are looked for.
 
-The settings stay when another file is opened, and both windows remember them after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Bookmarks don't record them, and `-r` and `-n` only count for one run.
+The settings stay when another file is opened, and after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Bookmarks don't record them, and `-r` and `-n` only count for one run.
 
 ## Ligands and residues
 
 Ligands and sugars are sticks when a file opens, and ions are balls. What they are comes from the file: from the table of compounds in mmCIF files, and from `HETNAM` in PDB files.
 
-- In the new window, the sequence names them (`03P`, `SO4`): ligands in orange, sugars in green, ions in purple. Many waters in a row are one cell, such as "126 waters", which a click opens and closes. DNA and RNA have their letters.
-- "Ligands" beside the sequence lists them by name, and so does the menu of the classic window. Ctrl K finds them by name, also by a part of the full one, such as "sulfate".
+- The sequence names them (`03P`, `SO4`): ligands in orange, sugars in green, ions in purple. Many waters in a row are one cell, such as "126 waters", which a click opens and closes. DNA and RNA have their letters.
+- "Ligands" beside the sequence lists them by name. Ctrl K finds them by name, also by a part of the full one, such as "sulfate".
 - The residue of the selected atom can be lines, sticks, or balls and sticks. The buttons are under "Selected" in the side panel, and also in the menus. Shift R goes from one to the next, R shows lines, and Ctrl R hides the residue. Each residue keeps its own style; F5 hides them all.
 - Shift O adds the neighbours of the selected residue, ligand, sugar, ion or water: every residue and water with an atom within 4 Å of any of its atoms. New ones are lines, and those shown already keep their style. U takes them away again. The up and down arrows set another distance, and so does "Display".
 - Bonds of these residues come from the table in mmCIF files. In PDB files, atoms closer than 2.04 Å are bonded, which misses those of iodine.
@@ -124,17 +117,15 @@ Ligands and sugars are sticks when a file opens, and ions are balls. What they a
 
 Ctrl B keeps the view you see: the selected atoms, center, orientation, zoom and slab, and which objects are shown. The dialog asks for a name, whether to keep the measurements as well (with labels, hydrogen bonds, drawings and texts), and for a note.
 
-- "Bookmarks" in the toolbar of the new window lists those of the open structure. A click goes there. "Edit" changes the name and the note, and "Update" replaces the view by the one you see. Ctrl K finds bookmarks by name or note.
-- The classic window has them in its menu, where Ctrl B asks for a name only. It shows notes but can't change them.
+- "Bookmarks" in the toolbar lists those of the open structure. A click goes there. "Edit" changes the name and the note, and "Update" replaces the view by the one you see. Ctrl K finds bookmarks by name or note.
 - A bookmark with measurements replaces those on the screen; U brings the old ones back. One without leaves them alone.
 - Electron density that a bookmark shows is fetched if it isn't there yet.
-- On the keypad of the classic window, Ctrl and a digit makes a bookmark such as "View 3", and Shift and the digit goes there.
 
 They are JSON files in `~/.local/share/pdbv/bookmarks`, one for each structure. The PDB code decides, so `3poz.pdb` and `3POZ.cif.gz` have the same bookmarks. Files without a code go by their path, and lose their bookmarks when they are moved. Atoms go by name; measurements of atoms that a file doesn't have are left out, which the program says.
 
 ## Bookmarks from papers
 
-"Papers" in the list of bookmarks, or "Bookmarks from papers and PDFs" in Ctrl K, looks for the places that an article writes about. This is in the new window; the classic one lists the bookmarks that were made.
+"Papers" in the list of bookmarks, or "Bookmarks from papers and PDFs" in Ctrl K, looks for the places that an article writes about.
 
 - "Get the main paper" gets the paper that the file names from PubMed Central. Only its PubMed number or DOI is sent. Many papers aren't free to use there; then only the abstract comes, which hardly ever names residues.
 - "Add a PDF" reads an article from a file. Several can be added, also other papers about the structure. Besides PDF files, it takes plain text and the XML of PubMed Central. Files are read on this computer only.
@@ -196,9 +187,9 @@ The plot shows the mean B-factor of each residue; its menu adds the side chains,
 
 The averages come from the 157,261 X-ray structures with protein in the Protein Data Bank that state their mean B-factor (December 2026). They are in `src/plots/typical.blood`: for example 21.9 Å² at 1.5 Å, 33.5 at 2.0, 48.9 at 2.5 and 68.3 at 3.0. These means are over all atoms, water and ligands included. No average is shown for other methods, or beyond 4.65 Å.
 
-## The new interface
+## The window
 
-This is what opens without `--legacy`. It is made with Blood's `ui` package. `--light` starts it in light colours.
+The interface is made with Blood's `ui` package. `--light` starts it in light colours.
 
 - The toolbar measures between the selected atoms, opens the plots and changes the colours. A button is dim until enough atoms are selected.
 - Rest the pointer on a button, switch or slider to see what it does and its keys.
@@ -210,12 +201,12 @@ This is what opens without `--legacy`. It is made with Blood's `ui` package. `--
 - A right click on an atom opens a menu for it. The mouse and the keys otherwise work as above, except that Escape only closes things and Ctrl Q quits.
 - "Save image" writes `pdbv_N.png`, twice as fine as the screen.
 
-The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xwayland. The interface needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib` when building. Without them the build works, but it opens the classic window instead.
+The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xwayland. The interface needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib` when building. Without them the build works, but its window can't open.
 
 ## Files it writes
 
 - In your home folder: `~/.local/share/pdbv/bookmarks` (bookmarks), `~/.config/pdbv` (display settings and recent files) and `~/.cache/pdbv` (maps).
-- In the current directory: `pdbv_N.rgb` (image), `<name>_pdbvN.pdb` (range of residues; `.cif` when chain names are too long for a PDB file),
+- In the current directory: `pdbv_N.png` (image), `<name>_pdbvN.pdb` (range of residues; `.cif` when chain names are too long for a PDB file),
   `<code>.cif.gz` (fetched entries),
   `pdbv_chi12.dat` and `pdbv_bfactor.dat`.
 
@@ -226,10 +217,10 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - `src/net`: downloads from the Protein Data Bank and PubMed Central
 - `src/plots`: Ramachandran, chi and B-factor data
 - `src/gfx`: matrices and meshes
-- `src/win`: the C functions, windows and events, OpenGL, fonts
+- `src/win`: the C functions, OpenGL, fonts
 - `src/paper`: articles as text, the residues they name, and the places these make
-- `src/app`: the viewer's state and actions, menus, bookmarks, the classic window
-- `src/desk`: the new interface
+- `src/app`: the viewer's state and actions, menus, bookmarks
+- `src/desk`: the interface
 
 ## Differences from the original
 
@@ -242,10 +233,10 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - Angles have an arc, and the numbers of measurements move aside when they would cover another label. The original writes an angle on top of the atom's label.
 - H shows the hydrogen bonds of the whole residue and checks who gives the hydrogen and the angles. The original shows everything within 2.3 to 3.3 Å of one atom.
 - The chi plot has the standard angles. The original takes the smallest one where a side chain forks.
-- `-b` colours the main window too.
+- The window is a new one, with a toolbar, panels and a command search in place of the pop-up menus. The option `-b` for its colour and the ten views on the keypad are gone.
 - The chi and B-factor plots handle residues numbered 1000 and up.
 - Dumps and images skip file names that already exist.
-- The text colour menu gives the colour it names.
+- Choosing a text colour gives the colour it names.
 - Unknown options are an error.
 
 ## License

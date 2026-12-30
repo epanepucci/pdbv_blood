@@ -165,14 +165,3 @@ pub fn Rect.to_pixels(r: Rect, c: pdbv.chem.V3) -> pdbv.chem.V3 {
         c.z * 0.5 + 0.5,
     )
 }
-
-/// The distance in pixels from a point to a segment.
-pub fn segment_distance(px: f32, py: f32, a: pdbv.chem.V3, b: pdbv.chem.V3) -> f32 {
-    let dx = b.x - a.x
-    let dy = b.y - a.y
-    let l2 = dx * dx + dy * dy
-    let t: f32 = if l2 > 1e-12 {
-        std.f32.clamp(((px - a.x) * dx + (py - a.y) * dy) / l2, 0.0, 1.0)
-    } else { 0.0 }
-    std.f32.hypot(px - (a.x + t * dx), py - (a.y + t * dy))
-}

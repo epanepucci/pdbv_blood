@@ -1,7 +1,6 @@
-/// Fonts, found by name with fontconfig and drawn into a texture by FreeType.
+/// Fonts: the letters of each are drawn into a texture once.
 namespace pdbv.win
 
-const FIRST: u64 = 32
 const ATLAS: u64 = 512
 
 @derive(Copy)
@@ -18,45 +17,6 @@ pub struct Font {
     height: u64
 }
 
-/// The file and face index of the installed font closest to a PostScript name.
-priv fn find_font(name: str) -> Option<(Vec<u8>, i32)> needs { C, std.Unsafe } {
-    let dash = name.find("-") ?? name.len()
-    let family = match name[0..dash] {
-        "Utopia" => "serif",
-        "ZapfDingbats" => "Dingbats",
-        f => f.clone(),
-    }
-    let weight: i32 = if name.contains("Bold") { 200 } else { 80 }
-    let slant: i32 = if name.contains("Italic") { 100 } else if name.contains("Oblique") { 110 } else { 0 }
-    let wanted = C.fc_create()
-    let family_c = c_bytes(family)
-    C.fc_add_string(wanted, c"family", family_c)
-    C.fc_add_integer(wanted, c"weight", weight)
-    C.fc_add_integer(wanted, c"slant", slant)
-    C.fc_add_bool(wanted, c"scalable", 1)
-    C.fc_substitute(0, wanted, 0)
-    C.fc_defaults(wanted)
-    let result: i32 = 0
-    let found = C.fc_match(0, wanted, mut result)
-    C.fc_destroy(wanted)
-    if found == 0 { return .None }
-    let path: u64 = 0
-    let index: i32 = 0
-    let file: Vec<u8> = []
-    if C.fc_get_string(found, c"file", 0, mut path) == 0 && path != 0 {
-        let i: u64 = 0
-        loop {
-            let b: u8 = peek(path, i)
-            file.push(b)
-            if b == 0 { break }
-            i += 1
-        }
-    }
-    C.fc_get_integer(found, c"index", 0, mut index)
-    C.fc_destroy(found)
-    if file.len() < 2 { .None } else { .Some((file, index)) }
-}
-
 /// The font's place in `fonts`, loading it the first time. When there is no such font its text
 /// has no letters.
 pub fn Canvas.font(mut c: Canvas, name: str, size: f32) -> u64 needs { C, std.Unsafe } {
@@ -64,57 +24,52 @@ pub fn Canvas.font(mut c: Canvas, name: str, size: f32) -> u64 needs { C, std.Un
         if c.fonts[i].size == size && c.fonts[i].name == name { return i }
     }
     let f = Font { name: name.clone(), size, glyphs: [], ascent: 10.0, descent: 3.0, texture: 0, height: 0 }
-    f.load(c.library)
+    f.load()
     c.fonts.push(f)
     c.fonts.len() - 1
 }
 
-priv fn Font.load(mut f: Font, library: u64) needs { C, std.Unsafe } {
+/// A letter as a system draws it: one byte a pixel, from the top row.
+pub struct Letter { pub w: u64, pub h: u64, pub left: i32, pub top: i32, pub advance: f32, pub pixels: Vec<u8> }
+
+/// All letters of a font, by their code in Latin-1.
+pub struct Letters { pub ascent: f32, pub descent: f32, pub list: Vec<(u64, Letter)> }
+
+priv fn draw_letters(name: str, pixels: f32) -> Option<Letters> needs { C, std.Unsafe } {
+    match std.os.target() {
+        .Linux => freetype_letters(name, pixels),
+        .MacOs => coretext_letters(name, pixels),
+        .Windows | .Wasm => .None,
+    }
+}
+
+priv fn Font.load(mut f: Font) needs { C, std.Unsafe } {
     let nothing = Glyph { x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: 0.0 }
     f.glyphs = Vec.filled(256, nothing)
-    let (path, index) = find_font(f.name) ?? return
-    let face: u64 = 0
-    if C.ft_new_face(library, path, index.to_i64(), mut face) != 0 { return }
-    let pixels = std.f32.max((f.size + 0.5).floor(), 4.0)
-    C.ft_set_pixel_sizes(face, 0, pixels.to_u32())
-    // FT_Face.size->metrics, in 64ths of a pixel.
-    let metrics: u64 = peek(face, 160)
-    let ascender: i64 = peek(metrics, 48)
-    let descender: i64 = peek(metrics, 56)
-    f.ascent = (ascender.to_f32() / 64.0).ceil()
-    f.descent = (-descender.to_f32() / 64.0).ceil()
+    let letters = draw_letters(f.name, std.f32.max((f.size + 0.5).floor(), 4.0)) ?? return
+    f.ascent = letters.ascent
+    f.descent = letters.descent
 
     let atlas: Vec<u8> = []
     let x: u64 = 1
     let y: u64 = 1
     let row: u64 = 0
-    for code in FIRST..256 {
-        // FT_LOAD_RENDER with light hinting.
-        if C.ft_load_char(face, code, 0x10004) != 0 { continue }
-        let slot: u64 = peek(face, 152)
-        let advance: i64 = peek(slot, 128)
-        let h = peek<u32>(slot, 152).to_u64()
-        let w = peek<u32>(slot, 156).to_u64()
-        let pitch = peek<i32>(slot, 160).to_i64()
-        let data: u64 = peek(slot, 168)
+    for l in letters.list {
+        let w = l.1.w
+        let h = l.1.h
         if x + w + 1 > ATLAS {
             x = 1
             y += row + 1
             row = 0
         }
-        let g = Glyph { x, y, w, h, left: peek(slot, 192), top: peek(slot, 196), advance: advance.to_f32() / 64.0 }
-        f.glyphs[code] = g
+        f.glyphs[l.0] = Glyph { x, y, w, h, left: l.1.left, top: l.1.top, advance: l.1.advance }
         if w == 0 || h == 0 || w + 2 > ATLAS { continue }
-        while atlas.len() < (y + h + 1) * ATLAS { atlas.push(0) }
-        for j in 0..h {
-            for i in 0..w {
-                atlas[(y + j) * ATLAS + x + i] = peek(data, (j.to_i64() * pitch).to_u64() + i)
-            }
-        }
+        let need = (y + h + 1) * ATLAS
+        if need > atlas.len() { atlas.resize_u8(need, 0) }
+        for j in 0..h { for i in 0..w { atlas[(y + j) * ATLAS + x + i] = l.1.pixels[j * w + i] } }
         x += w + 1
         if h > row { row = h }
     }
-    C.ft_done_face(face)
     f.height = atlas.len() / ATLAS
     if f.height == 0 { return }
     C.gen_textures(1, mut f.texture)
@@ -144,8 +99,6 @@ pub fn Font.width(f: Font, s: str) -> f32 {
     for c in codes(s) { w += f.glyphs[c].advance }
     w
 }
-
-pub fn Font.line_height(f: Font) -> f32 { f.ascent + f.descent }
 
 /// Adds two triangles for each letter, as x, y and texture coordinates.
 pub fn Font.layout(f: Font, x: f32, y: f32, s: str, mut out: Vec<f32>) {

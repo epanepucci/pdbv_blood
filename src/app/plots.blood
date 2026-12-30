@@ -7,10 +7,9 @@ pub struct PlotText { pub x: f32, pub y: f32, pub text: str, pub size: f32, pub 
 
 pub const LABEL: f32 = 11.0
 
-/// The size of a plot in points, the colour behind it, whether it needs a title of its own, and
-/// the pixels in a point.
+/// The size of a plot in points, the colour behind it, and the pixels in a point.
 @derive(Copy)
-pub struct Sheet { pub w: f32, pub h: f32, pub background: u32, pub title: bool = false, pub scale: f32 = 1.0 }
+pub struct Sheet { pub w: f32, pub h: f32, pub background: u32, pub scale: f32 = 1.0 }
 
 pub struct Picture {
     pub mesh: pdbv.gfx.Mesh
@@ -286,10 +285,6 @@ pub fn bfact_picture(v: View, sheet: Sheet) -> Picture {
         (b.calpha, "C-alpha", tint(pdbv.chem.rgb(pdbv.chem.YELLOW), 0x000000, dim)), (b.side, "Side chain", tint(pdbv.chem.rgb(pdbv.chem.GREEN), 0x000000, dim)),
     ]
     let y = sheet.h - 16.0
-    if sheet.title {
-        p.texts.push(PlotText { x: 12.0, y: y - 2.0, text: "B-factors of ${stem(v.file)}", size: 14.0, color: ink })
-        y -= 21.0
-    }
     let row: f32 = 15.0
     let x: f32 = 12.0
     let first = true

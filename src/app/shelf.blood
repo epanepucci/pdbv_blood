@@ -152,11 +152,6 @@ pub fn Shelf.find(s: Shelf, id: u64) -> Option<Bookmark> {
     .None
 }
 
-priv fn Shelf.named(s: Shelf, name: str) -> Option<Bookmark> {
-    for m in s.marks { if m.name == name { return .Some(m.clone()) } }
-    .None
-}
-
 /// Makes a change and says how it went, in the view's message.
 priv fn Shelf.tell(mut s: Shelf, mut v: View, change: Change, done: str) -> bool needs { std.sys.Fs } {
     if s.change(change) is .Some(why) {
@@ -235,31 +230,9 @@ pub fn Shelf.bring_back(mut s: Shelf, mut v: View) needs { std.sys.Fs } {
     if s.tell(mut v, .Replace(old), done) { s.removed = .None }
 }
 
-/// The ten views of the keypad are bookmarks with these names.
-priv fn pad_name(n: u32) -> str { "View $n" }
-
-pub fn Shelf.save_view(mut s: Shelf, mut v: View, n: u32) needs { std.sys.Fs } {
-    if s.named(pad_name(n)) is .Some(old) { s.renew(mut v, old.id) } else { s.add(mut v, pad_name(n), "", false) }
-}
-
-/// The bookmark that an action goes to, or nothing, which it says.
-pub fn Shelf.goal(s: Shelf, mut v: View, action: Action) -> Option<Bookmark> {
-    let found = match action {
-        .GoTo(id) => s.find(id),
-        .RestoreView(n) => s.named(pad_name(n)),
-        _ => .None,
-    }
-    if found is .None && action is .RestoreView(n) {
-        v.message = "${pad_name(n)} isn't saved yet"
-        v.bell = true
-    }
-    found
-}
-
 /// Does what an action says about bookmarks, except going to one. Returns whether it was one.
 pub fn Shelf.perform(mut s: Shelf, mut v: View, action: Action) -> bool needs { std.sys.Fs } {
     match action {
-        .SaveView(n) => s.save_view(mut v, n),
         .RenewMark(id) => s.renew(mut v, id),
         .RemoveMark(id) => s.remove(mut v, id),
         .BringBackMark => s.bring_back(mut v),

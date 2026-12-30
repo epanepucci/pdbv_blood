@@ -158,8 +158,7 @@ test "zooming in and out again changes nothing" {
 test "keys and modifiers" {
     assert key_action('a', false, false) == .Some(.SphereAtoms)
     assert key_action('a', true, false) == .Some(.SphereResidues)
-    assert key_action(KEY_PAD0 + 3, false, false) is .None && key_action('b', true, false) == .Some(.Bookmark)
-    assert key_action(KEY_PAD0 + 3, true, false) == .Some(.SaveView(3))
+    assert key_action('b', true, false) == .Some(.Bookmark)
     assert key_action(KEY_F1 + 11, false, false) == .Some(.ToggleStereo)
     assert key_action('q', false, false) is .None
 }

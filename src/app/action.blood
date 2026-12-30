@@ -92,9 +92,6 @@ pub enum Action {
     SphereRadius(f32)
     Scan
     ScanStep(i32)
-    /// The bookmarks that the keypad makes and goes to.
-    SaveView(u32)
-    RestoreView(u32)
     /// Asks for the name of a new bookmark.
     Bookmark
     /// These go by the bookmark's number.
@@ -106,7 +103,6 @@ pub enum Action {
     /// Opens a file of the list of recent ones, or empties the list.
     Reopen(u64)
     ForgetFiles
-    Background(u32)
     Calphas(Edit)
     Backbones(Edit)
     Zones(Edit)
@@ -134,17 +130,11 @@ pub const KEY_LEFT: u64 = 0xff51
 pub const KEY_UP: u64 = 0xff52
 pub const KEY_RIGHT: u64 = 0xff53
 pub const KEY_DOWN: u64 = 0xff54
-/// Keypad 0; the other digits follow it.
-pub const KEY_PAD0: u64 = 0xffb0
 /// F1; the other function keys follow it.
 pub const KEY_F1: u64 = 0xffbe
 
 /// What a key does in the main program.
 pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
-    if key >= KEY_PAD0 && key < KEY_PAD0 + 10 {
-        let n = (key - KEY_PAD0).to_u32()
-        return if ctrl { .Some(.SaveView(n)) } else if shift { .Some(.RestoreView(n)) } else { .None }
-    }
     if key >= KEY_F1 && key < KEY_F1 + 12 {
         let n = (key - KEY_F1).to_u32() + 1
         return .Some(match n {
@@ -199,61 +189,3 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     }
     .Some(a)
 }
-
-pub const HELP: [str; 55] = [
-    "       D - Distance from At.1 to At.2",
-    "       T - Torsion between At.1, At.2, At.3 and At.4",
-    "       V - Angle between At.1, At.2 and At.3",
-    "       P - Phi/psi",
-    "       O - Neighbours",
-    "       H - Hydrogen bonds of the residue",
-    "       W - Clear Distances, Torsions, Lines, Neighbours",
-    "       N - No Id",
-    "<shft N> - Select no atoms",
-    "       U - UNDO !!!",
-    "       E - Erase Label",
-    "       L - Draw Line",
-    "       A - Make Dynamic Sphere (atoms)",
-    "<ctrl A> - Make Dynamic Sphere (residues)",
-    "<shft A> - Make Dynamic Sphere (sidechains)",
-    "       R - Add Residue to F5",
-    "<shft R> - Residue as Lines, Sticks, Balls",
-    "<ctrl R> - Remove Residue from F5",
-    "<shft O> - Add Neighbours of Residue to F5",
-    "       S - Add SideChain to F6",
-    "<ctrl S> - Remove SideChain from F6",
-    "       + - Thicker Lines",
-    "       - - Thinner Lines",
-    "       X - Rotation on X axis",
-    "       Y - Rotation on Y axis",
-    "       Z - Rotation on Z axis",
-    "       B - Rotation on XY axis",
-    "<ctrl B> - Bookmark this view (wait for prompt)",
-    "       I - Insert new TEXT",
-    "<ctrl I> - Edit SELECTED TEXT",
-    "   <TAB> - Change SELECTED TEXT",
-    "       1 - Insert LINE",
-    "       2 - Insert RECTANGLE",
-    "<ctrl  2>- Insert filled RECTANGLE",
-    "       3 - Insert CIRCLE",
-    "<ctrl  3>- Insert filled CIRCLE",
-    "       C - Center in At.1",
-    "<ctrl C> - Center in residue (wait for prompt)",
-    "   SPACE - Show the whole molecule",
-    "       M - Toggle electron density 2Fo-Fc",
-    "<shft M> - Toggle electron density Fo-Fc",
-    "       F - Fetch from the Protein Data Bank (wait for prompt)",
-    "      F1 - Toggle C-ALPHA Object",
-    "      F2 - Toggle BACKBONE Object",
-    "      F3 - Toggle ZONES Object",
-    "      F4 - Toggle SPHERE Object",
-    "      F5 - Toggle RESIDUES Object",
-    "      F6 - Toggle SIDECHAIN Object",
-    "      F7 - Toggle supporting C-ALPHA",
-    "       G - Toggle RIBBONS",
-    "      F8 - Toggle TEXT",
-    "      F9 - Toggle Depthcue",
-    "     F10 - Toggle HELP",
-    "     F11 - Toggle FULLSCREEN",
-    "     F12 - Toggle STEREO",
-]

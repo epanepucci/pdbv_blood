@@ -1,52 +1,56 @@
-/// The C functions the program calls, from X11, GLX, OpenGL, FreeType and fontconfig.
+/// The C functions the program draws with: OpenGL, and those of each system for the context and
+/// for fonts.
 ///
 /// Handles and pointers that only pass through are plain `u64`. C structs are arrays of the
 /// right size; the offsets used with them are those of 64-bit Linux.
 namespace pdbv.win
 
-pub extern service C {
-    // X11
-    fn open_display(name: u64) -> u64 = "XOpenDisplay"
-    fn close_display(d: u64) = "XCloseDisplay"
-    fn default_screen(d: u64) -> i32 = "XDefaultScreen"
-    fn root_window(d: u64, screen: i32) -> u64 = "XRootWindow"
-    fn display_width(d: u64, screen: i32) -> i32 = "XDisplayWidth"
-    fn display_height(d: u64, screen: i32) -> i32 = "XDisplayHeight"
-    fn intern_atom(d: u64, name: std.ffi.CStr, only_if_exists: i32) -> u64 = "XInternAtom"
-    fn detectable_repeat(d: u64, on: i32, mut supported: i32) = "XkbSetDetectableAutoRepeat"
-    fn create_colormap(d: u64, w: u64, visual: u64, alloc: i32) -> u64 = "XCreateColormap"
-    fn create_window(d: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, depth: i32, class: u32, visual: u64, mask: u64, @ptr attributes: [u64]) -> u64 = "XCreateWindow"
-    fn destroy_window(d: u64, w: u64) = "XDestroyWindow"
-    fn map_raised(d: u64, w: u64) = "XMapRaised"
-    fn move_resize(d: u64, w: u64, x: i32, y: i32, width: u32, height: u32) = "XMoveResizeWindow"
-    fn store_name(d: u64, w: u64, @ptr name: [u8]) = "XStoreName"
-    fn change_property(d: u64, w: u64, property: u64, type_: u64, format: i32, mode: i32, @ptr data: [u8], n: i32) = "XChangeProperty"
-    /// The same, for data of 32 bits, which Xlib takes as a word each.
-    fn change_words(d: u64, w: u64, property: u64, type_: u64, format: i32, mode: i32, @ptr data: [u64], n: i32) = "XChangeProperty"
-    fn set_protocols(d: u64, w: u64, @ptr atoms: [u64], n: i32) = "XSetWMProtocols"
-    fn set_normal_hints(d: u64, w: u64, @ptr hints: [u64]) = "XSetWMNormalHints"
-    fn set_class_hint(d: u64, w: u64, @ptr names: [u64]) = "XSetClassHint"
-    fn pending(d: u64) -> i32 = "XPending"
-    fn next_event(d: u64, @ptr mut event: [u64]) = "XNextEvent"
-    fn send_event(d: u64, w: u64, propagate: i32, mask: i64, @ptr event: [u64]) = "XSendEvent"
-    fn grab_pointer(d: u64, w: u64, owner: i32, mask: u32, pointer: i32, keyboard: i32, confine: u64, cursor: u64, time: u64) -> i32 = "XGrabPointer"
-    fn ungrab_pointer(d: u64, time: u64) = "XUngrabPointer"
-    fn translate(d: u64, from: u64, to: u64, x: i32, y: i32, mut rx: i32, mut ry: i32, mut child: u64) = "XTranslateCoordinates"
-    fn lookup_keysym(@ptr event: [u64], index: i32) -> u64 = "XLookupKeysym"
-    fn lookup_string(@ptr event: [u64], @ptr mut text: [u8], size: i32, mut keysym: u64, status: u64) -> i32 = "XLookupString"
-    fn refresh_keyboard(@ptr event: [u64]) = "XRefreshKeyboardMapping"
-    fn bell(d: u64, percent: i32) = "XBell"
-    fn flush(d: u64) = "XFlush"
+/// A CGRect.
+@repr(C) @derive(Copy)
+pub struct Bounds { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
-    // GLX
+pub extern service C {
+    // X11, on Linux
+    @target(os: "linux")
+    fn open_display(name: u64) -> u64 = "XOpenDisplay"
+    @target(os: "linux")
+    fn close_display(d: u64) = "XCloseDisplay"
+    @target(os: "linux")
+    fn default_screen(d: u64) -> i32 = "XDefaultScreen"
+    @target(os: "linux")
+    fn root_window(d: u64, screen: i32) -> u64 = "XRootWindow"
+    @target(os: "linux")
+    fn create_colormap(d: u64, w: u64, visual: u64, alloc: i32) -> u64 = "XCreateColormap"
+    @target(os: "linux")
+    fn create_window(d: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, depth: i32, class: u32, visual: u64, mask: u64, @ptr attributes: [u64]) -> u64 = "XCreateWindow"
+    @target(os: "linux")
+    fn destroy_window(d: u64, w: u64) = "XDestroyWindow"
+
+    // GLX, on Linux
+    @target(os: "linux")
     fn choose_config(d: u64, screen: i32, @ptr wanted: [i32], mut n: i32) -> std.ffi.Ptr<u64> = "glXChooseFBConfig"
+    @target(os: "linux")
     fn config_visual(d: u64, config: u64) -> u64 = "glXGetVisualFromFBConfig"
+    @target(os: "linux")
     fn create_context(d: u64, config: u64, share: u64, direct: i32, @ptr attributes: [i32]) -> u64 = "glXCreateContextAttribsARB"
+    @target(os: "linux")
     fn destroy_context(d: u64, context: u64) = "glXDestroyContext"
+    @target(os: "linux")
     fn make_current(d: u64, w: u64, context: u64) = "glXMakeCurrent"
-    fn swap_buffers(d: u64, w: u64) = "glXSwapBuffers"
+    @target(os: "linux")
     fn glx_extensions(d: u64, screen: i32) -> std.ffi.CStr = "glXQueryExtensionsString"
-    fn swap_interval(d: u64, w: u64, interval: i32) = "glXSwapIntervalEXT"
+
+    // CGL, on macOS
+    @target(os: "macos")
+    fn cgl_choose(@ptr wanted: [i32], mut format: u64, mut n: i32) -> i32 = "CGLChoosePixelFormat"
+    @target(os: "macos")
+    fn cgl_free_format(format: u64) = "CGLDestroyPixelFormat"
+    @target(os: "macos")
+    fn cgl_create(format: u64, share: u64, mut context: u64) -> i32 = "CGLCreateContext"
+    @target(os: "macos")
+    fn cgl_make_current(context: u64) = "CGLSetCurrentContext"
+    @target(os: "macos")
+    fn cgl_destroy(context: u64) = "CGLDestroyContext"
 
     // OpenGL
     fn active_texture(unit: u32) = "glActiveTexture"
@@ -107,25 +111,71 @@ pub extern service C {
     fn attribute_pointer(index: u32, size: i32, type_: u32, normalized: u8, stride: i32, offset: u64) = "glVertexAttribPointer"
     fn viewport(x: i32, y: i32, w: i32, h: i32) = "glViewport"
 
-    // FreeType
+    // FreeType, on Linux
+    @target(os: "linux")
     fn ft_init(mut library: u64) -> i32 = "FT_Init_FreeType"
+    @target(os: "linux")
+    fn ft_done(library: u64) = "FT_Done_FreeType"
+    @target(os: "linux")
     fn ft_new_face(library: u64, @ptr path: [u8], index: i64, mut face: u64) -> i32 = "FT_New_Face"
+    @target(os: "linux")
     fn ft_done_face(face: u64) = "FT_Done_Face"
+    @target(os: "linux")
     fn ft_set_pixel_sizes(face: u64, w: u32, h: u32) = "FT_Set_Pixel_Sizes"
+    @target(os: "linux")
     fn ft_load_char(face: u64, char: u64, flags: i32) -> i32 = "FT_Load_Char"
 
-    // fontconfig
+    // fontconfig, on Linux
+    @target(os: "linux")
     fn fc_init() = "FcInit"
+    @target(os: "linux")
     fn fc_create() -> u64 = "FcPatternCreate"
+    @target(os: "linux")
     fn fc_destroy(pattern: u64) = "FcPatternDestroy"
+    @target(os: "linux")
     fn fc_add_string(pattern: u64, key: std.ffi.CStr, @ptr value: [u8]) = "FcPatternAddString"
+    @target(os: "linux")
     fn fc_add_integer(pattern: u64, key: std.ffi.CStr, value: i32) = "FcPatternAddInteger"
+    @target(os: "linux")
     fn fc_add_bool(pattern: u64, key: std.ffi.CStr, value: i32) = "FcPatternAddBool"
+    @target(os: "linux")
     fn fc_substitute(config: u64, pattern: u64, kind: i32) = "FcConfigSubstitute"
+    @target(os: "linux")
     fn fc_defaults(pattern: u64) = "FcDefaultSubstitute"
+    @target(os: "linux")
     fn fc_match(config: u64, pattern: u64, mut result: i32) -> u64 = "FcFontMatch"
+    @target(os: "linux")
     fn fc_get_string(pattern: u64, key: std.ffi.CStr, n: i32, mut value: u64) -> i32 = "FcPatternGetString"
+    @target(os: "linux")
     fn fc_get_integer(pattern: u64, key: std.ffi.CStr, n: i32, mut value: i32) -> i32 = "FcPatternGetInteger"
+
+    // Core Text and Core Graphics, on macOS
+    @target(os: "macos")
+    fn cf_string(allocator: u64, @ptr text: [u8], size: i64, encoding: u32, external: u8) -> u64 = "CFStringCreateWithBytes"
+    @target(os: "macos")
+    fn cf_release(object: u64) = "CFRelease"
+    @target(os: "macos")
+    fn ct_font(name: u64, size: f64, matrix: u64) -> u64 = "CTFontCreateWithName"
+    @target(os: "macos")
+    fn ct_ascent(font: u64) -> f64 = "CTFontGetAscent"
+    @target(os: "macos")
+    fn ct_descent(font: u64) -> f64 = "CTFontGetDescent"
+    @target(os: "macos")
+    fn ct_glyph(font: u64, @ptr chars: [u16], @ptr mut glyphs: [u16], count: i64) -> u8 = "CTFontGetGlyphsForCharacters"
+    @target(os: "macos")
+    fn ct_advance(font: u64, orientation: u32, @ptr glyphs: [u16], advances: u64, count: i64) -> f64 = "CTFontGetAdvancesForGlyphs"
+    @target(os: "macos")
+    fn ct_bounds(font: u64, orientation: u32, @ptr glyphs: [u16], boxes: u64, count: i64) -> Bounds = "CTFontGetBoundingRectsForGlyphs"
+    @target(os: "macos")
+    fn ct_draw(font: u64, @ptr glyphs: [u16], @ptr places: [f64], count: u64, context: u64) = "CTFontDrawGlyphs"
+    @target(os: "macos")
+    fn cg_bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, colors: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    @target(os: "macos")
+    fn cg_data(context: u64) -> u64 = "CGBitmapContextGetData"
+    @target(os: "macos")
+    fn cg_row(context: u64) -> u64 = "CGBitmapContextGetBytesPerRow"
+    @target(os: "macos")
+    fn cg_release(context: u64) = "CGContextRelease"
 }
 
 /// `s` as a C string.

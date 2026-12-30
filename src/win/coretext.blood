@@ -1,0 +1,67 @@
+/// The letters of fonts on macOS, which Core Text finds and draws.
+namespace pdbv.win
+
+/// The font of macOS for a name of the text menu. Other names are the same there.
+priv fn mac_name(name: str) -> str {
+    if name == "sans-serif" { return "Helvetica" }
+    if name == "ZapfDingbats" { return "ZapfDingbatsITC" }
+    match name {
+        "Utopia-Regular" => "Georgia",
+        "Utopia-Bold" => "Georgia-Bold",
+        "Utopia-Italic" => "Georgia-Italic",
+        "Utopia-BoldItalic" => "Georgia-BoldItalic",
+        n => n.clone(),
+    }
+}
+
+priv fn core_font(name: str, pixels: f32) -> u64 needs { C } {
+    let text = std.bytes.of_str(name)
+    // The encoding is UTF-8.
+    let s = C.cf_string(0, text, text.len().to_i64(), 0x08000100, 0)
+    if s == 0 { return 0 }
+    let font = C.ct_font(s, pixels.to_f64(), 0)
+    C.cf_release(s)
+    font
+}
+
+pub fn coretext_letters(name: str, pixels: f32) -> Option<Letters> needs { C, std.Unsafe } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let font = core_font(mac_name(name), pixels)
+    if font == 0 { return .None }
+    let glyph: [u16; 1] = [0]
+    // A font of signs has no letters, and would leave a text empty.
+    if C.ct_glyph(font, [97u16], mut glyph, 1) == 0 {
+        C.cf_release(font)
+        font = core_font("Helvetica", pixels)
+        if font == 0 { return .None }
+    }
+    let list: Vec<(u64, Letter)> = []
+    for code in 32..256u64 {
+        glyph[0] = 0
+        if C.ct_glyph(font, [code.to_u16()], mut glyph, 1) == 0 { continue }
+        let advance = C.ct_advance(font, 0, glyph, 0, 1).to_f32()
+        let b = C.ct_bounds(font, 0, glyph, 0, 1)
+        if b.w <= 0.0 || b.h <= 0.0 {
+            list.push((code, Letter { w: 0, h: 0, left: 0, top: 0, advance, pixels: [] }))
+            continue
+        }
+        // The box in whole pixels, with one more on each side for the smooth edges.
+        let left = b.x.to_f32().floor() - 1.0
+        let bottom = b.y.to_f32().floor() - 1.0
+        let w = ((b.x + b.w).to_f32().ceil() + 1.0 - left).to_u64()
+        let h = ((b.y + b.h).to_f32().ceil() + 1.0 - bottom).to_u64()
+        // Only coverage, 8 bits a pixel.
+        let page = C.cg_bitmap(0, w, h, 8, 0, 0, 7)
+        if page == 0 { continue }
+        C.ct_draw(font, glyph, [-left.to_f64(), -bottom.to_f64()], 1, page)
+        let data = C.cg_data(page)
+        let row = C.cg_row(page)
+        let shades: Vec<u8> = []
+        for j in 0..h { for i in 0..w { shades.push(peek(data, j * row + i)) } }
+        C.cg_release(page)
+        list.push((code, Letter { w, h, left: left.to_i32(), top: bottom.to_i32() + h.to_i32(), advance, pixels: shades }))
+    }
+    let out = Letters { ascent: C.ct_ascent(font).to_f32().ceil(), descent: C.ct_descent(font).to_f32().ceil(), list }
+    C.cf_release(font)
+    .Some(out)
+}

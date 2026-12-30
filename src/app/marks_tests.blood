@@ -121,11 +121,6 @@ test "bookmarks are kept in files, one for each structure" {
         s.renew(mut v, 2)
         assert s.find(2) is .Some(b) && b.place.slab[0] == -7.0 && b.name == "SER 4A"
 
-        s.save_view(mut v, 3)
-        s.save_view(mut v, 3)
-        assert s.marks.len() == 5 && s.goal(mut v, .RestoreView(3)) is .Some(_)
-        assert s.goal(mut v, .RestoreView(4)) is .None && v.bell
-
         let w = sample(4)
         w.file = "elsewhere/test.pdb"
         other.open(w)

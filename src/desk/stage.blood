@@ -31,8 +31,7 @@ pub struct Stage {
 }
 
 pub fn Stage.open(samples: i32) -> Stage needs { pdbv.win.C, std.Unsafe } fails { pdbv.win.NoScreen, pdbv.win.BadShader } {
-    let screen = pdbv.win.Screen.open(false)?
-    screen.stay_hidden()
+    let screen = pdbv.win.Screen.open()?
     let canvas = pdbv.win.Canvas.new(samples)?
     let stored: Vec<pdbv.win.Stored> = []
     for _ in 0..pdbv.app.OBJ_COUNT { stored.push(pdbv.win.Stored.new()) }

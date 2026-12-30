@@ -1,5 +1,5 @@
-/// What the pop-up menus offer. They are built from the view each time one opens, so the marks
-/// are always right.
+/// What the menus of plots and ligands offer. They are built from the view each time one opens, so
+/// the marks are always right.
 namespace pdbv.app
 
 @derive(Copy)
@@ -20,51 +20,6 @@ priv fn check(label: str, on: bool, action: Action) -> Item {
 }
 
 priv fn sub(label: str, move items: Vec<Item>) -> Item { Item { label: label.clone(), sub: items } }
-
-priv fn range_menu(title: str, act: (Edit) -> Action) -> Vec<Item> {
-    [
-        Item { label: title.clone(), title: true },
-        item("All Molecule", act(.All)),
-        item("Add At.1 to At.2", act(.Add)),
-        item("Undo", act(.Undo)),
-        item("Erase All", act(.Erase)),
-    ]
-}
-
-/// The display settings: which atoms are spheres, and each number with its value.
-priv fn display_menu(v: View) -> Vec<Item> {
-    let out: Vec<Item> = []
-    for b in BALLS { out.push(check("Spheres: ${b.1.lower()}", v.style.balls == b.0, .Balls(b.0))) }
-    for k in KNOBS {
-        let (_, _, step) = k.range()
-        let x = v.knob(k)
-        out.push(sub("${k.name()}: ${v.knob_text(k)}", [item("More", .Turn(k, x + step)), item("Less", .Turn(k, x - step))]))
-    }
-    out.push(item("As at the start", .PlainStyle))
-    out
-}
-
-/// The bookmarks, each with its note and what can be done with it.
-priv fn mark_menu(shelf: Shelf) -> Vec<Item> {
-    let out: Vec<Item> = [item("Add: ctrl-B", .Bookmark)]
-    if shelf.gone.len() > 0 { out.push(item("Undo: delete ${shelf.gone.len()} bookmarks", .BringBackMark)) }
-    if shelf.removed is .Some(b) { out.push(item("Undo: delete ${shorten(b.name, 24, false)}", .BringBackMark)) }
-    for b in shelf.marks {
-        // More would not fit on the screen.
-        if out.len() >= 30 { break }
-        let about: Vec<Item> = []
-        if b.note != "" { for text in b.note.split("\n") { if about.len() < 12 { about.push(Item { label: shorten(text, 60, false), title: true }) } } }
-        about.push(item(if b.measures is .Some(_) { "Go there, with its measurements" } else { "Go there" }, .GoTo(b.id)))
-        about.push(item("Replace by this view", .RenewMark(b.id)))
-        about.push(item("Delete", .RemoveMark(b.id)))
-        out.push(sub(shorten(b.name, 40, false), about))
-    }
-    out
-}
-
-priv fn none_or(list: Vec<Item>, text: str) -> Vec<Item> {
-    if list.len() > 0 { list } else { [Item { label: text.clone(), title: true }] }
-}
 
 /// The ligands, sugars and ions by name, with the residues of each.
 pub fn guest_groups(m: pdbv.chem.Model) -> Vec<(str, Vec<u64>)> {
@@ -98,106 +53,6 @@ pub fn guest_menu(v: View, most: u64) -> Vec<Item> {
         }
     }
     out
-}
-
-priv fn recent_menu(recents: Recents) -> Vec<Item> {
-    let out: Vec<Item> = []
-    for i in 0..recents.list.len() { if recents.list[i].here { out.push(item(shorten(recents.list[i].path, 60, true), .Reopen(i))) } }
-    if out.len() == 0 { out.push(Item { label: "No recent files", title: true }) }
-    if recents.list.len() > 0 { out.push(item("Clear this list", .ForgetFiles)) }
-    out
-}
-
-pub fn main_menu(v: View, open: Vec<Plot>, shelf: Shelf, recents: Recents) -> Vec<Item> {
-    let names = ["C-alpha", "BackBone", "Zone", "Sphere", "Residue", "SideChain", "Support C-alpha"]
-    let objects = [check("F${i + 1} : ${names[i]}", v.objects[i + 1].visible, .Toggle(i.to_u32() + 1)) for i in 0..7]
-    let colors = [item(pdbv.chem.COLOR_NAMES[i], .Background(i.to_u32())) for i in 0..12]
-    [
-        sub("Objects", objects),
-        sub("Ribbons", [
-            check("Show: G", v.objects[OBJ_RIBBON.to_u64()].visible, .Toggle(OBJ_RIBBON)),
-            check("Color by structure", v.coloring == .Fold, .Ribbons(.Fold)),
-            check("Color by chain", v.coloring == .Chain, .Ribbons(.Chain)),
-            check("Rainbow", v.coloring == .Rainbow, .Ribbons(.Rainbow)),
-            check("Color by B-factor", v.coloring == .Bfactor, .Ribbons(.Bfactor)),
-        ]),
-        sub("Electron density", [
-            check("2Fo-Fc: M", v.objects[OBJ_MAP.to_u64()].visible, .Toggle(OBJ_MAP)),
-            check("Fo-Fc: shift-M", v.objects[OBJ_DIFFERENCE.to_u64()].visible, .Toggle(OBJ_DIFFERENCE)),
-            item("2Fo-Fc level up: ctrl-wheel", .MapLevel(false, 0.1)),
-            item("2Fo-Fc level down", .MapLevel(false, -0.1)),
-            item("Fo-Fc level up", .MapLevel(true, 0.1)),
-            item("Fo-Fc level down", .MapLevel(true, -0.1)),
-            item("Larger radius", .MapRadius(2.0)),
-            item("Smaller radius", .MapRadius(-2.0)),
-        ]),
-        item("Clear ID: N", .ClearNames),
-        item("Select no atoms: shift-N", .Deselect),
-        item("Clear Measures: W", .ClearMeasures),
-        item("Center Atom: C", .Center),
-        check("Auto Distance", v.auto_distance, .AutoDistance),
-        item("Neighbours: O", .Neighbours),
-        item("Torsion: T", .Torsion),
-        check("Ramachandran", open.contains(.Rama), .TogglePlot(.Rama)),
-        check("Stereo: F12", v.stereo, .ToggleStereo),
-        item("FullScreen: F11", .FullScreen),
-        sub("Spheres", [
-            item("Atoms: A", .SphereAtoms),
-            item("SideChains: shift-A", .SphereSides),
-            item("Residues: ctrl-A", .SphereResidues),
-        ]),
-        sub("SideChain", [item("Add: S", .AddSide), item("Remove: ctrl-S", .RemoveSide)]),
-        sub("Residue", [
-            item("Lines: R", .AddResidue), item("Sticks", .ShowResidue(.Sticks)), item("Balls and sticks", .ShowResidue(.Balls)),
-            item("Next style: shift-R", .NextLook), item("Hide: ctrl-R", .RemoveResidue),
-            item("Add neighbours: shift-O", .AddNeighbours),
-        ]),
-        sub("Ligands", none_or(guest_menu(v, 0), "No ligands")),
-        sub("C-alphas", range_menu("C-ALPHAS", { e => .Calphas(e) })),
-        sub("Backbones", range_menu("BACKBONES", { e => .Backbones(e) })),
-        sub("Zones", range_menu("ZONES", { e => .Zones(e) })),
-        sub("Rotations", [
-            check("X  Rotation", v.axis == .X, .Rotate(.X)),
-            check("Y  Rotation", v.axis == .Y, .Rotate(.Y)),
-            check("Z  Rotation", v.axis == .Z, .Rotate(.Z)),
-            check("XY Rotation", v.axis == .Both, .Rotate(.Both)),
-        ]),
-        sub("Text", [item("Insert: I", .InsertText), item("Edit: ctrl-I", .EditText), item("Delete", .DeleteText)]),
-        sub("Background", colors),
-        sub("Bookmarks", mark_menu(shelf)),
-        sub("Open recent", recent_menu(recents)),
-        item("Save Image in pdbv_${v.image}.rgb", .SaveImage),
-        check("Depthcue: F9", v.depth_cue, .ToggleDepth),
-        sub("Display", display_menu(v)),
-        sub("Miscellaneous", [
-            item("Dump Res in Sphere", .DumpSphere),
-            item("Dump Range At.1 to At.2", .DumpRange),
-        ]),
-        item("Fetch from RCSB: F", .Fetch),
-        item("THE END", .Quit),
-        check("Chi1 Chi2", open.contains(.Chi), .TogglePlot(.Chi)),
-        check("B-factor", open.contains(.Bfact), .TogglePlot(.Bfact)),
-        sub("Scan Protein", [
-            item("New residue", .Scan),
-            item("Next: .", .ScanStep(1)),
-            item("Previous: ,", .ScanStep(-1)),
-        ]),
-    ]
-}
-
-pub fn text_menu() -> Vec<Item> {
-    let names = [
-        "Times", "Times Bold", "Times Italic", "Times Bold Italic",
-        "Courier", "Courier Bold", "Courier Italic", "Courier Bold Italic",
-        "Helvetica", "Helvetica Bold", "Helvetica Italic", "Helvetica Bold Italic",
-        "Utopia", "Utopia Bold", "Utopia Italic", "Utopia Bold Italic",
-        "Symbol", "ZapfDingbats",
-    ]
-    [
-        sub("Font", [item(names[i], .TextFont(i.to_u32())) for i in 0..18]),
-        sub("Size", [item(pdbv.plots.fixed(SIZES[i], 0, 1), .TextSize(i.to_u32())) for i in 0..8]),
-        sub("Color", [item(pdbv.chem.COLOR_NAMES[i], .TextColor(i.to_u32())) for i in 0..12]),
-    ]
 }
 
 priv fn rama_classes(v: View) -> Vec<Item> {

@@ -1,68 +1,22 @@
-/// The X11 connection, its windows and their events.
+/// The OpenGL context, which draws into images only and shows no window of its own.
 namespace pdbv.win
 
-@derive(Copy)
-pub enum Kind { Main, Rama, Chi, Bfact, Menu }
-
-pub struct Window {
-    pub id: u64
-    pub kind: Kind
-    pub w: i32
-    pub h: i32
-    pub target: Target
-    /// Whether the window needs to be drawn again.
-    pub dirty: bool
-    /// Whether the X server has shown the window.
-    pub mapped: bool
-    /// Whether swapping buffers waits for the screen's refresh. -1 when not set yet.
-    interval: i32
-}
-
-pub struct Screen {
-    display: u64
-    root: u64
-    config: u64
-    visual: u64
-    depth: i32
-    colormap: u64
-    context: u64
-    pub w: i32
-    pub h: i32
-    protocols: u64
-    delete: u64
-    state: u64
-    fullscreen: u64
-    net_name: u64
-    utf8: u64
-    can_set_interval: bool
-    vsync: bool
-    pub windows: Vec<Window>
-    /// The keys that are down, to tell a new press from a repeat.
-    held: Vec<u32>
-    event: [u64; 24]
-}
-
-/// Positions are in pixels from the top left of the screen.
-@derive(Copy)
-pub struct Pointer { pub x: i32, pub y: i32, pub ctrl: bool, pub shift: bool }
-
-pub enum Event {
-    Expose { window: u64 }
-    Resize { window: u64 }
-    Motion { at: Pointer }
-    Press { window: u64, button: u32, at: Pointer }
-    Release { button: u32, at: Pointer }
-    /// `text` is what the key types, in Latin-1. `repeat` is set while a key is held down.
-    Key { sym: u64, text: Vec<u8>, repeat: bool, at: Pointer }
-    Close { window: u64 }
-    Other
-}
+pub struct Screen { display: u64, window: u64, context: u64 }
 
 pub struct NoScreen { reason: str }
 
-const EXPOSURE_KEYS_BUTTONS_MOTION: u64 = 0x8000 | 0x20000 | 0x3 | 0xc | 0x40 | 0x30 | 0x200000
+/// Makes an OpenGL 3.3 core context and makes it current.
+pub fn Screen.open() -> Screen needs { C, std.Unsafe } fails { NoScreen } {
+    match std.os.target() {
+        .Linux => open_glx()?,
+        .MacOs => open_cgl()?,
+        .Windows | .Wasm => fail NoScreen { reason: "this system isn't supported" },
+    }
+}
 
-pub fn Screen.open(vsync: bool) -> Screen needs { C, std.Unsafe } fails { NoScreen } {
+/// GLX needs a window, so there is one that is never shown.
+priv fn open_glx() -> Screen needs { C, std.Unsafe } fails { NoScreen } {
+    if !(std.os.target() is .Linux) { fail NoScreen { reason: "GLX is for Linux" } }
     let d = C.open_display(0)
     if d == 0 { fail NoScreen { reason: "cannot open the X display; is DISPLAY set?" } }
     let s = C.default_screen(d)
@@ -77,264 +31,45 @@ pub fn Screen.open(vsync: bool) -> Screen needs { C, std.Unsafe } fails { NoScre
     if info == 0 { fail NoScreen { reason: "the GLX configuration has no visual" } }
     let visual: u64 = peek(info, 0)
     let depth: i32 = peek(info, 20)
-    let extensions = C.glx_extensions(d, s).to_str() ?? ""
-    if !extensions.contains("GLX_ARB_create_context_profile") {
+    if !(C.glx_extensions(d, s).to_str() ?? "").contains("GLX_ARB_create_context_profile") {
         fail NoScreen { reason: "GLX_ARB_create_context_profile is not supported" }
     }
     let version: [i32; 7] = [0x2091, 3, 0x2092, 3, 0x9126, 1, 0]
     let context = C.create_context(d, config, 0, 1, version)
     if context == 0 { fail NoScreen { reason: "cannot create an OpenGL 3.3 core context" } }
-    let supported: i32 = 0
-    C.detectable_repeat(d, 1, mut supported)
-    Screen {
-        display: d
-        root
-        config
-        visual
-        depth
-        colormap: C.create_colormap(d, root, visual, 0)
-        context
-        w: C.display_width(d, s)
-        h: C.display_height(d, s)
-        protocols: C.intern_atom(d, c"WM_PROTOCOLS", 0)
-        delete: C.intern_atom(d, c"WM_DELETE_WINDOW", 0)
-        state: C.intern_atom(d, c"_NET_WM_STATE", 0)
-        fullscreen: C.intern_atom(d, c"_NET_WM_STATE_FULLSCREEN", 0)
-        net_name: C.intern_atom(d, c"_NET_WM_NAME", 0)
-        utf8: C.intern_atom(d, c"UTF8_STRING", 0)
-        can_set_interval: extensions.contains("GLX_EXT_swap_control")
-        vsync
-        windows: []
-        held: []
-        event: [0; 24]
-    }
-}
-
-pub fn Screen.close(mut s: Screen) needs { C, std.Unsafe } {
-    for w in s.windows { C.destroy_window(s.display, w.id) }
-    s.windows.clear()
-    C.make_current(s.display, 0, 0)
-    C.destroy_context(s.display, s.context)
-    C.close_display(s.display)
-}
-
-/// Opens a window and returns its id. Menus are placed where asked and have no frame.
-pub fn Screen.add(mut s: Screen, move kind: Kind, title: str, x: i32, y: i32, w: i32, h: i32) -> u64 needs { C, std.Unsafe } {
-    let menu = kind is .Menu
-    // XSetWindowAttributes: save_under, event_mask, override_redirect and colormap.
+    // XSetWindowAttributes, with only the border colour and the colormap set.
     let attributes: [u64; 14] = [0; 14]
-    let mask: u64 = 0x2 | 0x8 | 0x800 | 0x2000 | 0x200
-    if menu {
-        attributes[8] = 1
-        attributes[11] = 1
-        mask |= 0x400
+    attributes[12] = C.create_colormap(d, root, visual, 0)
+    let window = C.create_window(d, root, 0, 0, 16, 16, 0, depth, 1, visual, 0x8 | 0x2000, attributes)
+    C.make_current(d, window, context)
+    Screen { display: d, window, context }
+}
+
+/// The core profile of macOS is OpenGL 4.1, which has all of 3.3.
+priv fn open_cgl() -> Screen needs { C } fails { NoScreen } {
+    if !(std.os.target() is .MacOs) { fail NoScreen { reason: "CGL is for macOS" } }
+    // The core profile with 24 bits of colour, on any graphics processor.
+    let wanted: [i32; 6] = [99, 0x3200, 8, 24, 96, 0]
+    let format: u64 = 0
+    let n: i32 = 0
+    if C.cgl_choose(wanted, mut format, mut n) != 0 || format == 0 { fail NoScreen { reason: "no suitable OpenGL pixel format" } }
+    let context: u64 = 0
+    let bad = C.cgl_create(format, 0, mut context)
+    C.cgl_free_format(format)
+    if bad != 0 || context == 0 { fail NoScreen { reason: "cannot create an OpenGL core context" } }
+    C.cgl_make_current(context)
+    Screen { display: 0, window: 0, context }
+}
+
+pub fn Screen.close(s: Screen) needs { C } {
+    if std.os.target() is .Linux {
+        C.make_current(s.display, 0, 0)
+        C.destroy_window(s.display, s.window)
+        C.destroy_context(s.display, s.context)
+        C.close_display(s.display)
     }
-    attributes[9] = EXPOSURE_KEYS_BUTTONS_MOTION
-    attributes[12] = s.colormap
-    let id = C.create_window(s.display, s.root, x, y, w.to_u32(), h.to_u32(), 0, s.depth, 1, s.visual, mask, attributes)
-    if !menu {
-        C.set_protocols(s.display, id, [s.delete], 1)
-        // XSizeHints, two ints to a word: PMinSize and PSize, and PAspect for square windows.
-        let hints: [u64; 10] = [0; 10]
-        hints[0] = 16 | 8
-        hints[2] = w.to_u64() | (h.to_u64() << 32)
-        hints[3] = 100 | (100 << 32)
-        if !(kind is .Bfact) {
-            hints[0] |= 128
-            hints[6] = 1 | (1 << 32)
-            hints[7] = 1 | (1 << 32)
-        }
-        C.set_normal_hints(s.display, id, hints)
-        C.set_class_hint(s.display, id, [c"pdbv".as_ptr(), c"Pdbv".as_ptr()])
-        let name = c_bytes(title)
-        C.store_name(s.display, id, name)
-        C.change_property(s.display, id, s.net_name, s.utf8, 8, 0, name, title.len().to_i32())
-        // Type 6 is CARDINAL.
-        let icon = icon_words()
-        C.change_words(s.display, id, C.intern_atom(s.display, c"_NET_WM_ICON", 0), 6, 32, 0, icon, icon.len().to_i32())
-    }
-    C.make_current(s.display, id, s.context)
-    s.windows.push(Window { id, kind, w, h, target: Target.none(), dirty: true, mapped: false, interval: -1 })
-    C.map_raised(s.display, id)
-    id
-}
-
-/// Changes the title of window `id`.
-pub fn Screen.rename(s: Screen, id: u64, title: str) needs { C } {
-    let name = c_bytes(title)
-    C.store_name(s.display, id, name)
-    C.change_property(s.display, id, s.net_name, s.utf8, 8, 0, name, title.len().to_i32())
-}
-
-/// Makes the context current on a window that is never shown, for drawing images only.
-pub fn Screen.stay_hidden(s: Screen) needs { C, std.Unsafe } {
-    let attributes: [u64; 14] = [0; 14]
-    attributes[12] = s.colormap
-    let id = C.create_window(s.display, s.root, 0, 0, 16, 16, 0, s.depth, 1, s.visual, 0x8 | 0x2000, attributes)
-    C.make_current(s.display, id, s.context)
-}
-
-pub fn Screen.find(s: Screen, id: u64) -> Option<u64> {
-    for i in 0..s.windows.len() { if s.windows[i].id == id { return .Some(i) } }
-    .None
-}
-
-pub fn Screen.remove(mut s: Screen, id: u64) needs { C, std.Unsafe } {
-    let i = s.find(id) ?? return
-    s.windows[i].target.free()
-    let _ = try s.windows.remove(i)
-    // The context must not stay current on a window that is gone.
-    C.make_current(s.display, if s.windows.len() > 0 { s.windows[0].id } else { 0 }, s.context)
-    C.destroy_window(s.display, id)
-    C.flush(s.display)
-}
-
-/// Shows what was drawn into window `i`'s target.
-pub fn Screen.present(mut s: Screen, i: u64) needs { C, std.Unsafe } {
-    let id = s.windows[i].id
-    C.make_current(s.display, id, s.context)
-    // Only the main window waits for the refresh: hidden windows would slow the others down.
-    let wanted: i32 = if s.vsync && s.windows[i].kind is .Main { 1 } else { 0 }
-    if s.can_set_interval && s.windows[i].interval != wanted {
-        C.swap_interval(s.display, id, wanted)
-        s.windows[i].interval = wanted
-    }
-    s.windows[i].target.to_window()
-    C.swap_buffers(s.display, id)
-}
-
-pub fn Screen.bell(s: Screen) needs { C } { C.bell(s.display, 0) }
-pub fn Screen.pending(s: Screen) -> bool needs { C } { C.pending(s.display) > 0 }
-
-/// A window's top left corner on the screen.
-pub fn Screen.origin(s: Screen, id: u64) -> (i32, i32) needs { C } {
-    let x: i32 = 0
-    let y: i32 = 0
-    let child: u64 = 0
-    C.translate(s.display, id, s.root, 0, 0, mut x, mut y, mut child)
-    (x, y)
-}
-
-/// A screen position as pixels from the bottom left of a window.
-pub fn Screen.inside(s: Screen, i: u64, x: i32, y: i32) -> (i32, i32) needs { C } {
-    let (ox, oy) = s.origin(s.windows[i].id)
-    (x - ox, s.windows[i].h - 1 - (y - oy))
-}
-
-pub fn Screen.toggle_fullscreen(s: Screen, id: u64) needs { C } {
-    // An XClientMessageEvent asking the window manager to toggle the state.
-    let e: [u64; 24] = [0; 24]
-    e[0] = 33
-    e[4] = id
-    e[5] = s.state
-    e[6] = 32
-    e[7] = 2
-    e[8] = s.fullscreen
-    e[10] = 1
-    C.send_event(s.display, s.root, 0, 0x180000, e)
-    C.flush(s.display)
-}
-
-/// Sends all pointer events to window `id` until `release`. Returns whether that worked, which
-/// it only does once the window is on the screen.
-pub fn Screen.grab(s: Screen, id: u64) -> bool needs { C, std.sys.Clock } {
-    for _ in 0..100 {
-        if C.grab_pointer(s.display, id, 0, 0x4c, 1, 1, 0, 0, 0) == 0 { return true }
-        std.sys.Clock.sleep(std.time.millis(2))
-    }
-    false
-}
-
-pub fn Screen.release(s: Screen) needs { C } {
-    C.ungrab_pointer(s.display, 0)
-    C.flush(s.display)
-}
-
-priv fn half(word: u64, high: bool) -> u32 { (if high { word >> 32 } else { word & 0xffffffff }).to_u32() }
-
-/// Reinterprets the bits, since coordinates can be negative.
-priv fn signed(x: u32) -> i32 {
-    if x < 0x80000000 { x.to_i32() } else { (x.to_i64() - 0x100000000).to_i32() }
-}
-
-/// The pointer position and modifiers of a key, button or motion event. All have the same layout.
-priv fn pointer(e: [u64]) -> Pointer {
-    let state = half(e[10], false)
-    Pointer { x: signed(half(e[9], false)), y: signed(half(e[9], true)), ctrl: state & 4 != 0, shift: state & 1 != 0 }
-}
-
-/// The key's symbol without Shift, except that keypad keys always count as digits.
-priv fn key_symbol(e: [u64]) -> u64 needs { C } {
-    let plain = C.lookup_keysym(e, 0)
-    let shifted = C.lookup_keysym(e, 1)
-    if shifted >= 0xffb0 && shifted <= 0xffb9 { return shifted }
-    match plain {
-        0xfe20 => 0xff09,
-        0xff9e => 0xffb0,
-        0xff9c => 0xffb1,
-        0xff99 => 0xffb2,
-        0xff9b => 0xffb3,
-        0xff96 => 0xffb4,
-        0xff9d => 0xffb5,
-        0xff98 => 0xffb6,
-        0xff95 => 0xffb7,
-        0xff97 => 0xffb8,
-        0xff9a => 0xffb9,
-        _ => if plain >= 'A' && plain <= 'Z' { plain + 32 } else { plain },
-    }
-}
-
-/// Waits for the next event.
-pub fn Screen.next(mut s: Screen) -> Event needs { C, std.Unsafe } {
-    C.next_event(s.display, mut s.event)
-    let e = s.event
-    let window = e[4]
-    match e[0] & 0xffffffff {
-        2 => {
-            let code = half(e[10], true)
-            let repeat = s.held.contains(code)
-            if !repeat { s.held.push(code) }
-            let text: Vec<u8> = Vec.filled(16, 0)
-            let symbol: u64 = 0
-            let n = C.lookup_string(e, mut text, 16, mut symbol, 0)
-            text.truncate(if n > 0 { n.to_u64() } else { 0 })
-            .Key { sym: key_symbol(e), text, repeat, at: pointer(e) }
-        }
-        3 => {
-            let code = half(e[10], true)
-            s.held.retain { k => k != code }
-            .Other
-        }
-        4 => .Press { window, button: half(e[10], true), at: pointer(e) },
-        5 => .Release { button: half(e[10], true), at: pointer(e) },
-        6 => .Motion { at: pointer(e) },
-        10 => {
-            s.held.clear()
-            .Other
-        }
-        12 => if half(e[7], false) == 0 { .Expose { window: window } } else { .Other },
-        18 => {
-            if s.find(e[5]) is .Some(i) { s.windows[i].mapped = false }
-            .Other
-        }
-        19 => {
-            if s.find(e[5]) is .Some(i) { s.windows[i].mapped = true }
-            .Expose { window: e[5] }
-        }
-        22 => {
-            let w = signed(half(e[7], false))
-            let h = signed(half(e[7], true))
-            let i = s.find(e[5]) ?? return .Other
-            if s.windows[i].w == w && s.windows[i].h == h { return .Other }
-            s.windows[i].w = w
-            s.windows[i].h = h
-            .Resize { window: e[5] }
-        }
-        33 => if e[5] == s.protocols && e[7] == s.delete { .Close { window: window } } else { .Other },
-        34 => {
-            C.refresh_keyboard(e)
-            .Other
-        }
-        _ => .Other,
+    if std.os.target() is .MacOs {
+        C.cgl_make_current(0)
+        C.cgl_destroy(s.context)
     }
 }

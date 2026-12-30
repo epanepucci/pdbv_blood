@@ -12,14 +12,11 @@ pub struct Options {
     pub sphere_radius: Option<f32> = .None
     pub near_radius: Option<f32> = .None
     pub center: str = ""
-    pub background: u32 = 0
     pub warnings: Vec<str> = []
-    /// Whether the classic window opens.
-    pub legacy: bool = false
     /// Whether only the usage is wanted.
     pub usage: bool = false
-    /// These are for the new window. The last ones are for trying it out.
     pub light: bool = false
+    /// The rest is for trying the program out.
     pub w: f32 = 1360.0
     pub h: f32 = 860.0
     pub headless: bool = false
@@ -40,8 +37,7 @@ pub const USAGE: str = """
 
      options : 
     --fetch CODE : get this entry from the Protein Data Bank, for example 3POZ
-    --legacy :  use the classic window, which needs a file
-    --light :  start in light colours (not with --legacy)
+    --light :  start in light colours
     --help :  show this
     -f file : the same as only the file
     -ca :  do NOT create C-ALPHA at start-up
@@ -51,15 +47,13 @@ pub const USAGE: str = """
     -a R : center on residue R, for example 12A
     -r R : R is real and specifies the radius of the DYNAMIC SPHERE
     -n N : N is real and specifies the neighbour radius
-    -b C : C is integer and specifies the background color [0-11] (only with --legacy)
 
-    Press the F10 Function key to get help at the graphics screen.
+    Press F10 or Ctrl K in the window for the commands and keys.
     """
 
 pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
     let o = Options {}
     let i: u64 = 0
-    let colored = false
     while i < args.len() {
         let name = args[i].clone()
         i += 1
@@ -78,10 +72,6 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
             }
             "-zo" => {
                 o.zone = false
-                continue
-            }
-            "--legacy" => {
-                o.legacy = true
                 continue
             }
             "--help" => {
@@ -104,9 +94,7 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
                 o.plots = true
                 continue
             }
-            // This was how to get the new window when the classic one was the default.
-            "--ui" => continue
-            "-f" | "--fetch" | "-r" | "-n" | "-a" | "-b" | "--width" | "--height" | "--spin" | "--shot" => (),
+            "-f" | "--fetch" | "-r" | "-n" | "-a" | "--width" | "--height" | "--spin" | "--shot" => (),
             _ => {
                 if name.starts_with("-") { fail BadUsage { reason: "Unknown option: $name" } }
                 o.files.push(name)
@@ -125,26 +113,14 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
             "--spin" => o.spin = positive(name, value)?.to_u64(),
             "--shot" => o.shot = value,
             "-r" => o.sphere_radius = .Some(positive(name, value)?),
-            "-n" => {
+            _ => {
                 let r = std.num.parse_f32(value) catch { _ => fail BadUsage { reason: "$name needs a number, not $value." } }
                 if r > 5.0 { o.warnings.push("Neighbour radius greater than 5.0 !") }
                 if r <= 0.0 { o.warnings.push("Neighbour radius must be positive, setting to 4.0") }
                 o.near_radius = .Some(if r > 0.0 { r } else { 4.0 })
             }
-            _ => {
-                let c = std.num.parse_i64(value) ?? -1
-                if c < 0 || c > 11 {
-                    o.warnings.push("Background color out of range [0-11]. Using BLACK")
-                } else {
-                    o.background = c.to_u32()
-                    colored = true
-                }
-            }
         }
     }
-    if colored && !o.legacy { o.warnings.push("-b only works with --legacy") }
-    if o.light && o.legacy { o.warnings.push("--light doesn't work with --legacy") }
-    if o.legacy && !o.usage && o.files.len() + o.fetch.len() == 0 { fail BadUsage { reason: "Missing file name. Try again." } }
     o
 }
 

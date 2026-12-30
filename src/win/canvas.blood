@@ -1,4 +1,4 @@
-/// Drawing with OpenGL: lines, triangles and text into a window's off-screen image.
+/// Drawing with OpenGL: lines, triangles and text into off-screen images.
 namespace pdbv.win
 
 const ARRAY_BUFFER: u32 = 0x8892
@@ -17,8 +17,8 @@ const DEPTH_BIT: u32 = 0x100
 const NEAREST: u32 = 0x2600
 const PIXEL_PACK_BUFFER: u32 = 0x88EB
 
-/// A window's image. Drawing goes to a multisampled framebuffer, which is then resolved into a
-/// plain one that can be shown and saved.
+/// An off-screen image. Drawing goes to a multisampled framebuffer, which is then resolved into a
+/// plain one that can be read.
 @derive(Copy)
 pub struct Target {
     pub w: i32
@@ -66,29 +66,12 @@ priv fn Target.fit(mut t: Target, w: i32, h: i32, samples: i32) needs { C } {
     C.attach_texture(FRAMEBUFFER, 0x8CE0, TEXTURE_2D, t.texture, 0)
 }
 
-/// Finishes the image, so that it can be shown or read.
+/// Finishes the image, so that it can be read.
 pub fn Target.resolve(t: Target) needs { C } {
     C.disable(SCISSOR_TEST)
     C.bind_framebuffer(READ_FRAMEBUFFER, t.drawn)
     C.bind_framebuffer(DRAW_FRAMEBUFFER, t.resolved)
     C.blit(0, 0, t.w, t.h, 0, 0, t.w, t.h, COLOR_BIT, NEAREST)
-}
-
-/// Copies the finished image to the window that is current.
-pub fn Target.to_window(t: Target) needs { C } {
-    C.disable(SCISSOR_TEST)
-    C.bind_framebuffer(READ_FRAMEBUFFER, t.resolved)
-    C.bind_framebuffer(DRAW_FRAMEBUFFER, 0)
-    C.blit(0, 0, t.w, t.h, 0, 0, t.w, t.h, COLOR_BIT, NEAREST)
-}
-
-/// The finished image as RGBA, 8 bits each, from the bottom row up.
-pub fn Target.pixels(t: Target) -> Vec<u8> needs { C } {
-    let data: Vec<u8> = Vec.filled(t.w.to_u64() * t.h.to_u64() * 4, 0)
-    C.bind_framebuffer(READ_FRAMEBUFFER, t.resolved)
-    C.pixel_store(0x0D05, 1)
-    C.read_pixels(0, 0, t.w, t.h, 0x1908, UNSIGNED_BYTE, mut data)
-    data
 }
 
 @derive(Copy)
@@ -107,7 +90,6 @@ pub struct Canvas {
     letters_array: u32
     letters_buffer: u32
     stream: Stored
-    library: u64
     pub fonts: Vec<Font>
 }
 
@@ -191,7 +173,7 @@ pub fn Stored.put(mut s: Stored, mesh: pdbv.gfx.Mesh) needs { C } {
     C.buffer_verts(ARRAY_BUFFER, mesh.verts.len().to_i64() * 20, mesh.verts, 0x88E4)
 }
 
-/// Sets up drawing. A window must be current. `samples` is the antialiasing, 0 for none.
+/// Sets up drawing. A context must be current. `samples` is the antialiasing, 0 for none.
 pub fn Canvas.new(samples: i32) -> Canvas needs { C, std.Unsafe } fails { BadShader } {
     let fragment = shader(0x8B30, color_fragment())
     let lines = program([shader(0x8B31, line_vertex()), shader(0x8DD9, line_geometry()), fragment])?
@@ -199,9 +181,6 @@ pub fn Canvas.new(samples: i32) -> Canvas needs { C, std.Unsafe } fails { BadSha
     let letters = link([shader(0x8B31, text_vertex()), shader(0x8B30, text_fragment())])?
     let most: i32 = 0
     C.get_integer(0x8D57, mut most)
-    let library: u64 = 0
-    C.ft_init(mut library)
-    C.fc_init()
     let c = Canvas {
         samples: std.num.max(0, std.num.min(samples, most))
         lines
@@ -212,7 +191,6 @@ pub fn Canvas.new(samples: i32) -> Canvas needs { C, std.Unsafe } fails { BadSha
         letters_array: 0
         letters_buffer: 0
         stream: Stored.new()
-        library
         fonts: []
     }
     C.gen_vertex_arrays(1, mut c.letters_array)

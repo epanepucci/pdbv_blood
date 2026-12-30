@@ -1,7 +1,7 @@
 /// pdbv: a viewer for protein structures in PDB and mmCIF files.
 ///
-/// The program is all Blood. It calls the system X11, GLX/OpenGL 3.3, FreeType,
-/// fontconfig and libcurl libraries directly, so there is no C source to compile.
+/// The program is all Blood. It calls OpenGL 3.3, libcurl and the libraries of each system for
+/// the drawing context and fonts directly, so there is no C source to compile.
 ///
 /// Copyright (C) 1992-2026 Ezequiel Panepucci
 /// SPDX-License-Identifier: GPL-3.0-only
@@ -13,8 +13,9 @@ Package {
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Stdio, .Random, .Process]
     ffi: Ffi {
-        symbols: ["X*", "gl*", "FT_*", "Fc*", "curl_*", "calloc", "free", "open_memstream", "fclose", "memcpy"]
+        symbols: ["X*", "gl*", "FT_*", "Fc*", "curl_*", "calloc", "free", "open_memstream", "fclose", "memcpy", "CGL*", "CF*", "CT*", "CG*"]
         linux: Link { libs: ["X11", "GL", "freetype", "fontconfig", "curl"] }
+        macos: Link { libs: ["curl"], frameworks: ["OpenGL", "CoreFoundation", "CoreGraphics", "CoreText"] }
     }
     deps: [
         Dep { name: "image", source: .Blood }

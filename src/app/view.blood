@@ -23,8 +23,7 @@ const MAP_COLOR: u32 = 0xff8246
 const MISSING_COLOR: u32 = 0x5ad23c
 const EXTRA_COLOR: u32 = 0x4646f0
 
-/// Half the width of the visible space, in Angstrom, without the margin.
-pub const HALF: f32 = 50.0
+/// Half the width of the visible space, in Angstrom.
 const EDGE: f32 = 50.5
 
 /// What the sphere object shows of the residues around an atom.
@@ -171,11 +170,8 @@ pub struct View {
     sphere_reach: f32 = 10.0
     /// Whether the ribbon was made with other settings.
     ribbon_stale: bool = false
-    pub background: u32 = 0
     pub width: u32 = 2
-    pub help: bool = false
     pub show_text: bool = false
-    pub show_cursor: bool = false
     /// The note that Tab selected.
     pub note: u64 = 0
     /// Whether the next right click moves and restyles the selected note.
@@ -520,11 +516,6 @@ pub fn View.set_map(mut v: View, difference: bool, move m: pdbv.density.Map) {
     v.contoured = .None
 }
 
-/// Clip space for text and drawings that stay put on the window.
-pub fn View.flat_matrix(v: View) -> pdbv.gfx.Mat {
-    pdbv.gfx.Mat.ortho(-EDGE, EDGE, -EDGE, EDGE, v.near_plane, v.far_plane)
-}
-
 /// The visible atom nearest to a window position, within a 10 by 10 pixel box around it.
 pub fn View.atom_at(v: View, x: f32, y: f32, area: pdbv.gfx.Rect) -> Option<u64> {
     let eye: f32 = if !v.stereo { 0.0 } else if x < area.x.to_f32() + area.w.to_f32() / 2.0 { -1.0 } else { 1.0 }
@@ -760,13 +751,11 @@ pub fn View.act(mut v: View, action: Action) {
 
         .NextText => {
             v.show_text = true
-            v.show_cursor = true
             v.note = if v.note + 1 >= v.notes.len() { 0 } else { v.note + 1 }
         }
         .EditText => if v.notes.len() > 0 {
             v.editing = true
             v.show_text = true
-            v.show_cursor = false
             v.message = "Press RIGHTMOUSE to move the selected text"
         },
         .DeleteText => if v.note < v.notes.len() {
@@ -782,9 +771,7 @@ pub fn View.act(mut v: View, action: Action) {
         .Turn(k, x) => v.set_knob(k, x),
         .PlainStyle => v.plain_style(),
         .ToggleDepth => v.depth_cue = !v.depth_cue,
-        .ToggleHelp => v.help = !v.help,
         .ToggleStereo => v.stereo = !v.stereo,
-        .Background(c) => v.background = c,
         .StereoGap(by) => {
             v.stereo_gap += by
             v.tell_stereo()

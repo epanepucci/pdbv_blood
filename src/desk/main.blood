@@ -1,4 +1,4 @@
-/// The new interface, which opens unless `--legacy` is given: Blood's `ui` package around pdbv's own drawing.
+/// The interface: Blood's `ui` package around pdbv's own drawing.
 ///
 /// `--spin N` turns the model for N frames and prints how long they took. `--shot FILE` saves
 /// the window as a PNG after that, which only works with `--headless`.
@@ -186,7 +186,7 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
             .Act(action) => {
                 match action {
                     .Toggle(object) => s.view.ask_map(object, mut net),
-                    .SaveView(_) | .RenewMark(_) | .RemoveMark(_) | .BringBackMark => { let _ = s.shelf.perform(mut s.view, action) }
+                    .RenewMark(_) | .RemoveMark(_) | .BringBackMark => { let _ = s.shelf.perform(mut s.view, action) }
                     .Reopen(i) => if i < s.recents.list.len() { s.open(s.recents.list[i].path.clone()) },
                     .ForgetFiles => {
                         s.recents.clear()

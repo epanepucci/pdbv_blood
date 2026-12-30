@@ -1,0 +1,21 @@
+/// The lines, rectangles and circles that are drawn over the molecule.
+namespace pdbv.app
+
+pub fn draw_figure(mut m: pdbv.gfx.Mesh, d: Drawing) {
+    let color = pdbv.chem.rgb(d.color)
+    let x1 = d.x1.to_f32()
+    let y1 = d.y1.to_f32()
+    let x2 = d.x2.to_f32()
+    let y2 = d.y2.to_f32()
+    m.pen(std.num.max(d.width, 1), d.style)
+    match d.figure {
+        0 => m.line2(x1, y1, x2, y2, color),
+        1 => m.rect(x1, y1, x2, y2, d.filled, color),
+        2 => {
+            // Dragging sideways sets the radius; dragging up or down tilts the circle.
+            let r = (x2 - x1).abs()
+            m.ellipse(x1, y1, r, r * std.f32.cos((y2 - y1) * std.f32.PI / 180.0), d.filled, color)
+        }
+        _ => (),
+    }
+}

@@ -17,68 +17,7 @@ const WELCOME: str = """
 
     """
 
-/// Opens the classic window.
-priv fn legacy(options: pdbv.app.Options) -> u8 needs { pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let model = pdbv.chem.Model.new()
-    for file in options.files {
-        let data = std.sys.Fs.read(file) catch { _ => {
-            std.sys.Stdio.eprintln("\nERROR: Can't open file: $file")
-            return 1
-        } }
-        model.add(data) catch { pdbv.chem.BadFile { reason } => {
-            std.sys.Stdio.eprintln("\nERROR: $reason: $file")
-            return 1
-        } }
-        std.sys.Stdio.write_out("\nINFO: Number of atoms read:  ${model.len()}\n")?
-    }
-    if model.dropped_altloc {
-        std.sys.Stdio.eprintln("\nWARNING: Conformer ID encountered. Keeping only ONE conformation.")
-    }
-    if model.len() == 0 {
-        std.sys.Stdio.eprintln("\nERROR: There are no atoms in ${options.files[0]}")
-        return 1
-    }
-
-    let view = pdbv.app.View.new(move model, options.files[0])
-    view.recall_settings()
-    let before = view.settings_text()
-    let around = view.sphere_radius
-    let near = view.near_radius
-    // These are only for this run.
-    if options.sphere_radius is .Some(r) { view.sphere_radius = r }
-    if options.near_radius is .Some(r) { view.near_radius = r }
-    view.background = options.background
-    view.help = options.help
-    view.start(options.calpha, options.backbone, options.zone)
-    if options.center != "" && !view.center_on(options.center) {
-        std.sys.Stdio.eprintln("\nWARNING: There is no residue ${options.center}")
-    }
-
-    let samples = std.num.parse_i32(std.sys.Env.var_non_empty("PDBV_SAMPLES") ?? "4") ?? 4
-    let vsync = (std.sys.Env.var_non_empty("PDBV_VSYNC") ?? "1") != "0"
-    let shelf = pdbv.app.Shelf { folder: pdbv.app.bookmark_folder() }
-    shelf.open(view)
-    if shelf.trouble != "" { std.sys.Stdio.eprintln("\nWARNING: ${shelf.trouble}") }
-    let recents = pdbv.app.Recents { folder: pdbv.app.settings_folder() }
-    for file in options.files { recents.add(file, view.model.title) }
-    let app = pdbv.app.App.open(move view, move shelf, move recents, pdbv.app.cache_folder(), samples, vsync) catch {
-        pdbv.win.NoScreen { reason } => {
-            std.sys.Stdio.eprintln("\nERROR: $reason")
-            return 1
-        }
-        pdbv.win.BadShader { log } => {
-            std.sys.Stdio.eprintln("\nERROR: cannot build the shaders: $log")
-            return 1
-        }
-    }
-    app.run()?
-    if options.sphere_radius == .Some(app.view.sphere_radius) { app.view.sphere_radius = around }
-    if options.near_radius == .Some(app.view.near_radius) { app.view.near_radius = near }
-    if app.view.keep_settings(before) is .Some(why) { std.sys.Stdio.eprintln("\nWARNING: $why") }
-    0
-}
-
-priv fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let options = pdbv.app.parse_options(std.os.args()) catch { pdbv.app.BadUsage { reason } => {
         std.sys.Stdio.eprintln("\nWARNING: $reason")
         std.sys.Stdio.eprintln(pdbv.app.USAGE)
@@ -99,17 +38,10 @@ priv fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsa
             }
         }
     }
-    if !options.legacy {
-        let code = pdbv.desk.start(options)?
-        if code != pdbv.desk.NO_WINDOW { return code }
-        std.sys.Stdio.eprintln("\nWARNING: The new window can't open. This build may lack wgpu-native; see the README.")
-        if options.files.len() == 0 || options.headless {
-            std.sys.Stdio.eprintln("The classic window needs a file: pdbv --legacy FILE")
-            return 1
-        }
-        std.sys.Stdio.eprintln("Opening the classic one instead, as with --legacy.")
-    }
-    legacy(options)?
+    let code = pdbv.desk.start(options)?
+    if code != pdbv.desk.NO_WINDOW { return code }
+    std.sys.Stdio.eprintln("\nERROR: The window can't open. Is there a display, and was wgpu-native there when this was built? See the README.")
+    1
 }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {

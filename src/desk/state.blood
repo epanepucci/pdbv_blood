@@ -331,12 +331,12 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
     }
     match action {
         .Bookmark => s.open_form(.None, mut cmds),
-        .GoTo(_) | .RestoreView(_) => {
+        .GoTo(id) => {
             s.settle()
-            if s.shelf.goal(mut s.view, action) is .Some(b) { s.visit(b) }
+            if s.shelf.find(id) is .Some(b) { s.visit(b) }
             s.tell()
         }
-        .SaveView(_) | .RenewMark(_) | .RemoveMark(_) | .BringBackMark | .Reopen(_) | .ForgetFiles => {
+        .RenewMark(_) | .RemoveMark(_) | .BringBackMark | .Reopen(_) | .ForgetFiles => {
             s.finish()
             s.todo.push(.Act(action))
         }

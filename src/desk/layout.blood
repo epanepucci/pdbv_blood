@@ -675,7 +675,7 @@ fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 /// The keys that are characters.
 const PLAIN_KEYS: str = "abcdefghilmnoprstuvwxyz123-=+,.[]"
 
-/// The keys of the classic program, with Ctrl, Shift or neither.
+/// The keys of `pdbv.app.key_action`, with Ctrl, Shift or neither.
 priv fn keys(mut v: ui.View<Msg>) {
     for c in std.bytes.of_str(PLAIN_KEYS) {
         for k in 0..3u32 {

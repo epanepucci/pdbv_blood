@@ -1,0 +1,76 @@
+/// The letters of fonts on Linux: fontconfig finds a font by its name, and FreeType draws it.
+namespace pdbv.win
+
+/// The file and face index of the installed font closest to a PostScript name.
+priv fn find_font(name: str) -> Option<(Vec<u8>, i32)> needs { C, std.Unsafe } {
+    let dash = name.find("-") ?? name.len()
+    let family = match name[0..dash] {
+        "Utopia" => "serif",
+        "ZapfDingbats" => "Dingbats",
+        f => f.clone(),
+    }
+    let weight: i32 = if name.contains("Bold") { 200 } else { 80 }
+    let slant: i32 = if name.contains("Italic") { 100 } else if name.contains("Oblique") { 110 } else { 0 }
+    let wanted = C.fc_create()
+    let family_c = c_bytes(family)
+    C.fc_add_string(wanted, c"family", family_c)
+    C.fc_add_integer(wanted, c"weight", weight)
+    C.fc_add_integer(wanted, c"slant", slant)
+    C.fc_add_bool(wanted, c"scalable", 1)
+    C.fc_substitute(0, wanted, 0)
+    C.fc_defaults(wanted)
+    let result: i32 = 0
+    let found = C.fc_match(0, wanted, mut result)
+    C.fc_destroy(wanted)
+    if found == 0 { return .None }
+    let path: u64 = 0
+    let index: i32 = 0
+    let file: Vec<u8> = []
+    if C.fc_get_string(found, c"file", 0, mut path) == 0 && path != 0 {
+        let i: u64 = 0
+        loop {
+            let b: u8 = peek(path, i)
+            file.push(b)
+            if b == 0 { break }
+            i += 1
+        }
+    }
+    C.fc_get_integer(found, c"index", 0, mut index)
+    C.fc_destroy(found)
+    if file.len() < 2 { .None } else { .Some((file, index)) }
+}
+
+priv fn no_letters() -> Letters { Letters { ascent: 0.0, descent: 0.0, list: [] } }
+
+pub fn freetype_letters(name: str, pixels: f32) -> Option<Letters> needs { C, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return .None }
+    let library: u64 = 0
+    if C.ft_init(mut library) != 0 { return .None }
+    defer C.ft_done(library)
+    let (path, index) = find_font(name) ?? return .None
+    let face: u64 = 0
+    if C.ft_new_face(library, path, index.to_i64(), mut face) != 0 { return .None }
+    C.ft_set_pixel_sizes(face, 0, pixels.to_u32())
+    // FT_Face.size->metrics, in 64ths of a pixel.
+    let metrics: u64 = peek(face, 160)
+    let ascender: i64 = peek(metrics, 48)
+    let descender: i64 = peek(metrics, 56)
+    let out = no_letters()
+    out.ascent = (ascender.to_f32() / 64.0).ceil()
+    out.descent = (-descender.to_f32() / 64.0).ceil()
+    for code in 32..256u64 {
+        // FT_LOAD_RENDER with light hinting.
+        if C.ft_load_char(face, code, 0x10004) != 0 { continue }
+        let slot: u64 = peek(face, 152)
+        let advance: i64 = peek(slot, 128)
+        let h = peek<u32>(slot, 152).to_u64()
+        let w = peek<u32>(slot, 156).to_u64()
+        let pitch = peek<i32>(slot, 160).to_i64()
+        let data: u64 = peek(slot, 168)
+        let shades: Vec<u8> = []
+        for j in 0..h { for i in 0..w { shades.push(peek(data, (j.to_i64() * pitch).to_u64() + i)) } }
+        out.list.push((code, Letter { w, h, left: peek(slot, 192), top: peek(slot, 196), advance: advance.to_f32() / 64.0, pixels: shades }))
+    }
+    C.ft_done_face(face)
+    .Some(out)
+}
