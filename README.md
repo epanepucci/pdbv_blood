@@ -96,7 +96,7 @@ The settings stay when another file is opened, and both windows remember them af
 
 ## Ligands and residues
 
-Ligands, sugars and ions are balls and sticks when a file opens. What they are comes from the file: from the table of compounds in mmCIF files, and from `HETNAM` in PDB files.
+Ligands and sugars are sticks when a file opens, and ions are balls. What they are comes from the file: from the table of compounds in mmCIF files, and from `HETNAM` in PDB files.
 
 - In the new window, the sequence names them (`03P`, `SO4`): ligands in orange, sugars in green, ions in purple. Many waters in a row are one cell, such as "126 waters", which a click opens and closes. DNA and RNA have their letters.
 - "Ligands" beside the sequence lists them by name, and so does the menu of the classic window. Ctrl K finds them by name, also by a part of the full one, such as "sulfate".

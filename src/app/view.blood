@@ -256,8 +256,10 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
     v.build_calphas()
     v.build_backbones()
     v.build_zones()
-    // The trace says nothing about ligands.
-    for r in 1..v.model.residues() + 1 { if v.model.is_guest(r) { v.residues.push(pdbv.chem.Shown { r, look: .Balls }) } }
+    // The trace says nothing about ligands. Ions have no bonds, so they are balls.
+    for r in 1..v.model.residues() + 1 {
+        if v.model.is_guest(r) { v.residues.push(pdbv.chem.Shown { r, look: if v.model.sort(r) == .Ion { .Balls } else { .Sticks } }) }
+    }
     if v.residues.len() > 0 {
         v.build_residues()
         v.show(OBJ_RESIDUES)

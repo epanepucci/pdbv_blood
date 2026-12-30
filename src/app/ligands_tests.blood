@@ -20,10 +20,10 @@ pub fn with_guests() -> View {
     v
 }
 
-test "ligands and ions are balls and sticks from the start" {
+test "ligands are sticks and ions are balls from the start" {
     let v = with_guests()
     assert v.objects[OBJ_RESIDUES.to_u64()].visible && v.residues.len() == 3
-    assert v.look_of(2) is .Some(.Balls) && v.look_of(1) is .None && v.look_of(5) is .None
+    assert v.look_of(2) is .Some(.Sticks) && v.look_of(3) is .Some(.Balls) && v.look_of(1) is .None && v.look_of(5) is .None
 }
 
 test "a residue goes through the styles" {
@@ -52,11 +52,11 @@ test "the ligands are listed by name" {
 test "bookmarks remember the styles, and older ones mean lines" {
     let v = with_guests()
     v.pick(2)
-    v.act(.ShowResidue(.Sticks))
+    v.act(.ShowResidue(.Balls))
     let b = std.json.decode<Bookmark>(std.json.encode_pretty(v.bookmark("a", "", false)))?
     let w = with_guests()
     let _ = w.go_to(b)
-    assert w.residues == v.residues && w.look_of(2) is .Some(.Sticks) && w.look_of(3) is .Some(.Balls)
+    assert w.residues == v.residues && w.look_of(2) is .Some(.Balls) && w.look_of(3) is .Some(.Balls)
     b.show.looks = []
     let _ = w.go_to(b)
     assert w.residues.len() == 3 && w.look_of(3) is .Some(.Lines)
