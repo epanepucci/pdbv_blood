@@ -1,44 +1,8 @@
-/// The new interface, run as `pdbv --ui FILE`: Blood's `ui` package around pdbv's own drawing.
+/// The new interface, which opens unless `--legacy` is given: Blood's `ui` package around pdbv's own drawing.
 ///
 /// `--spin N` turns the model for N frames and prints how long they took. `--shot FILE` saves
 /// the window as a PNG after that, which only works with `--headless`.
 namespace pdbv.desk
-
-struct Args {
-    file: str = ""
-    shot: str = ""
-    spin: u64 = 0
-    w: f32 = 1360.0
-    h: f32 = 860.0
-    headless: bool = false
-    atoms: bool = false
-    light: bool = false
-    plots: bool = false
-    fetch: str = ""
-}
-
-priv fn parse(args: [str]) -> Args {
-    let a = Args {}
-    let i: u64 = 0
-    while i < args.len() {
-        let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
-        match args[i] {
-            "--fetch" => { a.fetch = next.clone(); i += 1 }
-            "--spin" => { a.spin = std.num.parse_u64(next) ?? 0; i += 1 }
-            "--shot" => { a.shot = next; i += 1 }
-            "--width" => { a.w = (std.num.parse_i32(next) ?? 1360).to_f32(); i += 1 }
-            "--height" => { a.h = (std.num.parse_i32(next) ?? 860).to_f32(); i += 1 }
-            "--headless" => a.headless = true
-            "--atoms" => a.atoms = true
-            "--light" => a.light = true
-            "--plots" => a.plots = true
-            "--ui" | "-f" => ()
-            _ => a.file = args[i].clone()
-        }
-        i += 1
-    }
-    a
-}
 
 /// Reads a file into a new view, or says why not.
 priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } {
@@ -215,39 +179,32 @@ priv fn show(mut s: State, mut sh: ui.Window, plate: Plate, scale: f32) needs { 
 
 priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
 
-pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let args = parse(std.os.args())
-    if args.fetch != "" {
-        let .Some(code) = pdbv.net.entry_code(args.fetch) else {
-            std.sys.Stdio.eprintln("ERROR: ${args.fetch} is not a PDB code")
-            return 1
-        }
-        match pdbv.app.fetch_now(code) {
-            .Ok(path) => args.file = path,
-            .Err(why) => {
-                std.sys.Stdio.eprintln("ERROR: $why")
-                return 1
-            }
-        }
-    }
-    let view = if args.file == "" { pdbv.app.View.new(pdbv.chem.Model.new(), "") } else { match read_view(args.file) {
+/// What `start` returns when this build or this screen has no such window.
+pub const NO_WINDOW: u8 = 2
+
+pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let view = if args.files.len() == 0 { pdbv.app.View.new(pdbv.chem.Model.new(), "") } else { match pdbv.app.read_views(args) {
         .Ok(view) => move view,
         .Err(why) => {
             std.sys.Stdio.eprintln("ERROR: $why")
             return 1
         }
     } }
+    view.show_text = true
     view.recall_settings()
     let before = view.settings_text()
+    let around = view.sphere_radius
+    let near = view.near_radius
+    // These are only for this run.
+    if args.sphere_radius is .Some(r) { view.sphere_radius = r }
+    if args.near_radius is .Some(r) { view.near_radius = r }
+    let centered = args.center != "" && view.model.len() > 0 && view.center_on(args.center)
     if args.atoms { view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible = true }
 
     // The window comes first: it cannot open while another OpenGL context is current.
     let mode: ui.SurfaceMode = if args.headless { .Headless {} } else { .Standard { min_w_pt: 1210.0, min_h_pt: 480.0 } }
     let sh = ui.Window.open(args.w, args.h, "pdbv", .Dark, mode)
-    if !sh.is_open() {
-        std.sys.Stdio.eprintln("ERROR: cannot open a window. This build may lack wgpu-native; see the README.")
-        return 2
-    }
+    if !sh.is_open() { return NO_WINDOW }
     let stage = Stage.open(4) catch {
         pdbv.win.NoScreen { reason } => {
             std.sys.Stdio.eprintln("ERROR: $reason")
@@ -262,7 +219,8 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
     s.dark = !args.light
     s.shelf = pdbv.app.Shelf { folder: pdbv.app.bookmark_folder() }
     s.recents = pdbv.app.Recents { folder: pdbv.app.settings_folder() }
-    if args.file == "" {
+    let file = if args.files.len() > 0 { args.files[0].clone() } else { "" }
+    if file == "" {
         // Without a file, the recent ones are the first thing to choose from.
         s.folder = std.sys.Fs.resolve(".") catch { _ => "/" }
         s.recents.load()
@@ -270,12 +228,18 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
         if s.modal == .Files { s.todo.push(.List(s.folder.clone())) }
         s.refresh()
     } else {
-        s.folder = parent(std.sys.Fs.resolve(args.file) catch { _ => "/" })
+        s.folder = parent(std.sys.Fs.resolve(file) catch { _ => "/" })
         s.shelf.open(s.view)
         if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) }
-        s.recents.add(args.file, s.view.model.title)
+        for f in args.files { s.recents.add(f, s.view.model.title) }
+        if centered { s.follow() }
+        if args.center != "" && !centered { s.notify("There is no residue ${args.center}", true) }
+        if args.help {
+            s.modal = .Commands
+            s.refresh()
+        }
     }
-    if args.plots && args.file != "" { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
+    if args.plots && file != "" { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
     let plates: Vec<Plate> = [Plate.new(), Plate.new(), Plate.new()]
     let w = ui.Scene.open<Msg>(512, args.w, args.h)
     let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
@@ -350,6 +314,8 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
         }
         if args.spin > 0 && frames.len() >= args.spin { open = false }
     }
+    if args.sphere_radius == .Some(s.view.sphere_radius) { s.view.sphere_radius = around }
+    if args.near_radius == .Some(s.view.near_radius) { s.view.near_radius = near }
     if s.view.keep_settings(before) is .Some(why) { std.sys.Stdio.eprintln("WARNING: $why") }
     if args.shot != "" && !sh.screenshot(args.shot) { std.sys.Stdio.eprintln("ERROR: cannot save ${args.shot}") }
     if args.spin > 0 && frames.len() > 0 {

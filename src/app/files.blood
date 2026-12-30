@@ -120,13 +120,18 @@ pub fn View.take_map(mut v: View, got: pdbv.net.Got, net: pdbv.net.Net) needs { 
 }
 
 /// Reads a file into a new view, or says why not.
-pub fn read_view(path: str) -> Result<View, str> needs { std.sys.Fs } {
-    let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
+pub fn read_view(path: str) -> Result<View, str> needs { std.sys.Fs } { read_views(Options { files: [path.clone()] }) }
+
+/// Reads the files of the command line into one new view, which starts with the objects that it asks for.
+pub fn read_views(o: Options) -> Result<View, str> needs { std.sys.Fs } {
     let model = pdbv.chem.Model.new()
-    model.add(data) catch { pdbv.chem.BadFile { reason } => return .Err("$reason: $path") }
-    if model.len() == 0 { return .Err("There are no atoms in $path") }
-    let view = View.new(move model, path)
-    view.start(true, true, true)
+    for path in o.files {
+        let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
+        model.add(data) catch { pdbv.chem.BadFile { reason } => return .Err("$reason: $path") }
+    }
+    if model.len() == 0 { return .Err("There are no atoms in ${o.files[0]}") }
+    let view = View.new(move model, o.files[0])
+    view.start(o.calpha, o.backbone, o.zone)
     // Drawings of an earlier file must not stay on the graphics card.
     for o in mut view.objects { o.stale = true }
     .Ok(move view)

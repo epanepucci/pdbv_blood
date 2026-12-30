@@ -34,11 +34,13 @@ fontconfig and libcurl. It runs on 64-bit Linux, under X11 or Xwayland.
 export PATH="$HOME/.blood/bin:$PATH"
 blood build -o build/pdbv
 blood test
-build/pdbv -f protein.pdb
+build/pdbv protein.pdb
 build/pdbv --fetch 3POZ
 ```
 
-Run `build/pdbv` without arguments for the options, and press F10 in the window for the keys.
+`build/pdbv --help` lists the options. Press Ctrl K or F10 in the window for the commands and keys.
+
+`build/pdbv --legacy protein.pdb` opens the classic window, which looks like the original.
 
 | Mouse | |
 | --- | --- |
@@ -66,7 +68,7 @@ It opens PDB files and mmCIF files, also when gzip has packed them. Large struct
 
 F asks for a PDB code, such as `3POZ` or `pdb_00003poz`, and fetches the entry from the RCSB. The file is kept in the current folder, for example as `3POZ.cif.gz`. If it is already there, that file is opened. Only the code is sent.
 
-Both windows remember the last 15 files, in `~/.config/pdbv/recent`. In the new one they come first in the dialog of Ctrl O, and `pdbv --ui` without a file starts with them. The classic menu has "Open recent".
+Both windows remember the last 15 files, in `~/.config/pdbv/recent`. In the new one they come first in the dialog of Ctrl O, and `pdbv` without a file starts with them. The classic menu has "Open recent".
 
 ## Electron density
 
@@ -166,7 +168,7 @@ The averages come from the 157,261 X-ray structures with protein in the Protein 
 
 ## The new interface
 
-`pdbv --ui [FILE]` runs the same program inside Blood's `ui` package. `--light` starts it in light colours.
+This is what opens without `--legacy`. It is made with Blood's `ui` package. `--light` starts it in light colours.
 
 - The toolbar measures between the selected atoms, opens the plots and changes the colours. A button is dim until enough atoms are selected.
 - Rest the pointer on a button, switch or slider to see what it does and its keys.
@@ -177,7 +179,7 @@ The averages come from the 157,261 X-ray structures with protein in the Protein 
 - A right click on an atom opens a menu for it. The mouse and the keys otherwise work as above, except that Escape only closes things and Ctrl Q quits.
 - "Save image" writes `pdbv_N.png`, twice as fine as the screen.
 
-The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xwayland. The interface needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib` when building. Without them the build works, but only the classic window opens.
+The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xwayland. The interface needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib` when building. Without them the build works, but it opens the classic window instead.
 
 ## Files it writes
 

@@ -17,11 +17,16 @@ test "SGI images are planar with a 512 byte header" {
 }
 
 test "options" {
-    let o = parse_options(["-f", "a.pdb", "-bb", "-r", "12", "-n", "-1", "-b", "7", "-a", "12A"])?
+    let o = parse_options(["--legacy", "-f", "a.pdb", "-bb", "-r", "12", "-n", "-1", "-b", "7", "-a", "12A"])?
     assert o.files[0] == "a.pdb" && !o.backbone && o.calpha && o.sphere_radius == .Some(12.0)
     assert o.near_radius == .Some(4.0) && o.warnings.len() == 1 && o.background == 7 && o.center == "12A"
     assert (try parse_options(["-f"])) is .Err(_)
-    assert (try parse_options(["-ca"])) is .Err(_)
+    assert (try parse_options(["--legacy", "-ca"])) is .Err(_)
+    // Only the classic window needs a file.
+    let n = parse_options(["--ui", "--light", "b.cif", "c.pdb"])?
+    assert !n.legacy && n.light && n.files == ["b.cif", "c.pdb"] && o.legacy
+    assert parse_options([])?.files.len() == 0 && parse_options(["--help"])?.usage
+    assert parse_options(["-b", "3", "a"])?.warnings.len() == 1
     assert (try parse_options(["-f", "a", "--wat"])) is .Err(_)
 }
 

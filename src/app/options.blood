@@ -14,27 +14,44 @@ pub struct Options {
     pub center: str = ""
     pub background: u32 = 0
     pub warnings: Vec<str> = []
+    /// Whether the classic window opens.
+    pub legacy: bool = false
+    /// Whether only the usage is wanted.
+    pub usage: bool = false
+    /// These are for the new window. The last ones are for trying it out.
+    pub light: bool = false
+    pub w: f32 = 1360.0
+    pub h: f32 = 860.0
+    pub headless: bool = false
+    pub atoms: bool = false
+    pub plots: bool = false
+    pub spin: u64 = 0
+    pub shot: str = ""
 }
 
 pub struct BadUsage { pub reason: str }
 
 pub const USAGE: str = """
 
-    Usage: pdbv -f file [ options ]
+    Usage: pdbv [ options ] [ file ]
 
      The file is in PDB or mmCIF format, and can be packed with gzip.
+     Without one, the recent files are listed.
 
      options : 
     --fetch CODE : get this entry from the Protein Data Bank, for example 3POZ
-    --ui :  use the new interface
+    --legacy :  use the classic window, which needs a file
+    --light :  start in light colours (not with --legacy)
+    --help :  show this
+    -f file : the same as only the file
     -ca :  do NOT create C-ALPHA at start-up
     -bb :  do NOT create BACKBONE at start-up
     -zo :  do NOT create ZONE at start-up
-    -h  :  start with the help on the screen
+    -h  :  start with the commands and keys on the screen
     -a R : center on residue R, for example 12A
     -r R : R is real and specifies the radius of the DYNAMIC SPHERE
     -n N : N is real and specifies the neighbour radius
-    -b C : C is integer and specifies the background color [0-11] (default BLACK)
+    -b C : C is integer and specifies the background color [0-11] (only with --legacy)
 
     Press the F10 Function key to get help at the graphics screen.
     """
@@ -42,6 +59,7 @@ pub const USAGE: str = """
 pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
     let o = Options {}
     let i: u64 = 0
+    let colored = false
     while i < args.len() {
         let name = args[i].clone()
         i += 1
@@ -62,8 +80,38 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
                 o.zone = false
                 continue
             }
-            "-f" | "--fetch" | "-r" | "-n" | "-a" | "-b" => (),
-            _ => fail BadUsage { reason: "Unknown option: $name" },
+            "--legacy" => {
+                o.legacy = true
+                continue
+            }
+            "--help" => {
+                o.usage = true
+                continue
+            }
+            "--light" => {
+                o.light = true
+                continue
+            }
+            "--headless" => {
+                o.headless = true
+                continue
+            }
+            "--atoms" => {
+                o.atoms = true
+                continue
+            }
+            "--plots" => {
+                o.plots = true
+                continue
+            }
+            // This was how to get the new window when the classic one was the default.
+            "--ui" => continue
+            "-f" | "--fetch" | "-r" | "-n" | "-a" | "-b" | "--width" | "--height" | "--spin" | "--shot" => (),
+            _ => {
+                if name.starts_with("-") { fail BadUsage { reason: "Unknown option: $name" } }
+                o.files.push(name)
+                continue
+            }
         }
         if i >= args.len() { fail BadUsage { reason: "Missing value after $name." } }
         let value = args[i].clone()
@@ -72,6 +120,10 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
             "-f" => o.files.push(value),
             "--fetch" => o.fetch.push(pdbv.net.entry_code(value) ?? fail BadUsage { reason: "$value is not a PDB code." }),
             "-a" => o.center = value,
+            "--width" => o.w = positive(name, value)?,
+            "--height" => o.h = positive(name, value)?,
+            "--spin" => o.spin = positive(name, value)?.to_u64(),
+            "--shot" => o.shot = value,
             "-r" => o.sphere_radius = .Some(positive(name, value)?),
             "-n" => {
                 let r = std.num.parse_f32(value) catch { _ => fail BadUsage { reason: "$name needs a number, not $value." } }
@@ -85,11 +137,14 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
                     o.warnings.push("Background color out of range [0-11]. Using BLACK")
                 } else {
                     o.background = c.to_u32()
+                    colored = true
                 }
             }
         }
     }
-    if o.files.len() + o.fetch.len() == 0 { fail BadUsage { reason: "Missing file name. Try again." } }
+    if colored && !o.legacy { o.warnings.push("-b only works with --legacy") }
+    if o.light && o.legacy { o.warnings.push("--light doesn't work with --legacy") }
+    if o.legacy && !o.usage && o.files.len() + o.fetch.len() == 0 { fail BadUsage { reason: "Missing file name. Try again." } }
     o
 }
 
