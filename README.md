@@ -55,7 +55,7 @@ build/pdbv --fetch 3POZ
 | Ctrl + wheel | contour level of the electron density |
 | Ctrl + middle drag | move in depth |
 
-To find pdbv among the applications of the desktop, run `./install.sh`. It writes two files in `~/.local/share`: the icon and an entry that starts the new interface. Wayland desktops take the icon of a window from there. Run it again if the program moves. `./install.sh --remove` deletes both.
+To install pdbv for yourself, build it and run `./install.sh`. It copies `build/pdbv` to `~/.local/bin`, so that `pdbv` works in any folder if that is in your `PATH`, and it writes an icon and an entry for the applications of the desktop in `~/.local/share`. Wayland desktops take the icon of a window from there. Run it again after each build to install the new version. `./install.sh --remove` deletes all three.
 
 `PDBV_SAMPLES` sets the antialiasing (4 by default, 0 for none). `PDBV_VSYNC=0` stops waiting
 for the screen's refresh.
