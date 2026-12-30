@@ -48,6 +48,7 @@ pub fn commands(s: State) -> Vec<Choice> {
         command("Undo", "U", .Undo)
         command("Clear measurements", "W", .ClearMeasures)
         command("Clear atom labels", "N", .ClearNames)
+        command("Clear the selected atoms", "Shift N", .Deselect)
         command("Erase the last label", "E", .EraseLabel)
         switch("Measure distances automatically", "", v.auto_distance, .AutoDistance)
         command("Show atoms around the selection", "A", .SphereAtoms)
@@ -269,6 +270,7 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
         out.push(pdbv.app.Item { label: "Stereo", action: .Some(.ToggleStereo), mark: if s.view.stereo { .On } else { .Off } })
         out.push(entry("Clear measurements", .ClearMeasures))
         out.push(entry("Clear labels", .ClearNames))
+        if s.view.picked > 0 { out.push(entry("Clear the selected atoms", .Deselect)) }
         out.push(entry("Bookmark this view…", .Bookmark))
         out.push(entry("Save image", .SaveImage))
     }

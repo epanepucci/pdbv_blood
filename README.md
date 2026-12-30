@@ -49,7 +49,7 @@ build/pdbv --fetch 3POZ
 | Middle click | center on an atom, without selecting it |
 | Right click | menu |
 | Right drag | rotate |
-| Shift + left or right drag | pan |
+| Middle drag, or Shift + left or right drag | pan |
 | Wheel | zoom |
 | Shift + wheel | thickness of the visible slab |
 | Ctrl + wheel | contour level of the electron density |

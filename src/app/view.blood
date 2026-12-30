@@ -586,10 +586,16 @@ pub fn View.act(mut v: View, action: Action) {
             v.shift = zero
             v.fit()
         }
-        .Center => {
+        .Center => if v.first_picks(1) {
             v.center = v.at(a1)
             v.shift = zero
             v.move_sphere()
+        }
+        .Deselect => {
+            v.picks = [0, 0, 0, 0]
+            v.picked = 0
+            v.auto_picks = 0
+            v.atom_line = ""
         }
         .CenterAtom(atom) => {
             let a = v.model.atoms.get_view(atom) ?? return
@@ -670,7 +676,7 @@ pub fn View.act(mut v: View, action: Action) {
             v.message = "Linewidth set to ${v.width}"
         }
         .ClearNames => v.names.clear(),
-        .EraseLabel => v.names.retain { x => x != a1 },
+        .EraseLabel => if v.first_picks(1) { v.names.retain { x => x != a1 } },
         .ClearMeasures => {
             v.distances.clear()
             v.near.clear()
@@ -698,9 +704,9 @@ pub fn View.act(mut v: View, action: Action) {
             v.angles.push((a1, a2, a3))
             v.undo.push(UNDO_ANGLE)
         },
-        .PhiPsi => v.phi_psi(),
-        .Neighbours => v.neighbours(),
-        .HBonds => v.hbonds(),
+        .PhiPsi => if v.first_picks(1) { v.phi_psi() },
+        .Neighbours => if v.first_picks(1) { v.neighbours() },
+        .HBonds => if v.first_picks(1) { v.hbonds() },
         .ClearNeighbours => v.near.clear(),
         .Undo => v.take_back(),
 
@@ -746,7 +752,13 @@ pub fn View.act(mut v: View, action: Action) {
         .SphereRadius(by) => {
             v.sphere_radius = std.f32.clamp(v.sphere_radius + by, 5.0, 20.0)
             v.message = "Sphere Radius: ${pdbv.plots.fixed(v.sphere_radius, 3, 1)}"
-            v.build_sphere()
+            if v.picked > 0 {
+                v.build_sphere()
+            } else {
+                // It stays where it is.
+                let at = v.sphere_at
+                v.move_sphere_to(at)
+            }
         }
 
         .Scan => {
@@ -873,7 +885,8 @@ priv fn View.scan_step(mut v: View, by: i32) {
     v.scan_at = if by > 0 { (v.scan_at + 1) % n } else { (v.scan_at + n - 1) % n }
     let old = v.picks[0]
     v.picks[0] = v.scan[v.scan_at]
-    v.act(.Center)
+    v.center = v.at(v.picks[0])
+    v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
     v.build_sphere()
     v.message = "Residue ${v.model.atoms[v.picks[0]].resid}"
     v.picks[0] = old

@@ -126,6 +126,7 @@ pub fn main_menu(v: View, open: Vec<Plot>, shelf: Shelf, recents: Recents) -> Ve
             item("Smaller radius", .MapRadius(-2.0)),
         ]),
         item("Clear ID: N", .ClearNames),
+        item("Select no atoms: shift-N", .Deselect),
         item("Clear Measures: W", .ClearMeasures),
         item("Center Atom: C", .Center),
         check("Auto Distance", v.auto_distance, .AutoDistance),

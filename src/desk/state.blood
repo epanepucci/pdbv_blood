@@ -560,7 +560,10 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
             s.settle()
             if shift { s.view.drag_shift(dx, dy) } else { s.view.drag_turn(dx, dy) }
         }
-        .Middle => if ctrl { s.view.drag_depth(dx) },
+        .Middle => {
+            s.settle()
+            if ctrl { s.view.drag_depth(dx) } else { s.view.drag_shift(dx, dy) }
+        }
     }
     s.view.message = ""
     s.stale = true

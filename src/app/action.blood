@@ -38,6 +38,8 @@ pub enum Action {
     RemoveSide
     Width(i32)
     ClearNames
+    /// Selects no atoms. Labels and measurements stay.
+    Deselect
     EraseLabel
     Center
     /// Centres on this atom, without selecting it.
@@ -170,7 +172,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         's' => if ctrl { .RemoveSide } else { .AddSide },
         '-' => .Width(-1),
         '=' | '+' => .Width(1),
-        'n' => .ClearNames,
+        'n' => if shift { .Deselect } else { .ClearNames },
         'e' => .EraseLabel,
         'g' => .Toggle(OBJ_RIBBON),
         'f' => .Fetch,
@@ -196,7 +198,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     .Some(a)
 }
 
-pub const HELP: [str; 53] = [
+pub const HELP: [str; 54] = [
     "       D - Distance from At.1 to At.2",
     "       T - Torsion between At.1, At.2, At.3 and At.4",
     "       V - Angle between At.1, At.2 and At.3",
@@ -205,6 +207,7 @@ pub const HELP: [str; 53] = [
     "       H - Hydrogen bonds of the residue",
     "       W - Clear Distances, Torsions, Lines, Neighbours",
     "       N - No Id",
+    "<shft N> - Select no atoms",
     "       U - UNDO !!!",
     "       E - Erase Label",
     "       L - Draw Line",

@@ -452,7 +452,7 @@ priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) ne
     }
     let motion: Motion = match button {
         3 => if at.shift { .Pan } else { .Turn },
-        2 => if at.ctrl { .Depth } else { .None },
+        2 => if at.ctrl { .Depth } else { .Pan },
         1 => if over is .Some(_) { .Plot } else if at.shift { .Pan } else { .Turn },
         _ => .None,
     }
