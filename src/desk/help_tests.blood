@@ -1,0 +1,31 @@
+namespace pdbv.desk
+
+test "the help has every key" {
+    let text = " "
+    for p in key_help() { for l in p.lines {
+        assert l.keys != "" && l.text != ""
+        text.push("${l.keys}  ")
+    } }
+    let missing = ""
+    for c in std.bytes.of_str(PLAIN_KEYS) {
+        for mode in [("", false, false), ("Ctrl ", true, false), ("Shift ", false, true)] {
+            let .Some(a) = pdbv.app.key_action(c.to_u64(), mode.1, mode.2) else { continue }
+            let name = shortcut(a)
+            if name != "" && !text.contains(" $name ") { missing.push("$name ") }
+        }
+    }
+    assert missing == ""
+    for n in 0..12u64 { assert text.contains(" F${n + 1} ") }
+}
+
+test "the help opens on the tab of the last time" {
+    let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
+    let _ = on(mut s, .Do(.ToggleHelp), ui.Cmds.new<Msg>())
+    assert s.modal == .Help && s.help == .Usage
+    let _ = on(mut s, .Help(s.help.next(1)), ui.Cmds.new<Msg>())
+    assert s.help == .Keyboard && s.help.next(1) == .Mouse && s.help.next(2) == .Usage
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.modal == .None
+    let _ = on(mut s, .Do(.ToggleHelp), ui.Cmds.new<Msg>())
+    assert s.help == .Keyboard
+}

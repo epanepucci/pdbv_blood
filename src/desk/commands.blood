@@ -107,6 +107,7 @@ pub fn commands(s: State) -> Vec<Choice> {
     out.push(command("Full screen", "F11", .FullScreen))
     if v.model.len() > 0 { out.push(Choice { label: "About this structure", keys: "", on: false, msg: .Summary }) }
     if v.model.len() > 0 { out.push(Choice { label: "Bookmarks from papers and PDFs…", keys: "", on: false, msg: .Papers }) }
+    out.push(command("Help: usage, keyboard and mouse", "F10", .ToggleHelp))
     out.push(Choice { label: "About pdbv", keys: "", on: false, msg: .About })
     out.push(Choice { label: if s.dark { "Light theme" } else { "Dark theme" }, keys: "", on: false, msg: .Theme })
     out.push(command("Thicker lines", "+", .Width(1)))
@@ -329,6 +330,6 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
         out.push(entry("Bookmark this view…", .Bookmark))
         out.push(entry("Save image", .SaveImage))
     }
-    out.push(entry("All commands…", .ToggleHelp))
+    out.push(entry("All commands…", .PromptResidue))
     out
 }

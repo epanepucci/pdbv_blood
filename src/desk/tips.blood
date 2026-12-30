@@ -108,6 +108,7 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.add("marks", "Views that were kept, with measurements and notes", "")
     g.add("display", "Settings for spheres, lines, ribbons and light", "")
     g.add("theme", if s.dark { "Switch to light colours" } else { "Switch to dark colours" }, "")
+    g.act("help", "How to use the program, its keys and the mouse", .ToggleHelp)
     g.add("find", "Search all commands and residues", "Ctrl K")
 
     let panel = main.child("body").child("panel")

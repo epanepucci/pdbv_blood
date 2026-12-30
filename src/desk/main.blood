@@ -330,7 +330,7 @@ priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>
         if centered { s.follow() }
         if args.center != "" && !centered { s.notify("There is no residue ${args.center}", true) }
         if args.help {
-            s.modal = .Commands
+            s.modal = .Help
             s.refresh()
         }
     }
@@ -347,7 +347,7 @@ priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>
     let moving = false
     let open = true
     // A dialog that is there from the start gets the keys once it has been laid out.
-    let begins = s.modal != .None
+    let begins = s.modal != .None && s.modal != .Help
     while open {
         if s.view.next_order() is .Some(o) { let _ = orders.try_send(move o) }
         if surfaces.try_recv() is .Ok(d) && s.view.take_surface(move d) {

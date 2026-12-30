@@ -1,0 +1,174 @@
+/// The help: how to use the program, and what the keys and the mouse do.
+namespace pdbv.desk
+
+@derive(Copy, Eq)
+pub enum HelpTab { Usage, Keyboard, Mouse }
+
+pub const HELP_TABS: [(HelpTab, str); 3] = [(.Usage, "Usage"), (.Keyboard, "Keyboard"), (.Mouse, "Mouse")]
+
+/// The tab `by` places further, round to the first one.
+pub fn HelpTab.next(tab: HelpTab, by: u64) -> HelpTab {
+    for i in 0..3u64 { if HELP_TABS[i].0 == tab { return HELP_TABS[(i + by) % 3].0 } }
+    .Usage
+}
+
+/// A line of the tabs with keys or mouse buttons.
+pub struct HelpLine { pub keys: str, pub text: str }
+
+pub struct HelpPart { pub title: str, pub lines: Vec<HelpLine> }
+
+/// The keys of some actions, as they are now, and what these do.
+priv fn does(text: str, actions: [pdbv.app.Action]) -> HelpLine {
+    let keys = ""
+    for a in actions { keys = if keys == "" { shortcut(a) } else { "$keys  ${shortcut(a)}" } }
+    HelpLine { keys, text: text.clone() }
+}
+
+priv fn says(keys: str, text: str) -> HelpLine { HelpLine { keys: keys.clone(), text: text.clone() } }
+
+pub fn key_help() -> Vec<HelpPart> {
+    [
+        HelpPart { title: "Program", lines: [
+            says("Ctrl O  F", "Open a file, or fetch an entry"), says("Ctrl K", "Search commands and residues"), does("Go to a residue", [.PromptResidue])
+            does("Bookmark this view", [.Bookmark]), does("Help (also ?)", [.ToggleHelp]), does("Full screen", [.FullScreen])
+            says("Escape", "Close a dialog or menu"), says("Ctrl Q", "Quit")
+        ] }
+        HelpPart { title: "View", lines: [
+            does("Show the whole molecule", [.ResetCenter]), does("Center on the selected atom", [.Center])
+            does("Rotate about one axis only", [.Rotate(.X), .Rotate(.Y), .Rotate(.Z)]), does("Rotate freely again", [.Rotate(.Both)])
+            does("Thinner or thicker lines", [.Width(-1), .Width(1)]), does("Depth cue", [.ToggleDepth]), does("Stereo", [.ToggleStereo])
+            does("Stereo: separation", [.StereoGap(-0.25), .StereoGap(0.25)]), does("Stereo: angle", [.StereoAngle(-0.5), .StereoAngle(0.5)])
+        ] }
+        HelpPart { title: "Show or hide", lines: [
+            does("Ribbons", [.Toggle(pdbv.app.OBJ_RIBBON)]), does("Trace", [.Toggle(pdbv.app.OBJ_SUPPORT)])
+            does("C-alphas, backbone", [.Toggle(pdbv.app.OBJ_CALPHA), .Toggle(pdbv.app.OBJ_BACKBONE)])
+            does("All atoms, sphere", [.Toggle(pdbv.app.OBJ_ZONE), .Toggle(pdbv.app.OBJ_SPHERE)])
+            does("Residues, side chains", [.Toggle(pdbv.app.OBJ_RESIDUES), .Toggle(pdbv.app.OBJ_SIDES)])
+            does("Surface of the protein", [.Toggle(pdbv.app.OBJ_SURFACE)]), does("Surface of everything else", [.Toggle(pdbv.app.OBJ_OTHERS)])
+            does("Density: 2Fo-Fc", [.Toggle(pdbv.app.OBJ_MAP)]), does("Density: Fo-Fc", [.Toggle(pdbv.app.OBJ_DIFFERENCE)]), does("Text", [.ToggleText])
+        ] }
+        HelpPart { title: "Measure", lines: [
+            does("Distance of the last 2 atoms", [.Distance]), does("Angle of the last 3 atoms", [.Angle]), does("Torsion of the last 4 atoms", [.Torsion])
+            does("Phi and psi", [.PhiPsi]), does("Hydrogen bonds of the residue", [.HBonds]), does("Distances to nearby atoms", [.Neighbours])
+            does("Clear these distances", [.ClearNeighbours]), does("Join 2 atoms with a line", [.Line]), does("Undo", [.Undo])
+            does("Clear all measurements", [.ClearMeasures]), does("Clear atom labels", [.ClearNames]), does("Erase the last label", [.EraseLabel])
+            does("Clear the selected atoms", [.Deselect])
+        ] }
+        HelpPart { title: "Selected residue", lines: [
+            does("Show it", [.AddResidue]), does("Lines, sticks, balls and sticks", [.NextLook]), does("Hide it", [.RemoveResidue])
+            does("Add its neighbours", [.AddNeighbours]), does("Show or hide its side chain", [.AddSide, .RemoveSide])
+            does("Atoms around it", [.SphereAtoms]), does("Residues around it", [.SphereResidues]), does("Side chains around it", [.SphereSides])
+            does("Radius of this sphere", [.SphereRadius(-1.0), .SphereRadius(1.0)]), does("Distance of neighbours", [.NeighbourRadius(-0.2), .NeighbourRadius(0.2)])
+            does("Previous or next in a scan", [.ScanStep(-1), .ScanStep(1)])
+        ] }
+        HelpPart { title: "Draw and write", lines: [
+            does("Line, rectangle, circle", [.Draw(.Line, false), .Draw(.Box, false), .Draw(.Circle, false)])
+            does("Filled rectangle, circle", [.Draw(.Box, true), .Draw(.Circle, true)]), does("Add text", [.InsertText])
+            says("Tab", "Select the next text"), does("Move the selected text", [.EditText]), says("Enter", "Print the rotation matrix")
+        ] }
+    ]
+}
+
+pub fn mouse_help() -> Vec<HelpPart> {
+    [
+        HelpPart { title: "Molecule", lines: [
+            says("Left click", "Select an atom"), says("Left or right drag", "Rotate. With the arcball, a drag outside of the ball rolls")
+            says("Left drag after 1, 2 or 3", "Draw a line, rectangle or circle")
+            says("Middle drag", "Move the molecule"), says("Shift + left or right drag", "Move the molecule"), says("Ctrl + middle drag", "Move it in depth")
+            says("Middle click", "Center on an atom, without selecting it"), says("Right click", "Menu for the atom, or for the view")
+            says("Wheel", "Zoom"), says("Shift + wheel", "Thickness of the visible slab"), says("Ctrl + wheel", "Contour level of the electron density")
+        ] }
+        HelpPart { title: "Plots", lines: [
+            says("Click", "Select the atom of a point, and go there"), says("Drag", "Move the plot, once it is zoomed in")
+            says("Wheel", "Zoom"), says("Right click", "Options")
+        ] }
+        HelpPart { title: "Sequence", lines: [says("Click", "Go to a residue, or open a run of waters"), says("Wheel", "Move along the sequence")] }
+        HelpPart { title: "Panels", lines: [says("Rest the pointer", "See what a control does, and its key"), says("Drag a slider", "Change a setting")] }
+    ]
+}
+
+/// The usage: a title and what there is to know, for each thing one would like to do.
+pub const USAGE_HELP: [(str, str); 9] = [
+    ("Open a structure", "Open, in the toolbar, takes the path of a PDB or mmCIF file, or a PDB code such as 3POZ, which it fetches from the Protein Data Bank. It also lists the files opened recently. Click the name at the top left to see what the file says about the structure."),
+    ("Look around", "Drag to rotate and use the wheel to zoom. Middle click an atom to center on it, or click a residue in the sequence at the bottom to go there. Space brings back the whole molecule. Shift and the wheel make the visible slab thinner, to look inside."),
+    ("Choose what is shown", "The panel on the left turns the trace, ribbons, atoms, surfaces and density on and off. Ribbons and surfaces can be colored in several ways. The density of an entry is fetched when it is first shown. The colors, sizes and transparency are under Display."),
+    ("Select and measure", "Click an atom to select it. The last four count: two for a distance, three for an angle, four for a torsion. The buttons in the toolbar are dim until enough atoms are selected. H shows the hydrogen bonds of the selected residue."),
+    ("Look at a residue or ligand", "Ligands are shown from the start, and the button beside the sequence lists them. Right click an atom for what can be done with its residue: show it as lines, sticks, or balls and sticks, add its neighbours, or show what is around it."),
+    ("See the electrostatic potential", "Choose Charge under Surface. Red is negative and blue is positive. This is an approximation by Coulomb's law, to look at and not to quote."),
+    ("Check the model", "Rama, Chi and B-factors open plots on the right, with the outliers marked. Click a point to go to its residue."),
+    ("Keep a view", "Bookmarks keep the orientation, zoom, what is shown, the measurements and a note. Papers, in the list of bookmarks, makes them from the article about the structure, or from a PDF."),
+    ("Find anything else", "Search, or Ctrl K, finds every command and residue by a part of its name."),
+]
+
+/// The width of the dialog, and of the keys in both kinds of list.
+const HELP: f32 = 760.0
+const KEY_W: f32 = 112.0
+const MOUSE_W: f32 = 200.0
+
+fn help(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 60.0 } })
+    // The same height for all tabs, so that these stay where they are.
+    let high = std.f32.min(std.f32.max(h - 180.0, 120.0), 640.0)
+    v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
+        v.on_click(.Dismiss)
+        escape(mut v)
+        v.key(.Enter, ui.Mods {}, .Dismiss)
+        v.key(ui.KeyIn.F { n: 10 }, ui.Mods {}, .Dismiss)
+        v.key(.Right, ui.Mods {}, .Help(s.help.next(1)))
+        v.key(.Tab, ui.Mods {}, .Help(s.help.next(1)))
+        v.key(.Left, ui.Mods {}, .Help(s.help.next(2)))
+        let card = v.style(ui.Style {
+            overlay: true, bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(12.0)
+            shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.45
+        })
+        v.col("card", ui.Box { w: .Fixed(HELP), style: card }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(38.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, bottom: 6.0 } }) { mut v =>
+                v.text("name", "Help", ink(mut v, t, 18.0, true))
+                v.spacer("gap", .Fixed(14.0), .Fixed(1.0))
+                for x in HELP_TABS { tool(mut v, x.1, x.1, s.help == x.0, true, t, .Help(x.0)) }
+                v.space()
+                tool(mut v, "close", "Close", false, true, t, .Dismiss)
+            }
+            // Each tab has a scroll position of its own.
+            v.scroll(match s.help { .Usage => "usage", .Keyboard => "keyboard", .Mouse => "mouse" }, ui.Box { h: .Fixed(high), pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v =>
+                match s.help {
+                    .Usage => for i in 0..USAGE_HELP.len() {
+                        v.col("part$i", ui.Box { gap: 2.0, pad: ui.Insets { bottom: 12.0 } }) { mut v =>
+                            v.text("title", USAGE_HELP[i].0, ink(mut v, t, 14.0, true))
+                            let look = ink(mut v, t, 13.0, false)
+                            let lines = wrap(key_names(USAGE_HELP[i].1), 108)
+                            for k in 0..lines.len() { v.row_ix(k, ui.Box { h: .Fixed(19.0) }) { mut v => v.text("line", lines[k], look) } }
+                        }
+                    },
+                    .Keyboard => {
+                        let parts = key_help()
+                        v.row("columns", ui.Box { gap: 24.0 }) { mut v =>
+                            // Three parts in each column.
+                            for c in 0..2u64 {
+                                v.col("column$c", ui.Box { w: .Fixed((HELP - 64.0) / 2.0) }) { mut v => for i in 3 * c..3 * c + 3 { help_part(mut v, i, parts[i], KEY_W, t) } }
+                            }
+                        }
+                    }
+                    .Mouse => {
+                        let parts = mouse_help()
+                        for i in 0..parts.len() { help_part(mut v, i, parts[i], MOUSE_W, t) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn help_part(mut v: ui.View<Msg>, i: u64, p: HelpPart, wide: f32, t: ui.Theme) {
+    v.col("part$i", ui.Box { pad: ui.Insets { bottom: 12.0 } }) { mut v =>
+        heading(mut v, "title", p.title.upper(), t)
+        let strong = ink(mut v, t, 13.0, true)
+        let look = v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 13.0 } })
+        for k in 0..p.lines.len() {
+            v.row_ix(k, ui.Box { h: .Fixed(23.0), align: .Center }) { mut v =>
+                v.row("keys", ui.Box { w: .Fixed(wide) }) { mut v => v.text("text", key_names(p.lines[k].keys), strong) }
+                v.text("text", p.lines[k].text, look)
+            }
+        }
+    }
+}

@@ -43,12 +43,12 @@ pub const USAGE: str = """
     -ca :  do NOT create C-ALPHA at start-up
     -bb :  do NOT create BACKBONE at start-up
     -zo :  do NOT create ZONE at start-up
-    -h  :  start with the commands and keys on the screen
+    -h  :  start with the help on the screen
     -a R : center on residue R, for example 12A
     -r R : R is real and specifies the radius of the DYNAMIC SPHERE
     -n N : N is real and specifies the neighbour radius
 
-    Press F10 or Ctrl K in the window for the commands and keys.
+    Press F10 in the window for help, and Ctrl K to search the commands.
     """
 
 pub fn parse_options(args: [str]) -> Options fails { BadUsage } {

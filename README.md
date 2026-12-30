@@ -46,7 +46,7 @@ build/pdbv protein.pdb
 build/pdbv --fetch 3POZ
 ```
 
-`build/pdbv --help` lists the options. Press Ctrl K or F10 in the window for the commands and keys. On macOS, the command key takes the place of Ctrl.
+`build/pdbv --help` lists the options. "Help" in the toolbar, F10 or ? explains the use, the keys and the mouse, each on a tab. Ctrl K searches the commands. On macOS, the command key takes the place of Ctrl.
 
 | Mouse | |
 | --- | --- |

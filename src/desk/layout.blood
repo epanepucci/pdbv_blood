@@ -44,7 +44,7 @@ fn ink(mut v: ui.View<Msg>, t: ui.Theme, size_pt: f32, strong: bool) -> ui.Style
     v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt, face: if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } } })
 }
 
-priv fn heading(mut v: ui.View<Msg>, key: str, title: str, t: ui.Theme) {
+fn heading(mut v: ui.View<Msg>, key: str, title: str, t: ui.Theme) {
     v.text(key, title, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font { size_pt: 11.0, face: ui.FACE_SEMIBOLD } }))
 }
 
@@ -91,6 +91,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         tool(mut v, "marks", "Bookmarks", s.marks, true, t, .Marks)
         tool(mut v, "display", "Display", s.settings, true, t, .Settings)
         tool(mut v, "theme", if s.dark { "Light" } else { "Dark" }, false, true, t, .Theme)
+        tool(mut v, "help", "Help", s.modal == .Help, true, t, .Do(.ToggleHelp))
         let find = v.style(ui.Style {
             pad: ui.Insets.xy(12.0, 6.0), radius: 7.0, border_w: 1.0, border: .Some(t.border), bg: .Some(t.bg)
             color: .Some(t.muted), font: ui.Font { size_pt: 13.0 }, hover_bg: .Some(t.text.with_alpha(0.09))
@@ -647,6 +648,7 @@ priv fn fact(mut v: ui.View<Msg>, key: str, name: str, value: [str], more: [str]
 priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     if s.modal == .None { return }
     if s.modal == .Summary { return summary(s, mut v, t, h) }
+    if s.modal == .Help { return help(s, mut v, t, h) }
     if s.modal == .Papers { return papers(s, mut v, t, h) }
     let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 84.0 } })
     v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
@@ -767,6 +769,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands)
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Files)
         keys(mut v)
+        // Some keyboards have it with Shift.
+        for shift in [false, true] { v.key(ui.KeyIn.Char { ch: '?' }, ui.Mods { shift }, .Do(.ToggleHelp)) }
     }
     v.stack("window", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) }) }) { mut v =>
         v.col("main", ui.Box { h: .Fill }) { mut v =>
