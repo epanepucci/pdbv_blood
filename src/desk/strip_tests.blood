@@ -1,0 +1,62 @@
+namespace pdbv.desk
+
+/// `letters` glycines, a sulfate, and `waters` waters.
+priv fn with_waters(letters: u64, waters: u64) -> State {
+    let text = "HETNAM     SO4 SULFATE ION\n"
+    for i in 1..letters + 1 {
+        text.push("ATOM      1  CA  GLY A${pdbv.plots.fixed(i.to_f32(), 4, 0)}    ${pdbv.plots.fixed(i.to_f32() * 3.8, 8, 3)}   0.000   0.000  1.00 10.00           C\n")
+    }
+    text.push("HETATM    1  S   SO4 A 501       0.000  50.000   0.000  1.00 10.00           S\n")
+    text.push("HETATM    1  O1  SO4 A 501       1.400  50.000   0.000  1.00 10.00           O\n")
+    for i in 601..601 + waters {
+        text.push("HETATM    1  O   HOH A${pdbv.plots.fixed(i.to_f32(), 4, 0)}      10.000  60.000   0.000  1.00 10.00           O\n")
+    }
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(text))
+    let v = pdbv.app.View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    State.new(move v)
+}
+
+test "the sequence names ligands and folds waters" {
+    let s = with_waters(5, 30)
+    assert s.strip.len() == 7 && s.strip[0].text == "G" && s.strip[5].text == "SO4" && s.strip[5].w > 2.0 * CELL
+    assert s.strip[6].text == "30 waters ›" && s.strip[6].first == 7 && s.strip[6].last == 36
+    assert s.cell_of(20) is .Some(6) && s.cell_at(14.0) is .Some(1) && s.cell_at(5.0 * CELL + 3.0) is .Some(5)
+    let _ = on(mut s, .StripCell(6), ui.Cmds.new<Msg>())
+    assert s.strip.len() == 37 && s.strip[6].first == 0 && s.cell_of(7) is .Some(7) && s.view.picked == 0
+    let _ = on(mut s, .StripCell(6), ui.Cmds.new<Msg>())
+    assert s.strip.len() == 7
+    let _ = on(mut s, .StripCell(5), ui.Cmds.new<Msg>())
+    assert s.view.picked == 1 && s.view.model.atoms[s.view.picks[0]].resname == "SO4"
+}
+
+test "the sequence slides as far as its end, and follows the selection" {
+    let s = with_waters(300, 2)
+    assert s.first == 0 && s.strip_end() == 60
+    s.slide_to(9999)
+    assert s.strip_end() == s.strip.len() && s.first > 230
+    s.slide_to(-5)
+    assert s.first == 0
+    let _ = on(mut s, .Residue(301), ui.Cmds.new<Msg>())
+    assert s.strip_end() == s.strip.len() && s.cell_of(301) is .Some(i) && i >= s.first
+    let _ = on(mut s, .Residue(150), ui.Cmds.new<Msg>())
+    assert s.first < 149 && s.strip_end() > 149
+    let numbers = s.strip_numbers()
+    assert numbers.len() == 6 && numbers[1].0 == 130.0
+}
+
+test "a number makes room for the one of a ligand" {
+    let s = with_waters(12, 0)
+    // The letters have one at the start and one ten later, too near to that of the ligand.
+    let numbers = s.strip_numbers()
+    assert numbers.len() == 2 && numbers[1].1 == "501A"
+}
+
+test "ligands are found by name" {
+    let s = with_waters(5, 3)
+    assert search(s, "so4")[0].msg is .Residue(6)
+    assert search(s, "sulfate")[0].label == "Go to SO4 501A" && search(s, "sulfate")[0].more == "SULFATE ION"
+    let _ = on(mut s, .Guests, ui.Cmds.new<Msg>())
+    assert s.menu is .Some(m) && m.items.len() == 1
+}

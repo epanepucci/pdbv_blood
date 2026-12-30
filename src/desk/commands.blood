@@ -57,7 +57,10 @@ pub fn commands(s: State) -> Vec<Choice> {
         command("Smaller sphere", "←", .SphereRadius(-1.0))
         command("Larger neighbour distance", "↑", .NeighbourRadius(0.2))
         command("Smaller neighbour distance", "↓", .NeighbourRadius(-0.2))
-        command("Add the selected residue", "R", .AddResidue)
+        command("Show the selected residue as lines", "R", .AddResidue)
+        command("Show the selected residue as sticks", "", .ShowResidue(.Sticks))
+        command("Show the selected residue as balls and sticks", "", .ShowResidue(.Balls))
+        command("Next style of the selected residue", "Shift R", .NextLook)
         command("Remove the selected residue", "Ctrl R", .RemoveResidue)
         command("Add the selected side chain", "S", .AddSide)
         command("Remove the selected side chain", "Ctrl S", .RemoveSide)
@@ -162,6 +165,11 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
             // A name alone fits too many residues, so the number has to fit.
             if id.starts_with(query.trim()) || (query.contains(" ") && name.lower().starts_with(query.trim())) {
                 out.push(Choice { label: "Go to $name", keys: "", on: false, msg: .Residue(r) })
+            } else if m.is_guest(r) {
+                let full = m.full_name(r)
+                if m.atoms[from].resname.lower().starts_with(query.trim()) || (query.trim().len() > 2 && matches(full.lower(), query)) {
+                    out.push(Choice { label: "Go to $name", keys: "", on: false, msg: .Residue(r), more: pdbv.app.shorten(full, 46, false) })
+                }
             }
         }
     }
@@ -243,7 +251,12 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
     if on_atom {
         out.push(entry("Center here", .Center))
         out.push(entry("Bookmark…", .Bookmark))
-        out.push(entry("Show residue", .AddResidue))
+        let look = s.view.look_of(s.view.model.atoms[s.view.picks[0]].resnum)
+        let ways: [(pdbv.chem.Look, str); 3] = [(.Lines, "Residue as lines"), (.Sticks, "Residue as sticks"), (.Balls, "Residue as balls and sticks")]
+        for l in ways {
+            out.push(pdbv.app.Item { label: l.1.clone(), action: .Some(.ShowResidue(l.0)), mark: if look is .Some(x) && x == l.0 { .On } else { .Off } })
+        }
+        if look is .Some(_) { out.push(entry("Hide residue", .RemoveResidue)) }
         out.push(entry("Show side chain", .AddSide))
         out.push(entry("Show atoms around", .SphereAtoms))
         out.push(entry("Neighbours", .Neighbours))
@@ -261,15 +274,4 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
     }
     out.push(entry("All commands…", .ToggleHelp))
     out
-}
-
-/// The letter of a residue, or a dot for what isn't an amino acid.
-pub fn letter(resname: str) -> str {
-    match resname {
-        "ALA" => "A", "ARG" => "R", "ASN" => "N", "ASP" => "D", "CYS" => "C",
-        "GLN" => "Q", "GLU" => "E", "GLY" => "G", "HIS" => "H", "ILE" => "I",
-        "LEU" => "L", "LYS" => "K", "MET" | "MSE" => "M", "PHE" => "F", "PRO" => "P",
-        "SER" => "S", "THR" => "T", "TRP" => "W", "TYR" => "Y", "VAL" => "V",
-        _ => "·",
-    }
 }

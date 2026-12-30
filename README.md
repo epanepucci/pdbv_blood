@@ -85,6 +85,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 "Display" in the toolbar of the new window opens a panel with sliders; the menu of the classic window has the same settings under "Display".
 
 - Spheres: for no atoms, for water (at the start), for all single atoms such as ions, or for every atom. Single atoms that are not spheres are crosses, as in the original.
+- How thick sticks are, and how large the balls between them.
 - The size of the spheres is a part of each atom's van der Waals radius (Bondi, 1964). 20% makes balls and sticks, 100% fills the space. Elements that have no such radius get 2 Å.
 - The width of lines and the size of labels.
 - The thickness of ribbons, the widths of helices, strands and arrows, and how smooth they are.
@@ -92,6 +93,15 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 - How far the sphere around a selection reaches, and how far neighbours are looked for.
 
 The settings stay when another file is opened, and both windows remember them after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Bookmarks don't record them, and `-r` and `-n` only count for one run.
+
+## Ligands and residues
+
+Ligands, sugars and ions are balls and sticks when a file opens. What they are comes from the file: from the table of compounds in mmCIF files, and from `HETNAM` in PDB files.
+
+- In the new window, the sequence names them (`03P`, `SO4`): ligands in orange, sugars in green, ions in purple. Many waters in a row are one cell, such as "126 waters", which a click opens and closes. DNA and RNA have their letters.
+- "Ligands" beside the sequence lists them by name, and so does the menu of the classic window. Ctrl K finds them by name, also by a part of the full one, such as "sulfate".
+- The residue of the selected atom can be lines, sticks, or balls and sticks. The buttons are under "Selected" in the side panel, and also in the menus. Shift R goes from one to the next, R shows lines, and Ctrl R hides the residue. Each residue keeps its own style; F5 hides them all.
+- Bonds of these residues come from the table in mmCIF files. In PDB files, atoms closer than 2.04 Å are bonded, which misses those of iodine.
 
 ## Bookmarks
 
@@ -190,6 +200,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - The At.1 to At.4 lines appear once atoms are picked, and measuring asks for enough picks.
 - The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.
 - A click in a plot always moves the molecule there. Centering on the whole molecule also resets the zoom.
+- Ligands are shown from the start, and residues can be sticks or balls and sticks. The original draws lines only.
 - H shows the hydrogen bonds of the whole residue and checks who gives the hydrogen and the angles. The original shows everything within 2.3 to 3.3 Å of one atom.
 - The chi plot has the standard angles. The original takes the smallest one where a side chain forks.
 - `-b` colours the main window too.

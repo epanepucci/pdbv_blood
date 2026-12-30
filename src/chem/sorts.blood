@@ -1,0 +1,154 @@
+/// What each residue is: part of a chain, or one of the small molecules around it.
+namespace pdbv.chem
+
+@derive(Copy, Eq)
+pub enum Sort { Protein, Nucleic, Sugar, Ligand, Ion, Water }
+
+/// What a file says about its small molecules, by the name of the residue.
+pub struct Compounds {
+    names: std.Map<str, str>
+    sugars: std.Map<str, bool>
+    /// Which atoms are bonded.
+    bonds: std.Map<str, Vec<(str, str)>>
+}
+
+pub fn Compounds.new() -> Compounds { Compounds { names: std.Map.new(), sugars: std.Map.new(), bonds: std.Map.new() } }
+
+/// Adds a part of a compound's full name. PDB files break long names over several lines.
+pub fn Compounds.add_name(mut c: Compounds, id: str, part: str) {
+    if id == "" || part == "" { return }
+    let old = c.names.get(id) ?? ""
+    let gap = if old == "" || old.ends_with("-") || old.ends_with(",") { "" } else { " " }
+    c.names.insert(id.clone(), "$old$gap$part")
+}
+
+/// The sugars that PDB files have most. mmCIF files say which ones are.
+const SUGARS: [str; 24] = [
+    "NAG", "NDG", "BMA", "MAN", "GAL", "GLA", "GLC", "BGC", "FUC", "FUL", "SIA", "SLB",
+    "XYS", "XYP", "RIB", "FRU", "GCU", "BDP", "NGA", "A2G", "MFU", "MFB", "SUC", "LAT",
+]
+
+/// Takes the names, types and bonds from the columns `COMPOUNDS` and after of a file.
+pub fn Compounds.add_cif(mut c: Compounds, t: Cif, data: [u8]) {
+    for row in 0..t.columns[COMPOUNDS].len() {
+        let id = t.text(data, COMPOUNDS, row)
+        if id == "" { continue }
+        c.names.insert(id.clone(), std.text.trim(t.text(data, COMPOUNDS + 1, row).replace("\n", "")))
+        if t.text(data, COMPOUNDS + 2, row).lower().contains("saccharide") { c.sugars.insert(id, true) }
+    }
+    let last = ""
+    let list: Vec<(str, str)> = []
+    for row in 0..t.columns[COMPOUNDS + 3].len() {
+        let id = t.text(data, COMPOUNDS + 3, row)
+        if id != last {
+            if last != "" { c.bonds.insert(last, list) }
+            last = id
+            list = []
+        }
+        list.push((t.text(data, COMPOUNDS + 4, row), t.text(data, COMPOUNDS + 5, row)))
+    }
+    if last != "" { c.bonds.insert(last, list) }
+}
+
+/// The one-letter code of an amino acid or a nucleotide, if it has one.
+pub fn one_letter(resname: str) -> Option<str> {
+    .Some(match resname {
+        "ALA" => "A", "ARG" => "R", "ASN" => "N", "ASP" => "D", "CYS" => "C",
+        "GLN" => "Q", "GLU" => "E", "GLY" => "G", "HIS" => "H", "ILE" => "I",
+        "LEU" => "L", "LYS" => "K", "MET" | "MSE" => "M", "PHE" => "F", "PRO" => "P",
+        "SER" => "S", "THR" => "T", "TRP" => "W", "TYR" => "Y", "VAL" => "V", "UNK" => "X",
+        "A" | "DA" => "A", "C" | "DC" => "C", "G" | "DG" => "G", "U" | "DU" => "U", "T" | "DT" => "T", "I" | "DI" => "I",
+        _ => return .None,
+    })
+}
+
+priv fn Model.named(m: Model, r: u64, name: str) -> Option<u64> {
+    if r == 0 || r > m.residues() { return .None }
+    let (from, to) = m.span(r)
+    for i in from..to { if m.atoms[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Whether atom `a` of residue `r` is bonded to atom `b` of the next one.
+priv fn Model.joined(m: Model, r: u64, a: str, b: str) -> bool {
+    let i = m.named(r, a) ?? return false
+    let j = m.named(r + 1, b) ?? return false
+    m.atoms[i].at.dist(m.atoms[j].at) < 2.0
+}
+
+priv fn Model.sort_of(m: Model, r: u64) -> Sort {
+    let (from, to) = m.span(r)
+    let a: view Atom = m.atoms[from]
+    if a.restyp == RES_H2O { return .Water }
+    let known = one_letter(a.resname) is .Some(_)
+    let nucleic = a.resname.len() < 3
+    if known && !a.het { return if nucleic { .Nucleic } else { .Protein } }
+    // Residues that were changed are still a part of their chain.
+    if m.joined(r, "C", "N") || m.joined(r - 1, "C", "N") { return .Protein }
+    if m.joined(r, "O3'", "P") || m.joined(r - 1, "O3'", "P") { return .Nucleic }
+    if to - from == 1 { return .Ion }
+    if (m.compounds.sugars.get(a.resname) ?? false) { return .Sugar }
+    for x in SUGARS { if x == a.resname { return .Sugar } }
+    .Ligand
+}
+
+/// Finds out what each residue is. Comes after all the atoms.
+pub fn Model.find_sorts(mut m: Model) {
+    let sorts: Vec<Sort> = [.Water]
+    for r in 1..m.residues() + 1 { sorts.push(m.sort_of(r)) }
+    m.sorts = sorts
+}
+
+pub fn Model.sort(m: Model, r: u64) -> Sort { if r < m.sorts.len() { m.sorts[r] } else { .Ligand } }
+
+/// Whether a residue is a small molecule, other than water.
+pub fn Model.is_guest(m: Model, r: u64) -> bool {
+    let s = m.sort(r)
+    s == .Ligand || s == .Sugar || s == .Ion
+}
+
+/// The full name of a residue's compound, such as `SULFATE ION`, or nothing when the file doesn't say.
+pub fn Model.full_name(m: Model, r: u64) -> str {
+    let (from, to) = m.span(r)
+    if from >= to { return "" }
+    m.compounds.names.get(m.atoms[from].resname) ?? ""
+}
+
+/// The atom that stands for a residue: its C-alpha, or the one nearest to the middle.
+pub fn Model.main_atom(m: Model, r: u64) -> u64 {
+    if m.find(r, ATOM_CA) is .Some(i) { return i }
+    let (from, to) = m.span(r)
+    if to <= from { return from }
+    let sum = v3(0.0, 0.0, 0.0)
+    for i in from..to { sum = sum.add(m.atoms[i].at) }
+    let middle = sum.times(1.0 / (to - from).to_f32())
+    let best = from
+    for i in from..to { if m.atoms[i].at.dist(middle) < m.atoms[best].at.dist(middle) { best = i } }
+    best
+}
+
+/// The bonds inside a residue. The file's own table decides where it knows the atoms, because the
+/// distance alone misses long bonds, such as those of iodine. Otherwise atoms closer than `reach` are bonded.
+pub fn Model.bonds_of(m: Model, r: u64, reach: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (from, to) = m.span(r)
+    if to - from < 2 { return out }
+    let known: Vec<bool> = Vec.filled(to - from, false)
+    if m.compounds.bonds.get_view(m.atoms[from].resname) is .Some(table) {
+        for b in table {
+            let i = m.named(r, b.0) ?? continue
+            let j = m.named(r, b.1) ?? continue
+            known[i - from] = true
+            known[j - from] = true
+            // Not across the cell, if the coordinates are broken.
+            if m.atoms[i].at.dist(m.atoms[j].at) < 3.2 { out.push((std.num.min(i, j), std.num.max(i, j))) }
+        }
+    }
+    for i in from..to {
+        for j in i + 1..to {
+            if known[i - from] && known[j - from] { continue }
+            if m.atoms[i].at.dist(m.atoms[j].at) < reach { out.push((i, j)) }
+        }
+    }
+    out
+}

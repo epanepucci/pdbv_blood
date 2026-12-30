@@ -61,6 +61,39 @@ priv fn mark_menu(shelf: Shelf) -> Vec<Item> {
     out
 }
 
+priv fn none_or(list: Vec<Item>, text: str) -> Vec<Item> {
+    if list.len() > 0 { list } else { [Item { label: text.clone(), title: true }] }
+}
+
+/// The ligands, sugars and ions by name. Those with several residues have a menu of them. Names are
+/// followed by the full one, up to `most` characters of it.
+pub fn guest_menu(v: View, most: u64) -> Vec<Item> {
+    let m: view pdbv.chem.Model = v.model
+    let groups: Vec<(str, Vec<u64>)> = []
+    let at: std.Map<str, u64> = std.Map.new()
+    for r in 1..m.residues() + 1 {
+        if !m.is_guest(r) { continue }
+        let name = m.atoms[m.span(r).0].resname.clone()
+        let k = at.get(name) ?? groups.len()
+        if k < groups.len() { groups[k].1.push(r) } else {
+            at.insert(name.clone(), groups.len())
+            groups.push((name, [r]))
+        }
+    }
+    let out: Vec<Item> = []
+    for g in groups {
+        let rows = g.1.clone()
+        let full = if most > 0 { shorten(m.full_name(rows[0]), most, false) } else { "" }
+        let more = if full == "" || full == g.0 { "" } else { "  $full" }
+        if rows.len() == 1 {
+            out.push(item("${g.0} ${m.atoms[m.span(rows[0]).0].resid.trim()}$more", .Visit(rows[0])))
+        } else {
+            out.push(sub("${g.0} × ${rows.len()}$more", [item("${g.0} ${m.atoms[m.span(r).0].resid.trim()}", .Visit(r)) for r in rows]))
+        }
+    }
+    out
+}
+
 priv fn recent_menu(recents: Recents) -> Vec<Item> {
     let out: Vec<Item> = []
     for i in 0..recents.list.len() { if recents.list[i].here { out.push(item(shorten(recents.list[i].path, 60, true), .Reopen(i))) } }
@@ -107,7 +140,11 @@ pub fn main_menu(v: View, open: Vec<Plot>, shelf: Shelf, recents: Recents) -> Ve
             item("Residues: ctrl-A", .SphereResidues),
         ]),
         sub("SideChain", [item("Add: S", .AddSide), item("Remove: ctrl-S", .RemoveSide)]),
-        sub("Residue", [item("Add: R", .AddResidue), item("Remove: ctrl-R", .RemoveResidue)]),
+        sub("Residue", [
+            item("Lines: R", .AddResidue), item("Sticks", .ShowResidue(.Sticks)), item("Balls and sticks", .ShowResidue(.Balls)),
+            item("Next style: shift-R", .NextLook), item("Hide: ctrl-R", .RemoveResidue),
+        ]),
+        sub("Ligands", none_or(guest_menu(v, 0), "No ligands")),
         sub("C-alphas", range_menu("C-ALPHAS", { e => .Calphas(e) })),
         sub("Backbones", range_menu("BACKBONES", { e => .Backbones(e) })),
         sub("Zones", range_menu("ZONES", { e => .Zones(e) })),

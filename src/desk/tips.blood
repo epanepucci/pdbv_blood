@@ -62,6 +62,8 @@ priv fn what_plot(plot: pdbv.app.Plot) -> str {
 priv fn what_knob(k: pdbv.app.Knob) -> Tip {
     let (text, keys) = match k {
         .Ball => ("Radius of the spheres, as a part of the atom's own", ""),
+        .Stick => ("Thickness of the sticks of residues", ""),
+        .Joint => ("Radius of the balls between sticks, as a part of the atom's own", ""),
         .Line => ("Width of all lines", pair(.Width(-1), .Width(1))),
         .Label => ("Size of the labels in the molecule", ""),
         .Tube => ("Thickness of the ribbons and the tube", ""),
@@ -108,7 +110,7 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("ribbons", "Helices as bands, strands as arrows", .Toggle(pdbv.app.OBJ_RIBBON))
     let objects = [
         "Added C-alpha traces", "The atoms N, CA, C and O", "Every atom", "What is around the selection",
-        "Residues that were added one by one", "Side chains that were added one by one", "A line through the C-alphas",
+        "Ligands, and residues that were added", "Side chains that were added one by one", "A line through the C-alphas",
     ]
     for i in 0..7u64 { g.act("o${i + 1}", objects[i], .Toggle(i.to_u32() + 1)) }
     g.act("map", "Electron density of the crystal", .Toggle(pdbv.app.OBJ_MAP))
@@ -121,10 +123,14 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.base = panel.child("lines")
     g.act("thinner", "Thinner lines", .Width(-1))
     g.act("thicker", "Thicker lines", .Width(1))
-    g.base = panel.child("add")
-    g.act("residue", "Show the selected residue", .AddResidue)
+    g.base = panel.child("card").child("add")
     g.act("side", "Show the selected side chain", .AddSide)
     g.act("around", "Show the atoms around the selection", .SphereAtoms)
+    g.base = panel.child("card").child("look")
+    g.add("Lines", "Show the selected residue as lines", "R")
+    g.add("Sticks", "Show the selected residue as sticks", "Shift R")
+    g.add("Ball & stick", "Show the selected residue as balls and sticks", "Shift R")
+    g.act("Hide", "Hide the selected residue", .RemoveResidue)
     for d in [("level", "Contour level of 2Fo-Fc", "Ctrl + wheel"), ("difference-level", "Contour level of Fo-Fc", ""), ("radius", "How far the density reaches", ""), ("slab-box", "Thickness of the visible slab", "Shift + wheel")] {
         g.base = panel.child(d.0)
         g.add("slider", d.1, d.2)
@@ -155,6 +161,18 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
         g.add("edit", "Change the name and the note", "")
         g.add("renew", "Replace it by the view you see", "")
         g.add("remove", "Delete the bookmark", "")
+    }
+
+    g.base = main.child("strip").child("beside")
+    g.add("guests", "Find ligands, sugars and ions", "")
+    let letters = main.child("strip").child("cells").child("letters")
+    for i in s.first..s.strip_end() {
+        if letters.index(i) != id { continue }
+        let c: view Cell = s.strip[i]
+        let full = if c.first > 0 { v.model.full_name(c.first) } else { "" }
+        let text = if c.kind == .Waters { if c.first > 0 { "Show these waters one by one" } else { "Fold these waters" } }
+            else if full != "" { pdbv.app.shorten(full, 70, false) } else { "Go to ${c.text}" }
+        g.found = .Some(Tip { text: text.clone(), keys: "" })
     }
 
     for i in 0..s.docks.len() {
@@ -193,14 +211,15 @@ pub fn State.place_tip(mut s: State, place: Option<ui.Rect>) {
     s.shown = .Some(Shown { tip: p.tip.clone(), x: r.x, y: r.y, w: r.w, h: r.h })
 }
 
-/// Draws the tooltip, below buttons and beside the rows of the panels.
+/// Draws the tooltip, below buttons, beside the rows of the panels, and above the sequence.
 priv fn tooltip(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
     let .Some(p) = s.shown else { return }
     if s.menu is .Some(_) || s.modal != .None { return }
     let right = p.x > w / 2.0
+    let strip = p.y > h - STRIP
     // Beside a button of the right panels it would cover the next one.
-    let below = p.y < TOOLBAR || (right && p.w < 150.0)
-    let top = std.f32.min(if below { p.y + p.h + 8.0 } else { p.y + (p.h - 28.0) / 2.0 }, h - 34.0)
+    let below = p.y < TOOLBAR || strip || (right && p.w < 150.0)
+    let top = if strip { p.y - 52.0 } else { std.f32.min(if below { p.y + p.h + 8.0 } else { p.y + (p.h - 28.0) / 2.0 }, h - 34.0) }
     let pad = if right { ui.Insets { top, right: if below { w - p.x - p.w } else { w - p.x + 10.0 } } }
         else { ui.Insets { top, left: if below { p.x } else { std.f32.max(p.x + p.w, PANEL) + 6.0 } } }
     let place = v.style(ui.Style { overlay: true, blocks_input: false, pad })

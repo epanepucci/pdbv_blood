@@ -100,7 +100,9 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             s.recents.add(path, s.view.model.title)
             s.hover = .None
             s.menu = .None
-            s.first = 1
+            s.first = 0
+            s.opened = []
+            s.lay_strip()
             s.stale = true
             s.plots_stale = true
             s.glide = .None
@@ -319,7 +321,7 @@ pub fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsaf
             if s.stale || again || resized {
                 s.w = r.w
                 s.h = r.h
-                s.cells = ((r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) + (if s.settings || s.marks { PANEL } else { 0.0 }) - 28.0) / CELL).to_u64()
+                s.strip_w = (r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) + (if s.settings || s.marks { PANEL } else { 0.0 }) - 28.0 - BESIDE)
                 stage.draw(mut s.view, (r.w * scale).to_i32(), (r.h * scale).to_i32(), paper, rings(s))
                 show(mut s, mut sh, stage.plate, scale)
                 // Once more, to show the newest image.

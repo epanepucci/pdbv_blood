@@ -11,10 +11,6 @@ test "folders and structures" {
     assert is_model("3POZ.cif.gz") && is_model("x.cif") && !is_model("x.tar.gz")
 }
 
-test "one letter for each residue" {
-    assert letter("TRP") == "W" && letter("MSE") == "M" && letter("HOH") == "·"
-}
-
 test "bright colours get darker on a light background, in the same hue" {
     assert darker(0xff000000) == 0xff000000
     let white = darker(0xffffffff)

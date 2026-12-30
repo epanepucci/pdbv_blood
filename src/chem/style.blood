@@ -10,6 +10,9 @@ pub struct Style {
     pub balls: Balls = .Water
     /// The radius of a sphere, as a part of the atom's own.
     pub ball: f32 = 0.2
+    /// The radius of sticks in Å, and of the balls between them, as a part of the atom's own.
+    pub stick: f32 = 0.15
+    pub joint: f32 = 0.25
     /// The half thickness of ribbons and the half width of each kind, in Å.
     pub tube: f32 = 0.27
     pub helix: f32 = 1.35

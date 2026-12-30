@@ -30,6 +30,9 @@ pub enum Action {
     SphereSides
     SphereResidues
     AddResidue
+    /// Shows the residue of At.1 like this, or in the next of the three ways.
+    ShowResidue(pdbv.chem.Look)
+    NextLook
     RemoveResidue
     AddSide
     RemoveSide
@@ -37,6 +40,8 @@ pub enum Action {
     ClearNames
     EraseLabel
     Center
+    /// Selects a residue and centres on it.
+    Visit(u64)
     PromptResidue
     /// Asks for the code of an entry to fetch.
     Fetch
@@ -159,7 +164,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         'z' => .Rotate(.Z),
         'b' => if ctrl { .Bookmark } else { .Rotate(.Both) },
         'a' => if ctrl { .SphereResidues } else if shift { .SphereSides } else { .SphereAtoms },
-        'r' => if ctrl { .RemoveResidue } else { .AddResidue },
+        'r' => if ctrl { .RemoveResidue } else if shift { .NextLook } else { .AddResidue },
         's' => if ctrl { .RemoveSide } else { .AddSide },
         '-' => .Width(-1),
         '=' | '+' => .Width(1),
@@ -189,7 +194,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     .Some(a)
 }
 
-pub const HELP: [str; 52] = [
+pub const HELP: [str; 53] = [
     "       D - Distance from At.1 to At.2",
     "       T - Torsion between At.1, At.2, At.3 and At.4",
     "       V - Angle between At.1, At.2 and At.3",
@@ -205,6 +210,7 @@ pub const HELP: [str; 52] = [
     "<ctrl A> - Make Dynamic Sphere (residues)",
     "<shft A> - Make Dynamic Sphere (sidechains)",
     "       R - Add Residue to F5",
+    "<shft R> - Residue as Lines, Sticks, Balls",
     "<ctrl R> - Remove Residue from F5",
     "       S - Add SideChain to F6",
     "<ctrl S> - Remove SideChain from F6",

@@ -28,6 +28,8 @@ pub struct Show {
     pub backbones: Vec<Stretch> = []
     pub zones: Vec<Stretch> = []
     pub residues: Vec<str> = []
+    /// How each of these residues is drawn. Older bookmarks don't have this, and mean lines.
+    pub looks: Vec<str> = []
     pub sides: Vec<str> = []
     pub sphere: Option<Ball> = .None
     pub map_level: f32 = 1.5
@@ -66,6 +68,13 @@ const OBJECT_NAMES: [(u32, str); 10] = [
 ]
 const COLORING_NAMES: [(pdbv.chem.Coloring, str); 4] = [(.Fold, "structure"), (.Chain, "chain"), (.Rainbow, "rainbow"), (.Bfactor, "b-factor")]
 const CONTENTS_NAMES: [(Contents, str); 3] = [(.Atoms, "atoms"), (.Residues, "residues"), (.Sides, "side chains")]
+
+const LOOK_NAMES: [(pdbv.chem.Look, str); 3] = [(.Lines, "lines"), (.Sticks, "sticks"), (.Balls, "balls and sticks")]
+
+priv fn look_name(look: pdbv.chem.Look) -> str {
+    for l in LOOK_NAMES { if l.0 == look { return l.1.clone() } }
+    ""
+}
 
 /// The measurements on the screen, to bring back after a bookmark replaced them.
 @derive(Eq)
@@ -190,8 +199,9 @@ pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
         calphas: [n.stretch(m, r) for r in v.calphas]
         backbones: [n.stretch(m, r) for r in v.backbones]
         zones: [n.stretch(m, r) for r in v.zones]
-        residues: [n.residue(m, r) for r in v.residues]
+        residues: [n.residue(m, x.r) for x in v.residues]
         sides: [n.residue(m, r) for r in v.sides]
+        looks: [look_name(x.look) for x in v.residues]
         map_level: v.map_level, difference_level: v.difference_level, map_radius: v.map_radius
     }
     for c in COLORING_NAMES { if c.0 == v.coloring { show.coloring = c.1.clone() } }
@@ -287,7 +297,13 @@ priv fn View.use_ranges(mut v: View, n: NameTable, show: Show) {
         v.zones = zones
         v.build_zones()
     }
-    let residues = [r for s in show.residues if n.find(s) is .Some(r)]
+    let residues: Vec<pdbv.chem.Shown> = []
+    for i in 0..show.residues.len() {
+        let r = n.find(show.residues[i]) ?? continue
+        let look: pdbv.chem.Look = .Lines
+        if i < show.looks.len() { for l in LOOK_NAMES { if l.1 == show.looks[i] { look = l.0 } } }
+        residues.push(pdbv.chem.Shown { r, look })
+    }
     if residues != v.residues {
         v.residues = residues
         v.build_residues()

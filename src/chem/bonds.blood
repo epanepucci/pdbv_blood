@@ -14,26 +14,44 @@ pub struct Shape {
     /// Atoms that can be picked while the shape is visible.
     pub picks: Vec<u64>
     marks: Vec<Mark>
+    sticks: Vec<Stick>
+    joints: Vec<Joint>
     /// How many vertices of the mesh come before those of the spheres and crosses.
     bare: Option<u64>
 }
+
+/// How a residue is drawn.
+@derive(Copy, Eq)
+pub enum Look { Lines, Sticks, Balls }
+
+/// A residue that is shown, and how.
+@derive(Copy, Eq)
+pub struct Shown { pub r: u64, pub look: Look = .Lines }
+
+/// A bond as a stick, with the colours of its two halves.
+@derive(Copy)
+struct Stick { a: V3, b: V3, ca: u32, cb: u32 }
+
+/// An atom at the end of sticks: a ball, or as thick as the sticks.
+@derive(Copy)
+struct Joint { at: V3, color: u32, radius: f32, ball: bool }
 
 /// An atom that can be a sphere, with its own radius.
 @derive(Copy)
 struct Mark { at: V3, color: u32, radius: f32, water: bool, single: bool }
 
-pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [], marks: [], bare: .None } }
+pub fn Shape.new() -> Shape { Shape { mesh: pdbv.gfx.Mesh.new(), picks: [], marks: [], sticks: [], joints: [], bare: .None } }
 
 priv fn Shape.mark(mut s: Shape, a: Atom, color: u32, single: bool) {
     s.marks.push(Mark { at: a.at, color, radius: atom_radius(a.kind, a.name), water: a.restyp == RES_H2O, single })
 }
 
-/// Draws the atoms that `style` makes spheres, and crosses for the other single ones. This comes
+/// Draws the sticks, the atoms that `style` makes spheres, and crosses for the other single ones. This comes
 /// after everything else, and can be done again to change them.
 pub fn Shape.draw_balls(mut s: Shape, style: Style) {
     if s.bare is .Some(n) { s.mesh.cut(n) }
     s.bare = .Some(s.mesh.verts.len())
-    if s.marks.len() == 0 { return }
+    s.draw_sticks(style)
     let count: u64 = 0
     for m in s.marks { if is_ball(m, style.balls) { count += 1 } }
     // Many spheres are made of fewer triangles, to fit on the graphics card.
@@ -42,12 +60,56 @@ pub fn Shape.draw_balls(mut s: Shape, style: Style) {
     for i in 0..s.marks.len() {
         let m = s.marks[i]
         if is_ball(m, style.balls) {
-            // White would leave no room for light.
-            let color = if m.color == WHITE { grey(200) } else { rgb(m.color) }
+            let color = solid_rgb(m.color)
             for n in ball { s.mesh.solid(m.at.add(n.times(m.radius * style.ball)), n, color) }
         } else if m.single {
             draw_cross(mut s, m.at, m.color)
         }
+    }
+}
+
+/// The colour of a solid surface. White would leave no room for light.
+priv fn solid_rgb(color: u32) -> u32 { if color == WHITE { grey(200) } else { rgb(color) } }
+
+priv fn Shape.draw_sticks(mut s: Shape, style: Style) {
+    if s.joints.len() == 0 { return }
+    let n = s.joints.len()
+    let ball = unit_ball(if n <= 5000 { 2 } else if n <= 40000 { 1 } else { 0 })
+    let sides: u64 = if n <= 5000 { 12 } else { 8 }
+    s.mesh.pen(0, 0)
+    for i in 0..n {
+        let j = s.joints[i]
+        // A ball is never thinner than the sticks that it joins.
+        let r = if j.ball { std.f32.max(j.radius * style.joint, style.stick) } else { style.stick }
+        let color = solid_rgb(j.color)
+        for p in ball { s.mesh.solid(j.at.add(p.times(r)), p, color) }
+    }
+    for i in 0..s.sticks.len() {
+        let k = s.sticks[i]
+        let mid = k.a.mid(k.b)
+        draw_tube(mut s, k.a, if k.ca == k.cb { k.b } else { mid }, style.stick, sides, solid_rgb(k.ca))
+        if k.ca != k.cb { draw_tube(mut s, mid, k.b, style.stick, sides, solid_rgb(k.cb)) }
+    }
+}
+
+priv fn draw_tube(mut s: Shape, a: V3, b: V3, radius: f32, sides: u64, color: u32) {
+    if a.dist(b) < 0.0001 { return }
+    let along = b.sub(a).unit()
+    let across = along.cross(if along.x.abs() < 0.8 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }).unit()
+    let up = along.cross(across)
+    let last = across
+    for k in 1..sides + 1 {
+        let (y, x) = std.f32.sin_cos(2.0 * std.f32.PI * k.to_f32() / sides.to_f32())
+        let next = across.times(x).add(up.times(y))
+        let p = last.times(radius)
+        let q = next.times(radius)
+        s.mesh.solid(a.add(p), last, color)
+        s.mesh.solid(b.add(p), last, color)
+        s.mesh.solid(b.add(q), next, color)
+        s.mesh.solid(a.add(p), last, color)
+        s.mesh.solid(b.add(q), next, color)
+        s.mesh.solid(a.add(q), next, color)
+        last = next
     }
 }
 
@@ -168,19 +230,57 @@ pub fn Shape.sphere(mut s: Shape, m: Model, center: V3, radius: f32) {
     draw_atoms(mut s, m, 0, m.len() - 1, false, { i => m.atoms[i].at.dist(center) <= radius })
 }
 
-/// Whole residues, or only their side chains.
+/// Residues as lines, sticks, or balls and sticks. Those not drawn as lines are also joined to each
+/// other where they are bonded, as sugars are.
+pub fn Shape.shown(mut s: Shape, m: Model, list: [Shown]) {
+    let solid: Vec<u64> = []
+    for k in list {
+        if k.look == .Lines {
+            s.residues(m, [k.r], false)
+            continue
+        }
+        let (from, to) = m.span(k.r)
+        for i in from..to {
+            let a: view Atom = m.atoms[i]
+            s.picks.push(i)
+            s.joints.push(Joint { at: a.at, color: atom_color(a.kind), radius: atom_radius(a.kind, a.name), ball: k.look == .Balls || to - from == 1 })
+            if to - from > 1 { solid.push(i) }
+        }
+        for b in m.bonds_of(k.r, BOND) { s.stick(m, b.0, b.1) }
+    }
+    // Sorted by one coordinate, so that each atom only meets those near it.
+    solid.sort_by_key { i => (m.atoms[i].at.x * 1000.0).to_i64() }
+    for i in 0..solid.len() {
+        let a: view Atom = m.atoms[solid[i]]
+        for j in i + 1..solid.len() {
+            let b: view Atom = m.atoms[solid[j]]
+            if b.at.x - a.at.x > BOND + 0.01 { break }
+            if a.resnum != b.resnum && a.at.dist(b.at) < BOND { s.stick(m, solid[i], solid[j]) }
+        }
+    }
+}
+
+priv fn Shape.stick(mut s: Shape, m: Model, i: u64, j: u64) {
+    s.sticks.push(Stick { a: m.atoms[i].at, b: m.atoms[j].at, ca: atom_color(m.atoms[i].kind), cb: atom_color(m.atoms[j].kind) })
+}
+
+/// Whole residues, or only their side chains, as lines.
 pub fn Shape.residues(mut s: Shape, m: Model, list: [u64], side_chains: bool) {
     let window = if side_chains { WINDOW } else { RESIDUE_WINDOW }
     for r in list {
         let (from, to) = m.span(r)
         let end = std.num.min(from + window, m.len())
+        let inside = if side_chains { [] } else { m.bonds_of(r, BOND) }
+        for b in inside {
+            draw_bond(mut s, m.atoms[b.0].at, atom_color(m.atoms[b.0].kind), m.atoms[b.1].at, atom_color(m.atoms[b.1].kind))
+        }
         for i in from..to {
             let a = m.atoms[i].at
             let ka = m.atoms[i].kind
             if side_chains && is_onc(ka) { continue }
             s.picks.push(i)
             let alone = true
-            for j in i + 1..end {
+            for j in (if side_chains { i + 1 } else { to })..end {
                 let kb = m.atoms[j].kind
                 if side_chains && is_onc(kb) { continue }
                 let b = m.atoms[j].at

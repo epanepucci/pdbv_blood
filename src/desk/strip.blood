@@ -1,0 +1,216 @@
+/// The sequence at the bottom of the window: letters for chains, names for ligands, and one cell
+/// for many waters.
+namespace pdbv.desk
+
+@derive(Copy, Eq)
+pub enum CellKind { Letter, Name, Water, Waters }
+
+pub struct Cell {
+    /// The residues that it stands for. A run of waters that is open has cells of its own, and this is 0.
+    pub first: u64
+    pub last: u64
+    pub text: str
+    pub w: f32
+    pub kind: CellKind
+    /// The first residue of a run of waters.
+    pub run: u64 = 0
+}
+
+pub fn Cell.has(c: Cell, r: u64) -> bool { r > 0 && c.first <= r && r <= c.last }
+
+/// Whether it is wider than a letter.
+pub fn Cell.wide(c: Cell) -> bool { c.kind == .Name || c.kind == .Waters }
+
+/// The width of a letter.
+pub const CELL: f32 = 13.0
+/// What the sequence leaves for the button beside it.
+pub const BESIDE: f32 = 96.0
+
+/// The cells of a model. The runs of waters that start with a residue in `opened` show each one.
+pub fn lay_cells(m: pdbv.chem.Model, opened: Vec<u64>) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    let r: u64 = 1
+    let n = m.residues()
+    while r <= n {
+        let name: view str = m.atoms[m.span(r).0].resname
+        if m.sort(r) == .Water {
+            let last = r
+            while last < n && m.sort(last + 1) == .Water { last += 1 }
+            let count = last - r + 1
+            let open = opened.contains(r)
+            if count > 1 {
+                let text = "$count waters ${if open { "‹" } else { "›" }}"
+                let w = text.len().to_f32() * 7.5 + 4.0
+                out.push(Cell { first: if open { 0 } else { r }, last: if open { 0 } else { last }, text, w, kind: .Waters, run: r })
+            }
+            if open || count == 1 { for k in r..last + 1 { out.push(Cell { first: k, last: k, text: "·", w: CELL, kind: .Water }) } }
+            r = last + 1
+            continue
+        }
+        let guest = m.is_guest(r)
+        if !guest && pdbv.chem.one_letter(name) is .Some(one) {
+            out.push(Cell { first: r, last: r, text: one, w: CELL, kind: .Letter })
+        } else {
+            // Wide enough for the number above it.
+            let w = std.f32.max(name.len().to_f32() * 7.5 + 12.0, m.atoms[m.span(r).0].resid.len().to_f32() * 6.5 + 8.0)
+            out.push(Cell { first: r, last: r, text: name.to_owned(), w, kind: .Name })
+        }
+        r += 1
+    }
+    out
+}
+
+/// Makes the cells again, for a new model or when a run of waters was opened.
+pub fn State.lay_strip(mut s: State) { s.strip = lay_cells(s.view.model, s.opened) }
+
+/// The cell after the last one that is shown.
+pub fn State.strip_end(s: State) -> u64 {
+    let w: f32 = 0.0
+    let i = s.first
+    while i < s.strip.len() {
+        w += s.strip[i].w
+        if w > s.strip_w && i > s.first { break }
+        i += 1
+    }
+    i
+}
+
+/// The cell that shows a residue.
+pub fn State.cell_of(s: State, r: u64) -> Option<u64> {
+    if r == 0 { return .None }
+    for i in 0..s.strip.len() { if s.strip[i].first <= r && r <= s.strip[i].last { return .Some(i) } }
+    .None
+}
+
+/// Brings the residue of At.1 into the part of the sequence that is shown.
+pub fn State.follow(mut s: State) {
+    let i = s.cell_of(s.view.model.atoms[s.view.picks[0]].resnum) ?? return
+    if i >= s.first && i < s.strip_end() { return }
+    let w = s.strip[i].w / 2.0
+    let first = i
+    while first > 0 && w + s.strip[first - 1].w <= s.strip_w / 2.0 {
+        first -= 1
+        w += s.strip[first].w
+    }
+    s.slide_to(first.to_i64())
+}
+
+pub fn State.slide_to(mut s: State, first: i64) {
+    // As far as the last cell at the right end.
+    let last = s.strip.len()
+    let w: f32 = 0.0
+    while last > 0 && (w + s.strip[last - 1].w <= s.strip_w || last == s.strip.len()) {
+        last -= 1
+        w += s.strip[last].w
+    }
+    s.first = std.num.max(std.num.min(first, last.to_i64()), 0).to_u64()
+}
+
+/// Goes to the residue of a cell, or opens or closes a run of waters.
+pub fn State.use_cell(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if i >= s.strip.len() { return }
+    if s.strip[i].kind != .Waters {
+        s.act(.Visit(s.strip[i].first), mut cmds)
+        return
+    }
+    let run = s.strip[i].run
+    if s.opened.contains(run) { s.opened.retain { r => r != run } } else { s.opened.push(run) }
+    s.lay_strip()
+    s.slide_to(s.first.to_i64())
+}
+
+/// The cell at `x` points from the left of the sequence.
+pub fn State.cell_at(s: State, x: f32) -> Option<u64> {
+    let left: f32 = 0.0
+    for i in s.first..s.strip_end() {
+        left += s.strip[i].w
+        if x < left { return .Some(i) }
+    }
+    .None
+}
+
+/// The residue numbers above the cells that are shown: how far each is from the left, and its text.
+/// Every name has one, and letters have one every ten or so, where there is room.
+pub fn State.strip_numbers(s: State) -> Vec<(f32, str)> {
+    let out: Vec<(f32, str)> = []
+    let m: view pdbv.chem.Model = s.view.model
+    let x: f32 = 0.0
+    let at: f32 = -1000.0
+    let letter = false
+    for i in s.first..s.strip_end() {
+        let c: view Cell = s.strip[i]
+        let w = c.w
+        let named = c.kind == .Name
+        if c.first > 0 && c.kind != .Waters && (named || x - at >= 10.0 * CELL) {
+            if named && letter && x - at < 46.0 { let _ = out.pop() ?? (0.0, "") }
+            out.push((x, m.atoms[m.span(c.first).0].resid.clone()))
+            at = x
+            letter = !named
+        }
+        x += w
+    }
+    out
+}
+
+pub fn strip(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+    let m: view pdbv.chem.Model = s.view.model
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0 } })
+    let here = if s.view.picked > 0 { m.atoms[s.view.picks[0]].resnum } else { 0 }
+    let over = if s.hover is .Some(atom) { m.atoms[atom].resnum } else { 0 }
+    let guests = false
+    for c in s.strip { if c.kind == .Name && m.is_guest(c.first) { guests = true } }
+    v.row("strip", ui.Box { h: .Fixed(STRIP), style }) { mut v =>
+        v.col("cells", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }) { mut v =>
+            let faint = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font { size_pt: 10.0 } })
+            let numbers = s.strip_numbers()
+            v.row("numbers", ui.Box { h: .Fixed(14.0) }) { mut v =>
+                if numbers.len() > 0 && numbers[0].0 > 0.0 { v.spacer("before", .Fixed(numbers[0].0), .Fixed(14.0)) }
+                for i in 0..numbers.len() {
+                    let w = if i + 1 < numbers.len() { numbers[i + 1].0 - numbers[i].0 } else { 60.0 }
+                    v.row_ix(i, ui.Box { w: .Fixed(w) }) { mut v => v.text("id", numbers[i].1, faint) }
+                }
+            }
+            let font = ui.Font { size_pt: 12.0, face: ui.FACE_MONO, align: .Center }
+            let plain = v.style(ui.Style { font, color: .Some(t.text) })
+            let quiet = v.style(ui.Style { font, color: .Some(t.muted) })
+            v.row("letters", ui.Box { h: .Fixed(20.0) }) { mut v =>
+                for i in s.first..s.strip_end() {
+                    let c: view Cell = s.strip[i]
+                    let wide = c.wide()
+                    let bg: Option<ui.Color> = if c.has(here) { .Some(t.accent) }
+                        else if c.has(over) { .Some(t.text.with_alpha(0.16)) }
+                        else if c.kind == .Name { .Some(tint(m.sort(c.first)).with_alpha(0.3)) }
+                        else if wide { .Some(t.text.with_alpha(0.06)) }
+                        else { .None }
+                    // Neighbours don't touch.
+                    v.row_ix(i, ui.Box { w: .Fixed(c.w), h: .Fixed(18.0), pad: if wide { ui.Insets.xy(1.0, 0.0) } else { ui.Insets.all(0.0) } }) { mut v =>
+                        if wide { v.on_click(.StripCell(i)) }
+                        let look = v.style(ui.Style { bg, radius: 3.0 })
+                        v.row("box", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: look }) { mut v =>
+                            v.text("letter", c.text, if c.kind == .Letter || c.kind == .Name || c.has(here) { plain } else { quiet })
+                        }
+                    }
+                }
+            }
+        }
+        v.on_input { move e => match e.kind {
+            // Names and runs of waters take their clicks themselves.
+            .Down { button: .Left, .. } => if s.cell_at(e.x) is .Some(i) && !s.strip[i].wide() { .Send(.StripCell(i)) } else { .Pass },
+            .Wheel { dx, dy, .. } => .Send(.Slide(if dx + dy > 0.0 { 10 } else { -10 })),
+            _ => .Pass,
+        } }
+        v.row("beside", ui.Box { w: .Fixed(BESIDE), h: .Fixed(42.0), align: .Center, justify: .End }) { mut v =>
+            tool(mut v, "guests", "Ligands", false, guests, t, .Guests)
+        }
+    }
+}
+
+/// The colour of a name in the sequence.
+priv fn tint(sort: pdbv.chem.Sort) -> ui.Color {
+    ui.Color.from_rgb(match sort {
+        .Ligand => 0xf08c2e,
+        .Sugar => 0x3fae6a,
+        .Ion => 0xa06be0,
+        _ => 0x8a94a6,
+    }, 1.0)
+}

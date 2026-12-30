@@ -121,7 +121,7 @@ pub struct View {
     pub calphas: Vec<Range>
     pub backbones: Vec<Range>
     pub zones: Vec<Range>
-    pub residues: Vec<u64>
+    pub residues: Vec<pdbv.chem.Shown>
     pub sides: Vec<u64>
 
     pub coloring: pdbv.chem.Coloring = .Fold
@@ -256,6 +256,12 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
     v.build_calphas()
     v.build_backbones()
     v.build_zones()
+    // The trace says nothing about ligands.
+    for r in 1..v.model.residues() + 1 { if v.model.is_guest(r) { v.residues.push(pdbv.chem.Shown { r, look: .Balls }) } }
+    if v.residues.len() > 0 {
+        v.build_residues()
+        v.show(OBJ_RESIDUES)
+    }
     v.fit()
 }
 
@@ -317,8 +323,22 @@ pub fn View.build_zones(mut v: View) {
 
 pub fn View.build_residues(mut v: View) {
     let s = pdbv.chem.Shape.new()
-    s.residues(v.model, v.residues, false)
+    s.shown(v.model, v.residues)
     v.put(OBJ_RESIDUES, move s)
+}
+
+/// How a residue is shown, if it is one of those that were added.
+pub fn View.look_of(v: View, r: u64) -> Option<pdbv.chem.Look> {
+    if !v.objects[OBJ_RESIDUES.to_u64()].visible { return .None }
+    for x in v.residues { if x.r == r { return .Some(x.look) } }
+    .None
+}
+
+priv fn View.show_residue(mut v: View, r: u64, look: pdbv.chem.Look) {
+    v.residues.retain { x => x.r != r }
+    v.residues.push(pdbv.chem.Shown { r, look })
+    v.build_residues()
+    v.show(OBJ_RESIDUES)
 }
 
 pub fn View.build_sides(mut v: View) {
@@ -576,15 +596,26 @@ pub fn View.act(mut v: View, action: Action) {
         .SphereAtoms => if v.first_picks(1) { v.build_sphere() },
         .SphereSides => if v.first_picks(1) { v.build_sphere_of(true) },
         .SphereResidues => if v.first_picks(1) { v.build_sphere_of(false) },
-        .AddResidue => if v.first_picks(1) {
+        .AddResidue => if v.first_picks(1) { v.show_residue(v.model.atoms[a1].resnum, .Lines) },
+        .ShowResidue(look) => if v.first_picks(1) { v.show_residue(v.model.atoms[a1].resnum, look) },
+        .NextLook => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum
-            if !v.residues.contains(r) { v.residues.push(r) }
-            v.build_residues()
-            v.show(OBJ_RESIDUES)
+            v.show_residue(r, match v.look_of(r) {
+                .Some(.Lines) => .Sticks,
+                .Some(.Sticks) => .Balls,
+                _ => .Lines,
+            })
         },
+        .Visit(r) => {
+            let (from, to) = v.model.span(r)
+            if from < to {
+                v.pick(v.model.main_atom(r))
+                v.act(.Center)
+            }
+        }
         .RemoveResidue => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum
-            v.residues.retain { x => x != r }
+            v.residues.retain { x => x.r != r }
             v.build_residues()
             v.show(OBJ_RESIDUES)
         },

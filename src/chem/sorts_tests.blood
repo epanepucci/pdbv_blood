@@ -1,0 +1,84 @@
+namespace pdbv.chem
+
+const MIXED: str = """
+    HETNAM     SEP PHOSPHOSERINE
+    HETNAM     NAG 2-ACETAMIDO-2-DEOXY-BETA-D-
+    HETNAM   2 NAG  GLUCOPYRANOSE
+    ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00 10.00           N
+    ATOM      2  CA  GLY A   1       1.400   0.000   0.000  1.00 10.00           C
+    ATOM      3  C   GLY A   1       2.000   1.400   0.000  1.00 10.00           C
+    HETATM    4  N   SEP A   2       3.300   1.400   0.000  1.00 10.00           N
+    HETATM    5  CA  SEP A   2       4.000   2.700   0.000  1.00 10.00           C
+    ATOM      6  P    DA B   1      20.000   0.000   0.000  1.00 10.00           P
+    HETATM    7  C1  NAG A 301      40.000   0.000   0.000  1.00 10.00           C
+    HETATM    8  O4  NAG A 301      41.400   0.000   0.000  1.00 10.00           O
+    HETATM    9  C1  NAG A 302      42.800   0.000   0.000  1.00 10.00           C
+    HETATM   10  O5  NAG A 302      44.200   0.000   0.000  1.00 10.00           O
+    HETATM   11  I1  LIG A 303      60.000   0.000   0.000  1.00 10.00           I
+    HETATM   12  C1  LIG A 303      62.100   0.000   0.000  1.00 10.00           C
+    HETATM   13 ZN    ZN A 304      80.000   0.000   0.000  1.00 10.00          ZN
+    HETATM   14  O   HOH A 401      90.000   0.000   0.000  1.00 10.00           O
+    """
+
+priv fn mixed() -> Model {
+    let m = Model.new()
+    m.add_pdb(std.bytes.of_str(MIXED))
+    m
+}
+
+test "what the residues are" {
+    let m = mixed()
+    let wanted: [Sort; 8] = [.Protein, .Protein, .Nucleic, .Sugar, .Sugar, .Ligand, .Ion, .Water]
+    assert m.residues() == 8
+    for i in 0..8u64 { assert m.sort(i + 1) == wanted[i] }
+    assert !m.is_guest(2) && m.is_guest(6) && m.is_guest(7) && !m.is_guest(8)
+    assert m.full_name(4) == "2-ACETAMIDO-2-DEOXY-BETA-D-GLUCOPYRANOSE" && m.full_name(6) == ""
+    assert one_letter("DA") is .Some(a) && a == "A"
+    assert one_letter("SEP") is .None
+}
+
+test "sticks join the residues that are bonded" {
+    let m = mixed()
+    let s = Shape.new()
+    s.shown(m, [Shown { r: 4, look: .Balls }, Shown { r: 5, look: .Sticks }])
+    assert s.joints.len() == 4 && s.sticks.len() == 3 && s.picks.len() == 4
+    s.draw_balls(Style {})
+    // Balls of 128 triangles, and sticks in two halves of 24.
+    assert s.mesh.verts.len() == 3 * (4 * 128 + 6 * 24)
+    for i in 0..s.mesh.verts.len() {
+        let p = s.mesh.verts[i]
+        assert p.normal != 0 && p.y.abs() < 0.44 && p.z.abs() < 0.44
+    }
+    // The first atom is a ball and the last is as thick as a stick.
+    assert (v3(s.mesh.verts[0].x, s.mesh.verts[0].y, s.mesh.verts[0].z).dist(m.atoms[6].at) - 0.425).abs() < 0.001
+    let k = 3 * 128 * 3
+    assert (v3(s.mesh.verts[k].x, s.mesh.verts[k].y, s.mesh.verts[k].z).dist(m.atoms[9].at) - 0.15).abs() < 0.001
+    let ion = Shape.new()
+    ion.shown(m, [Shown { r: 7, look: .Sticks }])
+    assert ion.joints[0].ball && ion.sticks.len() == 0
+}
+
+const TABLE: str = """
+    data_X
+    loop_
+    _chem_comp.id
+    _chem_comp.type
+    _chem_comp.name
+    LIG non-polymer 'A TEST'
+    XSU 'D-saccharide, beta linking' "SOME SUGAR"
+    loop_
+    _chem_comp_bond.comp_id
+    _chem_comp_bond.atom_id_1
+    _chem_comp_bond.atom_id_2
+    LIG I1 C1
+    LIG C1 H1
+    """
+
+test "the bond table of the file finds long bonds" {
+    let m = mixed()
+    assert m.bonds_of(6, 2.04).len() == 0
+    m.add_cif(std.bytes.of_str(TABLE))
+    let b = m.bonds_of(6, 2.04)
+    assert b.len() == 1 && m.atoms[b[0].0].name == "I1"
+    assert m.full_name(6) == "A TEST" && (m.compounds.sugars.get("XSU") ?? false)
+}

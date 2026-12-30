@@ -2,9 +2,9 @@
 namespace pdbv.app
 
 @derive(Copy, Eq)
-pub enum Knob { Ball, Line, Label, Tube, Helix, Strand, Arrow, Steps, Fade, Shine, Around, Near }
+pub enum Knob { Ball, Stick, Joint, Line, Label, Tube, Helix, Strand, Arrow, Steps, Fade, Shine, Around, Near }
 
-pub const KNOBS: [Knob; 12] = [.Ball, .Line, .Label, .Tube, .Helix, .Strand, .Arrow, .Steps, .Fade, .Shine, .Around, .Near]
+pub const KNOBS: [Knob; 14] = [.Ball, .Stick, .Joint, .Line, .Label, .Tube, .Helix, .Strand, .Arrow, .Steps, .Fade, .Shine, .Around, .Near]
 
 /// Which atoms can be spheres.
 pub const BALLS: [(pdbv.chem.Balls, str); 4] = [(.Crosses, "None"), (.Water, "Water"), (.Single, "Single"), (.All, "All")]
@@ -12,6 +12,8 @@ pub const BALLS: [(pdbv.chem.Balls, str); 4] = [(.Crosses, "None"), (.Water, "Wa
 pub fn Knob.name(k: Knob) -> str {
     match k {
         .Ball => "Sphere size",
+        .Stick => "Stick thickness",
+        .Joint => "Ball size",
         .Line => "Line width",
         .Label => "Label size",
         .Tube => "Thickness",
@@ -30,6 +32,8 @@ pub fn Knob.name(k: Knob) -> str {
 pub fn Knob.range(k: Knob) -> (f32, f32, f32) {
     match k {
         .Ball => (0.05, 1.0, 0.05),
+        .Stick => (0.05, 0.5, 0.05),
+        .Joint => (0.1, 1.0, 0.05),
         .Line => (1.0, 10.0, 1.0),
         .Label => (8.0, 28.0, 1.0),
         .Tube => (0.1, 0.8, 0.05),
@@ -47,6 +51,8 @@ pub fn Knob.start(k: Knob) -> f32 {
     let s = pdbv.chem.Style {}
     match k {
         .Ball => s.ball,
+        .Stick => s.stick,
+        .Joint => s.joint,
         .Line => 2.0,
         .Label => s.label,
         .Tube => s.tube,
@@ -65,6 +71,8 @@ pub fn Knob.start(k: Knob) -> f32 {
 pub fn View.knob(v: View, k: Knob) -> f32 {
     match k {
         .Ball => v.style.ball,
+        .Stick => v.style.stick,
+        .Joint => v.style.joint,
         .Line => v.width.to_f32(),
         .Label => v.style.label,
         .Tube => v.style.tube,
@@ -82,10 +90,10 @@ pub fn View.knob(v: View, k: Knob) -> f32 {
 pub fn View.knob_text(v: View, k: Knob) -> str {
     let x = v.knob(k)
     match k {
-        .Ball => "${pdbv.plots.fixed(x * 100.0, 0, 0)}% of the atom",
+        .Ball | .Joint => "${pdbv.plots.fixed(x * 100.0, 0, 0)}% of the atom",
         .Fade | .Shine => "${pdbv.plots.fixed(x * 100.0, 0, 0)}%",
-        // The ribbon is twice these across.
-        .Tube | .Helix | .Strand | .Arrow => "${pdbv.plots.fixed(2.0 * x, 0, 1)} Å",
+        // Sticks and ribbons are twice these across.
+        .Stick | .Tube | .Helix | .Strand | .Arrow => "${pdbv.plots.fixed(2.0 * x, 0, 1)} Å",
         .Around => "${pdbv.plots.fixed(x, 0, 0)} Å",
         .Near => "${pdbv.plots.fixed(x, 0, 1)} Å",
         .Line | .Label | .Steps => pdbv.plots.fixed(x, 0, 0),
@@ -100,6 +108,14 @@ pub fn View.set_knob(mut v: View, k: Knob, value: f32) {
     match k {
         .Ball => {
             v.style.ball = x
+            v.undress()
+        }
+        .Stick => {
+            v.style.stick = x
+            v.undress()
+        }
+        .Joint => {
+            v.style.joint = x
             v.undress()
         }
         .Line => v.width = x.round().to_u32(),

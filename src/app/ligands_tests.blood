@@ -1,0 +1,63 @@
+namespace pdbv.app
+
+const GUESTS: str = """
+    HETNAM     SO4 SULFATE ION
+    ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00 10.00           N
+    ATOM      2  CA  GLY A   1       1.400   0.000   0.000  1.00 10.00           C
+    HETATM    3  S   SO4 A 201      20.000   0.000   0.000  1.00 10.00           S
+    HETATM    4  O1  SO4 A 201      21.400   0.000   0.000  1.00 10.00           O
+    HETATM    5 ZN    ZN A 202      30.000   0.000   0.000  1.00 10.00          ZN
+    HETATM    6  S   SO4 A 203      40.000   0.000   0.000  1.00 10.00           S
+    HETATM    7  O1  SO4 A 203      41.400   0.000   0.000  1.00 10.00           O
+    HETATM    8  O   HOH A 301      50.000   0.000   0.000  1.00 10.00           O
+    """
+
+pub fn with_guests() -> View {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(GUESTS))
+    let v = View.new(move m, "g.pdb")
+    v.start(true, true, true)
+    v
+}
+
+test "ligands and ions are balls and sticks from the start" {
+    let v = with_guests()
+    assert v.objects[OBJ_RESIDUES.to_u64()].visible && v.residues.len() == 3
+    assert v.look_of(2) is .Some(.Balls) && v.look_of(1) is .None && v.look_of(5) is .None
+}
+
+test "a residue goes through the styles" {
+    let v = with_guests()
+    v.pick(0)
+    for look in [pdbv.chem.Look.Lines, .Sticks, .Balls, .Lines] {
+        v.act(.NextLook)
+        assert v.look_of(1) is .Some(x) && x == look
+    }
+    v.act(.ShowResidue(.Balls))
+    assert v.look_of(1) is .Some(.Balls) && v.residues.len() == 4
+    v.act(.RemoveResidue)
+    assert v.look_of(1) is .None && v.residues.len() == 3
+    assert key_action('r', false, true) is .Some(.NextLook)
+}
+
+test "the ligands are listed by name" {
+    let v = with_guests()
+    let menu = guest_menu(v, 16)
+    assert menu.len() == 2 && menu[0].label == "SO4 × 2  SULFATE ION" && menu[1].label == "ZN 202A"
+    assert menu[0].sub.len() == 2 && menu[0].sub[1].label == "SO4 203A" && menu[0].sub[1].action is .Some(.Visit(4))
+    v.act(.Visit(4))
+    assert v.picked == 1 && v.model.atoms[v.picks[0]].resid == "203A"
+}
+
+test "bookmarks remember the styles, and older ones mean lines" {
+    let v = with_guests()
+    v.pick(2)
+    v.act(.ShowResidue(.Sticks))
+    let b = std.json.decode<Bookmark>(std.json.encode_pretty(v.bookmark("a", "", false)))?
+    let w = with_guests()
+    let _ = w.go_to(b)
+    assert w.residues == v.residues && w.look_of(2) is .Some(.Sticks) && w.look_of(3) is .Some(.Balls)
+    b.show.looks = []
+    let _ = w.go_to(b)
+    assert w.residues.len() == 3 && w.look_of(3) is .Some(.Lines)
+}
