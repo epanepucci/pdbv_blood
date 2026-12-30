@@ -6,7 +6,7 @@ A viewer for protein structures in PDB and mmCIF files.
 
 Author: Ezequiel Panepucci, [MAX IV Laboratory](https://www.maxiv.lu.se/), Lund University, Sweden
 
-pdbv is written in [Blood](https://github.com/anomalyco/blood) and has no C code of its own: it calls X11, OpenGL 3.3 (GLX), FreeType, fontconfig and libcurl directly. It is free software under the [GPL 3.0](#license).
+pdbv is written in [Blood](https://github.com/anomalyco/blood) and has no C code of its own: it calls OpenGL 3.3, libcurl and the libraries of each system directly: X11, FreeType and fontconfig on Linux, Core Text on macOS. It is free software under the [GPL 3.0](#license).
 
 ## History
 
@@ -25,10 +25,18 @@ The Blood version was developed by [Claude](https://claude.com/claude-code), Ant
 
 Collaboration is welcome, whether on the code, on using pdbv in teaching or research, or on new ideas. The author can be contacted through [GitHub](https://github.com/epanepucci) or by opening an issue in this repository. Bug reports are welcome too: please name the PDB entry, and say what was done and what was seen.
 
+## Install
+
+[Releases](https://github.com/epanepucci/pdbv_blood/releases) have a package for each system. Between releases, each run of [Build](https://github.com/epanepucci/pdbv_blood/actions/workflows/build.yml) keeps what it built for a while; downloading that takes a GitHub account.
+
+- **Linux** (64-bit Intel or AMD, with glibc 2.35 or later, such as Ubuntu 22.04): unpack `pdbv-…-linux-x86_64.tar.gz` and run `./install.sh` in its folder, or just `./pdbv`. It needs a Vulkan driver, OpenGL, and X11 or Xwayland, and these libraries, which desktops usually have: libX11, libxcb, libwayland-client, libxkbcommon, FreeType, HarfBuzz, fontconfig and libcurl.
+- **macOS** (15 or later, Apple Silicon): unpack `pdbv-…-macos-arm64.zip` and move `pdbv.app` to Applications. It isn't signed with an Apple developer account, so macOS refuses to open it the first time; "Open Anyway" in System Settings, Privacy & Security allows it. From a terminal, the program is `pdbv.app/Contents/MacOS/pdbv`. The macOS version is new and has mostly been tried by automatic tests, so reports are very welcome.
+
+Reading PDF files needs `pdftotext`: from the package `poppler-utils` on Linux, or with `brew install poppler` on macOS.
+
 ## Build and run
 
-You need Blood 0.0.26, Clang, and the development packages of libX11, libGL, FreeType,
-fontconfig and libcurl. It runs on 64-bit Linux, under X11 or Xwayland.
+On Linux, building takes Blood 0.0.26, Clang 23.1.8 or later, [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib`, and the development packages of libX11, libGL, FreeType, fontconfig, HarfBuzz, Wayland, xkbcommon, XCB and libcurl. `ci/setup-linux.sh` installs all of them on a throwaway Ubuntu machine. On macOS it takes Blood and Xcode or its command line tools, 16.3 or later.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
@@ -38,7 +46,7 @@ build/pdbv protein.pdb
 build/pdbv --fetch 3POZ
 ```
 
-`build/pdbv --help` lists the options. Press Ctrl K or F10 in the window for the commands and keys.
+`build/pdbv --help` lists the options. Press Ctrl K or F10 in the window for the commands and keys. On macOS, the command key takes the place of Ctrl.
 
 | Mouse | |
 | --- | --- |
@@ -55,8 +63,9 @@ build/pdbv --fetch 3POZ
 
 To install pdbv for yourself, build it and run `./install.sh`. It copies `build/pdbv` to `~/.local/bin`, so that `pdbv` works in any folder if that is in your `PATH`, and it writes an icon and an entry for the applications of the desktop in `~/.local/share`. Wayland desktops take the icon of a window from there. Run it again after each build to install the new version. `./install.sh --remove` deletes all three.
 
-Blood warns that Clang 23.1.6 can miscompile loops. Use Clang 23.1.8 or later, or name another
-one with `BLOOD_CC`.
+Blood warns that Clang 23.1.6 can miscompile loops. `BLOOD_CC` names another Clang.
+
+GitHub Actions checks, tests and builds each push on both systems, and draws a structure to a picture. Pushing a tag such as `v2.0.0`, with the same version in `package.blood`, makes a release.
 
 ## Files and the Protein Data Bank
 
@@ -201,7 +210,7 @@ The interface is made with Blood's `ui` package. `--light` starts it in light co
 - A right click on an atom opens a menu for it. The mouse and the keys otherwise work as above, except that Escape only closes things and Ctrl Q quits.
 - "Save image" writes `pdbv_N.png`, twice as fine as the screen.
 
-The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xwayland. The interface needs [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) v29 with its headers in `/usr/local/include` and its library in `/usr/local/lib` when building. Without them the build works, but its window can't open.
+On Linux, the molecule is drawn with OpenGL through X, so a Wayland desktop needs Xwayland. Without wgpu-native the build works, but its window can't open. None of this applies to macOS.
 
 ## Files it writes
 
