@@ -393,15 +393,21 @@ priv fn inset(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
     let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: PANEL + 14.0, top: TOOLBAR + 14.0 } })
     v.col("inset", ui.Box { h: .Fill, style: place }) { mut v =>
         let card = v.style(ui.Style {
-            overlay: true, bg: .Some(t.surface.with_alpha(0.98)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets { left: 14.0, top: 8.0, right: 8.0, bottom: 6.0 }
+            overlay: true, bg: .Some(t.surface.with_alpha(0.98)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets { left: 14.0, top: 6.0, right: 8.0, bottom: 12.0 }
             shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.3
         })
         v.col("card", ui.Box { w: .Fixed(wide + 32.0), h: .Hug, gap: 4.0, style: card }) { mut v =>
-            v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
-                v.text("name", pdbv.app.shorten(b.name, (wide / 9.0).to_u64(), false), ink(mut v, t, 14.0, true))
+            // The buttons are at the top left, where they stay when the next note has another size.
+            v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, gap: 2.0 }) { mut v =>
+                tool(mut v, "previous", "‹", false, true, t, .Do(.StepMark(-1)))
+                tool(mut v, "next", "›", false, true, t, .Do(.StepMark(1)))
+                v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+                v.text("count", "${at + 1} of ${s.shelf.marks.len()}", small(mut v, t.muted))
                 v.space()
+                tool(mut v, "edit", "Edit", false, true, t, .EditMark(id))
                 tool(mut v, "close", "×", false, true, t, .CloseNote)
             }
+            v.row("title", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => v.text("name", pdbv.app.shorten(b.name, (wide / 8.0).to_u64(), false), ink(mut v, t, 14.0, true)) }
             if lines.len() > 0 {
                 // Each note starts at its top.
                 v.scroll("note$id", ui.Box { h: .Fixed(tall) }) { mut v =>
@@ -409,13 +415,7 @@ priv fn inset(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
                     for i in 0..lines.len() { v.row_ix(i, ui.Box { h: .Fixed(NOTE_LINE) }) { mut v => v.text("line", lines[i], look) } }
                 }
             }
-            v.row("foot", ui.Box { h: .Fixed(30.0), align: .Center, gap: 2.0 }) { mut v =>
-                v.text("count", "${at + 1} of ${s.shelf.marks.len()}${if lines.len().to_f32() * NOTE_LINE > tall { ".  Scroll for more" } else { "" }}", small(mut v, t.muted))
-                v.space()
-                tool(mut v, "previous", "‹", false, true, t, .Do(.StepMark(-1)))
-                tool(mut v, "next", "›", false, true, t, .Do(.StepMark(1)))
-                tool(mut v, "edit", "Edit", false, true, t, .EditMark(id))
-            }
+            if lines.len().to_f32() * NOTE_LINE > tall { v.text("more", "Scroll for more", small(mut v, t.muted)) }
         }
     }
 }

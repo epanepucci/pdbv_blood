@@ -184,11 +184,10 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("previous", "Go to the bookmark before", .StepMark(-1))
     g.act("next", "Go to the next bookmark", .StepMark(1))
     g.add("send", "Save them in a file that someone else can open", "")
-    g.base = ui.key("window").child("inset").child("card").child("foot")
+    g.base = ui.key("window").child("inset").child("card").child("head")
     g.act("previous", "Go to the bookmark before", .StepMark(-1))
     g.act("next", "Go to the next bookmark", .StepMark(1))
     g.add("edit", "Change the name and the note", "")
-    g.base = ui.key("window").child("inset").child("card").child("head")
     g.add("close", "Close the note", "Escape")
     g.base = marks.child("removed")
     g.add("back", "Bring the bookmark back", "")
@@ -260,7 +259,8 @@ priv fn tooltip(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
     let right = p.x > w / 2.0
     let strip = p.y > h - STRIP
     // Beside a button of the right panels it would cover the next one.
-    let below = p.y < TOOLBAR || strip || (right && p.w < 150.0)
+    // The same goes for the note, which is all there is over the molecule.
+    let below = p.y < TOOLBAR || strip || (!right && p.x >= PANEL) || (right && p.w < 150.0)
     let top = if strip { p.y - 52.0 } else { std.f32.min(if below { p.y + p.h + 8.0 } else { p.y + (p.h - 28.0) / 2.0 }, h - 34.0) }
     let pad = if right { ui.Insets { top, right: if below { w - p.x - p.w } else { w - p.x + 10.0 } } }
         else { ui.Insets { top, left: if below { p.x } else { std.f32.max(p.x + p.w, PANEL) + 6.0 } } }
