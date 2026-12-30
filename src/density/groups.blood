@@ -105,7 +105,7 @@ pub const GROUPS: [(str, str); 92] = [
 priv fn identity() -> Op { Op { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] } }
 
 /// First `b`, then `a`.
-priv fn Op.after(a: Op, b: Op) -> Op {
+fn Op.after(a: Op, b: Op) -> Op {
     let out = identity()
     for i in 0..3 {
         let t = a.t[i]

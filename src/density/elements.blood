@@ -11,6 +11,10 @@ pub struct Element {
     /// The direction in steps along the edges of the cell, and a point on it.
     dir: [i32; 3]
     at: [i32; 3]
+    /// The operation that turns once around it. Its shift is not cut to one cell.
+    op: Op
+    /// After how many 24ths of the direction the crystal repeats.
+    step: i32
 }
 
 /// Positions count in these parts of an edge. An operation has 24ths, which an axis of order 6 divides
@@ -102,6 +106,79 @@ priv fn Element.point(e: Element, k: f64) -> [f64; 3] {
     out
 }
 
+priv fn shifted(o: Op, x: i32, y: i32, z: i32) -> Op { Op { r: o.r, t: [o.t[0] + 24 * x, o.t[1] + 24 * y, o.t[2] + 24 * z] } }
+
+/// How many molecules there are around it, besides the first.
+pub fn Element.mates(e: Element) -> i32 { if e.order == 1 { 1 } else { e.order - 1 } }
+
+/// The operation that turns `k` times. A screw axis goes up and down without end, so each molecule is the
+/// one that is nearest along the axis. `base` is the origin of the cell that the element is in.
+pub fn Element.operation(e: Element, k: i32, base: [i32; 3]) -> Op {
+    let out = identity()
+    for _ in 0..k {
+        let t = turned(e.op.r, out.t)
+        out = Op { r: e.op.after(out).r, t: plus(t, e.op.t) }
+    }
+    if e.order > 1 {
+        // How often the crystal repeats before this one, rounded, and a half down.
+        let whole = (2 * k * e.screw + e.order - 1) / (2 * e.order)
+        for i in 0..3 { out.t[i] -= whole * e.step * e.dir[i] }
+    }
+    let moved = turned(out.r, base)
+    for i in 0..3 { out.t[i] += 24 * (base[i] - moved[i]) }
+    out
+}
+
+/// The operation as crystallographers write it, such as `-x+1/2, y, -z+1`.
+pub fn Op.text(o: Op) -> str {
+    let out = ""
+    for i in 0..3u64 {
+        if i > 0 { out.push(", ") }
+        let row = ""
+        for j in 0..3u64 {
+            let n = o.r[3 * i + j]
+            if n != 0 { row.push("${if n < 0 { "-" } else if row != "" { "+" } else { "" }}${["x", "y", "z"][j]}") }
+        }
+        let t = o.t[i]
+        if t != 0 {
+            let d = divisor(t, 24)
+            let over = if 24 / d == 1 { "" } else { "/${24 / d}" }
+            row.push("${if t < 0 { "-" } else { "+" }}${t.abs() / d}$over")
+        }
+        out.push(row)
+    }
+    out
+}
+
+/// Whether the operation is one of these, or one of them with whole cells between.
+pub fn Op.among(o: Op, ops: [Op]) -> bool {
+    let near = Op { r: o.r, t: [((o.t[0] % 24) + 24) % 24, ((o.t[1] % 24) + 24) % 24, ((o.t[2] % 24) + 24) % 24] }
+    for x in ops { if x == near { return true } }
+    false
+}
+
+/// Where an operation puts a position in Å.
+priv fn Axes.put(x: Axes, o: Op, p: pdbv.chem.V3) -> pdbv.chem.V3 {
+    let f = x.to_frac(p)
+    let g: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { g[i] = o.t[i].to_f64() / 24.0 + o.r[3 * i].to_f64() * f[0] + o.r[3 * i + 1].to_f64() * f[1] + o.r[3 * i + 2].to_f64() * f[2] }
+    x.to_place(g)
+}
+
+/// The operation for positions in Å.
+pub fn Axes.matrix(x: Axes, o: Op) -> pdbv.gfx.Mat {
+    let zero = x.put(o, pdbv.chem.v3(0.0, 0.0, 0.0))
+    let out = pdbv.gfx.Mat.translation(zero.x, zero.y, zero.z)
+    let ends = [pdbv.chem.v3(100.0, 0.0, 0.0), pdbv.chem.v3(0.0, 100.0, 0.0), pdbv.chem.v3(0.0, 0.0, 100.0)]
+    for i in 0..3u64 {
+        let c = x.put(o, ends[i]).sub(zero).times(0.01)
+        out.m[4 * i] = c.x
+        out.m[4 * i + 1] = c.y
+        out.m[4 * i + 2] = c.z
+    }
+    out
+}
+
 /// The place of a centre of symmetry, as fractions.
 pub fn Element.place(e: Element) -> [f64; 3] { e.point(0.0) }
 
@@ -129,7 +206,7 @@ pub fn elements(ops: [Op]) -> Vec<Element> {
             let t: [i32; 3] = [(o.t[0] + 24 * x) * (PARTS / 24), (o.t[1] + 24 * y) * (PARTS / 24), (o.t[2] + 24 * z) * (PARTS / 24)]
             if !turns {
                 let at: [i32; 3] = [t[0] / 2, t[1] / 2, t[2] / 2]
-                if at[0] >= 0 && at[0] <= PARTS && at[1] >= 0 && at[1] <= PARTS && at[2] >= 0 && at[2] <= PARTS { out.push(Element { order, screw: 0, dir: u, at }) }
+                if at[0] >= 0 && at[0] <= PARTS && at[1] >= 0 && at[1] <= PARTS && at[2] >= 0 && at[2] <= PARTS { out.push(Element { order, screw: 0, dir: u, at, op: shifted(o, x, y, z), step }) }
                 continue
             }
             // What is left of the shift after a whole turn is along the axis.
@@ -152,7 +229,7 @@ pub fn elements(ops: [Op]) -> Vec<Element> {
                 sum = plus(sum, p)
                 p = plus(turned(o.r, p), b)
             }
-            let e = Element { order, screw: along / whole, dir: u, at: [sum[0] / order, sum[1] / order, sum[2] / order] }
+            let e = Element { order, screw: along / whole, dir: u, at: [sum[0] / order, sum[1] / order, sum[2] / order], op: shifted(o, x, y, z), step }
             if e.ends() is .None { continue }
             let known = false
             for i in 0..out.len() {

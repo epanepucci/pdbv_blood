@@ -212,6 +212,15 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             heading(mut v, "crystal", if v0.model.group == "" { "  CRYSTAL" } else { "  CRYSTAL  ${v0.model.group}" }, t)
             toggle(mut v, "cell", "Unit cell", v0.objects[pdbv.app.OBJ_CELL.to_u64()].visible, t, .Do(.Toggle(pdbv.app.OBJ_CELL)))
             toggle(mut v, "symmetry", "Symmetry elements", v0.objects[pdbv.app.OBJ_SYMMETRY.to_u64()].visible, t, .Do(.Toggle(pdbv.app.OBJ_SYMMETRY)))
+            if v0.mates.len() > 0 {
+                v.row("mates", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                    v.text("text", if v0.mates.len() == 1 { "1 symmetry copy" } else { "${v0.mates.len()} symmetry copies" }, dim)
+                    v.space()
+                    tool(mut v, "remove", "Remove", false, true, t, .Do(.ClearMates))
+                }
+            } else if v0.objects[pdbv.app.OBJ_SYMMETRY.to_u64()].visible {
+                v.row("hint", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => v.text("text", "Click one to copy the molecule.", dim) }
+            }
         }
         v.spacer("s1", .Fill, .Fixed(8.0))
         heading(mut v, "view", "  VIEW", t)
@@ -566,13 +575,14 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
             let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: (w - g.0) * 0.5, top: (h - g.1) * 0.5 } })
             v.row("guide", ui.Box { h: .Fill, style: place }) { mut v => v.rect("line", ui.Box { w: .Fixed(g.0), h: .Fixed(g.1), style: line }) }
         }
-        if s.hover is .Some(atom) {
+        let under = if s.hover is .Some(atom) { describe(s.view, atom) } else if s.axis is .Some(i) { "${s.view.element_name(i)}: click to copy" } else { "" }
+        if under != "" {
             // Left of the pointer when there is no room on the right.
             let left = if s.x > w - 160.0 { s.x - 150.0 } else { s.x + 16.0 }
             let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top: std.f32.min(s.y + 14.0, h - 34.0) } })
             v.row("tip", ui.Box { h: .Fill, style: place }) { mut v =>
                 let tip = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(t.surface), radius: 6.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 5.0), font: ui.Font { size_pt: 12.0 } })
-                v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", describe(s.view, atom), small(mut v, t.text)) }
+                v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", under, small(mut v, t.text)) }
             }
         }
         if s.toast != "" && s.modal != .Summary && s.modal != .Papers {

@@ -19,9 +19,22 @@ pub struct Lattice {
     /// The names of the axes, and the symbols of the symmetry elements.
     names: Vec<Label>
     symbols: Vec<Label>
-    /// The number of symmetry elements.
-    count: u64
+    /// The symmetry elements, and where each starts and ends. Those of a centre are the same.
+    list: Vec<pdbv.density.Element>
+    lines: Vec<(pdbv.chem.V3, pdbv.chem.V3)>
+    /// The origin of the cell, in whole cells from that of the crystal.
+    base: [i32; 3]
+    axes: pdbv.density.Axes
 }
+
+/// A copy of the molecule that symmetry makes: the operation, also as a matrix.
+@derive(Copy)
+pub struct Mate { pub op: pdbv.density.Op, pub matrix: pdbv.gfx.Mat }
+
+/// The colours that are mixed into the copies, in turn.
+const TINTS: [u32; 6] = [0xffb060, 0x60c0ff, 0x80e080, 0xc080ff, 0xe0e060, 0x8080ff]
+
+pub fn tint_of(i: u64) -> u32 { TINTS[i % 6] }
 
 /// Whether the structure is of a crystal in X-rays, with a cell that makes sense.
 pub fn View.has_cell(v: View) -> bool { v.model.len() > 0 && v.model.xray() && v.model.cell is .Some(_) }
@@ -37,7 +50,7 @@ pub fn View.build_cell(mut v: View) {
     let f = axes.to_frac(v.model.center())
     let base: [f64; 3] = [f[0].floor(), f[1].floor(), f[2].floor()]
 
-    let l = Lattice { middle: spot(axes, base, [0.5, 0.5, 0.5]), corners: [], names: [], symbols: [], count: 0 }
+    let l = Lattice { middle: spot(axes, base, [0.5, 0.5, 0.5]), corners: [], names: [], symbols: [], list: [], lines: [], base: [f[0].floor().to_i32(), f[1].floor().to_i32(), f[2].floor().to_i32()], axes }
     let box = pdbv.chem.Shape.new()
     for i in 0..8u64 { l.corners.push(spot(axes, base, [(i & 1).to_f64(), ((i >> 1) & 1).to_f64(), ((i >> 2) & 1).to_f64()])) }
     box.mesh.pen(0, 0)
@@ -57,12 +70,13 @@ pub fn View.build_cell(mut v: View) {
     let size = std.f32.clamp((u.a + u.b + u.c) / 3.0 * 0.016, 0.8, 2.6)
     let s = pdbv.chem.Shape.new()
     let list = pdbv.density.elements(pdbv.density.operations(v.model.group, u))
-    l.count = list.len()
     for e in list {
         let color: u32 = EDGE_COLOR
         for c in ELEMENT_COLORS { if c.0 == e.order { color = c.1 } }
         if e.order == 1 {
             let at = spot(axes, base, e.place())
+            l.list.push(e)
+            l.lines.push((at, at))
             s.mesh.pen(0, 0)
             for d in [pdbv.chem.v3(size, 0.0, 0.0), pdbv.chem.v3(0.0, size, 0.0), pdbv.chem.v3(0.0, 0.0, size)] { s.mesh.line(at.sub(d), at.add(d), color) }
             continue
@@ -70,6 +84,8 @@ pub fn View.build_cell(mut v: View) {
         let (from, to) = e.ends() ?? continue
         let a = spot(axes, base, from)
         let b = spot(axes, base, to)
+        l.list.push(e)
+        l.lines.push((a, b))
         // Screw axes are dashed.
         s.mesh.pen(0, if e.screw > 0 { 1 } else { 0 })
         s.mesh.line(a, b, color)
@@ -118,7 +134,7 @@ fn View.toggle_cell(mut v: View, object: u32) {
         return
     }
     v.build_cell()
-    if object == OBJ_SYMMETRY && (if v.lattice is .Some(l) { l.count } else { 0 }) == 0 {
+    if object == OBJ_SYMMETRY && (if v.lattice is .Some(l) { l.list.len() } else { 0 }) == 0 {
         v.message = v.no_symmetry()
         v.bell = true
         return
@@ -144,7 +160,148 @@ fn View.frame(v: View) -> (pdbv.chem.V3, f32) {
     if v.shows_cell() && v.lattice is .Some(l) {
         let r = v.model.radius(l.middle)
         for c in l.corners { r = std.f32.max(r, c.dist(l.middle)) }
-        return (l.middle, r)
+        return (l.middle, v.reach(l.middle, r))
     }
-    (v.home, v.model.radius(v.home))
+    if v.mates.len() == 0 { return (v.home, v.model.radius(v.home)) }
+    let sum = v.home
+    for m in v.mates { sum = sum.add(m.matrix.apply(v.home)) }
+    let middle = sum.times(1.0 / (v.mates.len() + 1).to_f32())
+    (middle, v.reach(middle, v.home.dist(middle) + v.model.radius(v.home)))
 }
+
+/// How far the copies reach from a point, or `least` if that is more.
+priv fn View.reach(v: View, from: pdbv.chem.V3, least: f32) -> f32 {
+    if v.mates.len() == 0 { return least }
+    let own = v.model.radius(v.home)
+    let r = least
+    for m in v.mates { r = std.f32.max(r, m.matrix.apply(v.home).dist(from) + own) }
+    r
+}
+
+/// The symmetry element at a window position, within 6 pixels. Of several, the nearest to the viewer.
+pub fn View.element_at(v: View, x: f32, y: f32, area: pdbv.gfx.Rect) -> Option<u64> {
+    if !v.objects[OBJ_SYMMETRY.to_u64()].visible { return .None }
+    let eye: f32 = if !v.stereo { 0.0 } else if x < area.x.to_f32() + area.w.to_f32() / 2.0 { -1.0 } else { 1.0 }
+    let matrix = v.matrix(eye)
+    let best: Option<u64> = .None
+    let nearest: f32 = 2.0
+    if v.lattice is .Some(l) {
+        for i in 0..l.lines.len() {
+            let from = matrix.apply(l.lines[i].0)
+            let to = matrix.apply(l.lines[i].1)
+            let a = area.to_pixels(from)
+            let b = area.to_pixels(to)
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let long = dx * dx + dy * dy
+            // Seen from its end, an axis is a point.
+            let t = if long < 1.0 { if from.z < to.z { 0.0f32 } else { 1.0 } } else { std.f32.clamp(((x - a.x) * dx + (y - a.y) * dy) / long, 0.0, 1.0) }
+            let z = from.z + (to.z - from.z) * t
+            if z < -1.0 || z > 1.0 || std.f32.hypot(a.x + dx * t - x, a.y + dy * t - y) > 6.0 { continue }
+            if z < nearest {
+                nearest = z
+                best = .Some(i)
+            }
+        }
+    }
+    best
+}
+
+/// The line of a symmetry element, to mark it.
+pub fn View.element_line(v: View, i: u64) -> Option<(pdbv.chem.V3, pdbv.chem.V3)> {
+    if v.lattice is .Some(l) && i < l.lines.len() { .Some(l.lines[i]) } else { .None }
+}
+
+/// What a symmetry element is called.
+pub fn View.element_name(v: View, i: u64) -> str {
+    if v.lattice is .Some(l) && i < l.list.len() {
+        let e = l.list[i]
+        if e.order == 1 { "Center of symmetry" } else { "${e.symbol()} ${if e.screw > 0 { "screw axis" } else { "axis" }}" }
+    } else { "" }
+}
+
+/// Which part of the atoms of a copy is in the view, from 0 to 1.
+priv fn View.seen(v: View, there: pdbv.gfx.Mat) -> f32 {
+    let m = v.matrix(0.0).mul(there)
+    let n: f32 = 0.0
+    for a in v.model.atoms {
+        let p = m.apply(a.at)
+        if p.x.abs() < 0.97 && p.y.abs() < 0.97 && p.z.abs() < 1.0 { n += 1.0 }
+    }
+    n / std.f32.max(v.model.len().to_f32(), 1.0)
+}
+
+priv fn View.has_mate(v: View, op: pdbv.density.Op) -> bool { v.mates.any({ m => m.op == op }) }
+
+/// Adds the next copy of the molecule around a symmetry element. When all are there, takes them away.
+fn View.copy_around(mut v: View, i: u64) {
+    let name = v.element_name(i)
+    let all: Vec<Mate> = []
+    if v.lattice is .Some(l) && i < l.list.len() {
+        for k in 1..l.list[i].mates() + 1 {
+            let op = l.list[i].operation(k, l.base)
+            all.push(Mate { op, matrix: l.axes.matrix(op) })
+        }
+    }
+    if all.len() == 0 { return }
+    for k in 0..all.len() {
+        if v.has_mate(all[k].op) { continue }
+        v.mates.push(all[k])
+        v.undo.push(UNDO_MATE)
+        let hidden = false
+        for m in all { if v.seen(m.matrix) < 0.25 { hidden = true } }
+        if hidden {
+            // With room for those that are still to come, so that the axis stays in place for the next click.
+            let now = v.mates.len()
+            for m in all { if !v.has_mate(m.op) { v.mates.push(m) } }
+            v.act(.ResetCenter)
+            v.mates.truncate(now)
+        }
+        v.message = "$name: molecule ${k + 2} of ${all.len() + 1}, at ${all[k].op.text()}"
+        return
+    }
+    v.mates.retain { m => !all.any({ a => a.op == m.op }) }
+    // They can't be undone any more.
+    for _ in 0..all.len() {
+        let k = v.undo.len()
+        while k > 0 && v.undo[k - 1] != UNDO_MATE { k -= 1 }
+        if k > 0 { let _ = try v.undo.remove(k - 1) }
+    }
+    v.message = "$name: ${if all.len() == 1 { "copy" } else { "copies" }} removed"
+}
+
+/// The operations of the copies, as a bookmark keeps them: three rows of the rotation, then the shift in 24ths.
+fn View.mate_numbers(v: View) -> Vec<Vec<i32>> {
+    let out: Vec<Vec<i32>> = []
+    for m in v.mates {
+        let row: Vec<i32> = []
+        for x in m.op.r { row.push(x) }
+        for x in m.op.t { row.push(x) }
+        out.push(row)
+    }
+    out
+}
+
+/// Makes the copies that a bookmark has. Only operations of this crystal count.
+fn View.use_mates(mut v: View, list: [Vec<i32>]) {
+    v.mates.clear()
+    if !v.has_cell() { return }
+    let u: pdbv.chem.UnitCell = if v.model.cell is .Some(u) { u } else { return }
+    let ops = pdbv.density.operations(v.model.group, u)
+    let axes = pdbv.density.Axes.new(u, v.model.frac)
+    for row in list {
+        if row.len() != 12 || v.mates.len() >= MOST_MATES { continue }
+        let op = pdbv.density.Op { r: [0, 0, 0, 0, 0, 0, 0, 0, 0], t: [0, 0, 0] }
+        for i in 0..9u64 { op.r[i] = row[i] }
+        let far = false
+        for i in 0..3u64 {
+            op.t[i] = row[9 + i]
+            if row[9 + i] > 24000 || row[9 + i] < -24000 { far = true }
+        }
+        if far || !op.among(ops) || v.has_mate(op) { continue }
+        v.mates.push(Mate { op, matrix: axes.matrix(op) })
+    }
+}
+
+/// The most copies that a bookmark brings.
+const MOST_MATES: u64 = 500

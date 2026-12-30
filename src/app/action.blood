@@ -52,6 +52,9 @@ pub enum Action {
     ShowCopy(u64)
     /// The same as `Visit` for a residue of the whole file, whose copy may not be shown.
     VisitWhole(u64)
+    /// Adds a copy of the molecule around this symmetry element, or takes them away when all are there.
+    CopyAround(u64)
+    ClearMates
     PromptResidue
     /// Asks for the code of an entry to fetch.
     Fetch

@@ -36,6 +36,8 @@ pub struct Show {
     pub looks: Vec<str> = []
     pub sides: Vec<str> = []
     pub sphere: Option<Ball> = .None
+    /// The operations that make copies of the molecule.
+    pub mates: Vec<Vec<i32>> = []
     /// How the surfaces of the protein and of everything else are coloured.
     pub paints: Vec<str> = []
     pub map_level: f32 = 1.5
@@ -211,6 +213,7 @@ pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
         sides: [n.residue(m, r) for r in v.sides]
         paints: [paint_name(s.coat.paint) for s in v.skins]
         looks: [look_name(x.look) for x in v.residues]
+        mates: v.mate_numbers()
         map_level: v.map_level, difference_level: v.difference_level, map_radius: v.map_radius
     }
     for c in COLORING_NAMES { if c.0 == v.coloring { show.coloring = c.1.clone() } }
@@ -360,6 +363,8 @@ pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
     }
     v.contoured = .None
     if v.shows_cell() { v.build_cell() }
+    v.use_mates(b.show.mates)
+    v.undo.retain { u => u != UNDO_MATE }
     if v.objects[OBJ_RIBBON.to_u64()].visible && (v.ribbon_stale || v.objects[OBJ_RIBBON.to_u64()].shape.mesh.verts.len() == 0) { v.build_ribbons() }
     v.objects[OBJ_SPHERE.to_u64()].visible = false
     if b.show.sphere is .Some(ball) && point(ball.center) is .Some(at) && ball.radius > 0.0 && ball.radius <= 1000.0 {

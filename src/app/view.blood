@@ -81,6 +81,8 @@ pub const UNDO_ANGLE: u32 = 7
 /// A bookmark replaced the measurements.
 pub const UNDO_MEASURES: u32 = 8
 pub const UNDO_NEIGHBOURS: u32 = 9
+/// A symmetry element made a copy of the molecule.
+pub const UNDO_MATE: u32 = 10
 
 pub struct RamaPlot {
     pub rows: Vec<pdbv.plots.Rama>
@@ -153,6 +155,8 @@ pub struct View {
 
     /// The unit cell, once it was shown.
     pub lattice: Option<Lattice> = .None
+    /// The copies of the molecule that symmetry elements made.
+    pub mates: Vec<Mate> = []
 
     /// The last four picked atoms, newest first.
     pub picks: [u64; 4]
@@ -712,6 +716,11 @@ pub fn View.act(mut v: View, action: Action) {
             v.message = if v.copy > 0 { v.copy_note() } else { "Showing all of the file" }
         }
         .VisitWhole(r) => v.visit_whole(r),
+        .CopyAround(i) => v.copy_around(i),
+        .ClearMates => {
+            v.mates.clear()
+            v.undo.retain { u => u != UNDO_MATE }
+        }
         .RemoveResidue => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum
             v.residues.retain { x => x.r != r }
@@ -959,6 +968,7 @@ priv fn View.take_back(mut v: View) {
             UNDO_ANGLE => drop_last(mut v.angles),
             UNDO_MEASURES => v.unreplace(),
             UNDO_NEIGHBOURS => v.drop_neighbours(),
+            UNDO_MATE => drop_last(mut v.mates),
             _ => false,
         }
         if done { return }

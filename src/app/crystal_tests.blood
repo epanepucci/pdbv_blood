@@ -75,3 +75,75 @@ test "the cell goes along with the copy" {
     v.act(.ShowCopy(2))
     assert v.shows_cell() && (v.center.x - 60.0).abs() < 0.01
 }
+
+const FRAME: pdbv.gfx.Rect = pdbv.gfx.Rect { x: 0, y: 0, w: 800, h: 800 }
+
+/// The number of the first element that is an axis of this symbol.
+priv fn axis_named(v: View, name: str) -> u64 {
+    for i in 0..200u64 { if v.element_name(i) == name { return i } }
+    999
+}
+
+test "a click on an axis adds a copy, and the next one takes it away" {
+    let v = crystalline("P 21 21 21", "X-RAY DIFFRACTION")
+    v.act(.Toggle(OBJ_SYMMETRY))
+    let i = axis_named(v, "2₁ screw axis")
+    let (a, b) = v.element_line(i) ?? return
+    let p = FRAME.to_pixels(v.matrix(0.0).apply(a.add(b.sub(a).times(0.3))))
+    assert v.element_at(p.x + 2.0, p.y + 2.0, FRAME) is .Some(_) && v.element_at(1.0, 1.0, FRAME) is .None
+    v.act(.CopyAround(i))
+    assert v.mates.len() == 1 && v.message.starts_with("2₁ screw axis: molecule 2 of 2, at ")
+    let q = v.matrix(0.0).apply(v.mates[0].matrix.apply(v.at(0)))
+    assert q.x.abs() < 1.0 && q.y.abs() < 1.0
+    // The copy is as large, and not in the same place.
+    let m = v.mates[0].matrix
+    assert (m.apply(v.at(0)).dist(m.apply(v.at(1))) - 3.8).abs() < 0.001 && m.apply(v.at(0)).dist(v.at(0)) > 1.0
+    v.act(.CopyAround(i))
+    assert v.mates.len() == 0 && !v.undo.contains(UNDO_MATE)
+    v.act(.CopyAround(i))
+    v.act(.CopyAround(i + 1))
+    v.act(.Undo)
+    assert v.mates.len() == 1
+    v.act(.ClearMates)
+    assert v.mates.len() == 0 && v.undo.len() == 0
+    v.act(.CopyAround(5000))
+    assert v.mates.len() == 0
+}
+
+test "the view moves only once for all copies around an axis" {
+    let v = crystalline("P 43", "X-RAY DIFFRACTION")
+    v.act(.Toggle(OBJ_SYMMETRY))
+    // One with the first copy out of sight.
+    for i in 0..9u64 {
+        if v.element_name(i) != "4₃ screw axis" { continue }
+        v.act(.CopyAround(i))
+        let center = v.center
+        let scale = v.scale()
+        v.act(.CopyAround(i))
+        v.act(.CopyAround(i))
+        assert v.mates.len() == 3 && v.center == center && v.scale() == scale
+        v.act(.ClearMates)
+        v.act(.ResetCenter)
+    }
+}
+
+test "all of the copies can be brought into view, and bookmarks keep them" {
+    let v = crystalline("P 21 21 21", "X-RAY DIFFRACTION")
+    v.act(.Toggle(OBJ_SYMMETRY))
+    for i in 0..18u64 { v.act(.CopyAround(i)) }
+    v.act(.ResetCenter)
+    for m in v.mates {
+        let p = v.matrix(0.0).apply(m.matrix.apply(v.at(1)))
+        assert p.x.abs() <= 1.0 && p.y.abs() <= 1.0
+    }
+    let b = v.bookmark("packed", "", false)
+    // A file could say anything.
+    b.show.mates.push([1, 2, 3])
+    b.show.mates.push([1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+    let w = crystalline("P 21 21 21", "X-RAY DIFFRACTION")
+    let _ = w.go_to(b)
+    assert w.mates.len() == v.mates.len() && w.mates[2].op == v.mates[2].op
+    b.show.mates = []
+    let _ = w.go_to(b)
+    assert w.mates.len() == 0
+}

@@ -93,3 +93,42 @@ test "a centre of symmetry" {
     assert list.len() == 27
     for e in list { assert e.order == 1 && e.at[0] % 1728 == 0 }
 }
+
+test "turning around an axis" {
+    // Every operation belongs to the group, and the last turn of an axis without a screw comes back.
+    for g in ["P 21 21 21", "P 43 21 2", "P 61 2 2", "H 3 2", "I 21 3", "F 4 3 2"] {
+        let gamma: f32 = if g.starts_with("P 6") || g.starts_with("H") { 120.0 } else { 90.0 }
+        let ops = operations(g, pdbv.chem.UnitCell { a: 50.0, b: 50.0, c: 80.0, alpha: 90.0, beta: 90.0, gamma })
+        for e in elements(ops) {
+            let seen: Vec<Op> = []
+            for k in 1..e.mates() + 1 {
+                let op = e.operation(k, [2, -1, 3])
+                assert op.among(ops) && !seen.contains(op) && op.r != identity().r
+                seen.push(op)
+            }
+            if e.screw == 0 { assert e.operation(e.order, [0, 0, 0]) == identity() }
+        }
+    }
+}
+
+test "screw axes give the nearest copies" {
+    let cell = pdbv.chem.UnitCell { a: 50.0, b: 50.0, c: 80.0, alpha: 90.0, beta: 90.0, gamma: 90.0 }
+    for e in elements(operations("P 43", cell)) {
+        if e.order != 4 || e.at != [0, 0, 0] { continue }
+        // Three quarters up is one quarter down, in the next cell.
+        assert e.operation(1, [0, 0, 0]).t == [0, 0, -6] && e.operation(2, [0, 0, 0]).t == [0, 0, 12] && e.operation(3, [0, 0, 0]).t == [0, 0, 6]
+        assert e.operation(1, [0, 0, 0]).text() == "-y, x, z-1/4"
+        // Around the same axis one cell further along a.
+        assert e.operation(2, [1, 0, 0]).text() == "-x+2, -y, z+1/2"
+    }
+}
+
+test "an operation as a matrix" {
+    let cell = pdbv.chem.UnitCell { a: 50.0, b: 50.0, c: 80.0, alpha: 90.0, beta: 90.0, gamma: 120.0 }
+    let axes = Axes.new(cell, .None)
+    let m = axes.matrix(Op { r: [0, -1, 0, 1, -1, 0, 0, 0, 1], t: [0, 0, 8] })
+    let p = pdbv.chem.v3(10.0, 3.0, 5.0)
+    let q = m.apply(p)
+    // 120° around z, and a third of 80 Å up.
+    assert q.dist(pdbv.chem.v3(-5.0 - 3.0 * 0.866025, 10.0 * 0.866025 - 1.5, 5.0 + 26.6667)) < 0.001
+}

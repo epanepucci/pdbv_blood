@@ -114,7 +114,14 @@ Structures from X-ray diffraction have "Crystal" in the side panel, with the nam
 - Centres of symmetry are small crosses. They, mirror planes and glide planes only occur in crystals of both hands of a molecule; the planes aren't drawn.
 - The axes are worked out from the operations of the space group, of which pdbv knows the 92 that crystals in the Protein Data Bank have.
 
-Bookmarks remember both. Molecules that symmetry makes from the one in the file are not drawn.
+Click a symmetry element to copy the molecule with it. The one under the pointer is marked.
+
+- Each click adds the next molecule around the axis: one for 2, two for 3, and so on. When all are there, one more click takes them away. On a screw axis, which goes on without end, each is the one nearest to the first.
+- The message has the operation, such as `-x+1/2, -y, z+1/2`.
+- A copy has everything that is shown of the molecule, in a tinted colour, and follows every change. It is only a picture: atoms can be selected in the first molecule only. Density is not copied.
+- "Remove" in the side panel takes all of them away, and U the last one. When most of a copy would be out of sight, the view goes back until there is room for all copies around that axis; Space does the same. They stay when the symmetry elements are hidden.
+
+Bookmarks remember all of this.
 
 ## Ribbons
 

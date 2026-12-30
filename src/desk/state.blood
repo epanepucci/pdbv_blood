@@ -188,6 +188,8 @@ pub struct State {
     pub grab: Option<Grab> = .None
     /// The atom under the pointer, and where the pointer is.
     pub hover: Option<u64> = .None
+    /// The symmetry element under the pointer, when no atom is.
+    pub axis: Option<u64> = .None
     pub x: f32 = 0.0
     pub y: f32 = 0.0
     /// The figure that the left button draws, and whether it is being drawn.
@@ -448,6 +450,7 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
 /// Makes what depends on the atoms again, after another copy of the molecule came in place of them.
 fn State.use_copy(mut s: State) {
     s.hover = .None
+    s.axis = .None
     s.held = .None
     s.grab = .None
     s.menu = .None
@@ -625,6 +628,9 @@ priv fn State.atom_at(s: State, x: f32, y: f32) -> Option<u64> {
     s.view.atom_at(x, s.h - y, pdbv.gfx.square_in(s.w.to_i32(), s.h.to_i32()))
 }
 
+/// The symmetry element at such a point.
+priv fn State.element_at(s: State, x: f32, y: f32) -> Option<u64> { s.view.element_at(x, s.h - y, pdbv.gfx.square_in(s.w.to_i32(), s.h.to_i32())) }
+
 pub fn describe(v: pdbv.app.View, atom: u64) -> str {
     let a = v.model.atoms.get_view(atom) ?? return ""
     "${a.name}  ${a.resname} ${a.resid}"
@@ -651,8 +657,10 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
     }
     let .Some(d) = s.held else {
         let atom = s.atom_at(x, y)
-        if atom != s.hover { s.stale = true }
+        let axis: Option<u64> = if atom is .None && s.sketch is .None { s.element_at(x, y) } else { .None }
+        if atom != s.hover || axis != s.axis { s.stale = true }
         s.hover = atom
+        s.axis = axis
         return
     }
     let dx = x - d.x
@@ -660,6 +668,7 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
     if !d.moved && dx.abs() < 5.0 && dy.abs() < 5.0 { return }
     let grab = d.grab
     s.hover = .None
+    s.axis = .None
     match d.button {
         .Left | .Right => {
             s.settle()
@@ -728,7 +737,11 @@ priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if d.moved { return }
     let hit = s.atom_at(d.x, d.y)
     match d.button {
-        .Left => if hit is .Some(atom) { s.pick(atom) },
+        .Left => if hit is .Some(atom) { s.pick(atom) } else if s.element_at(d.x, d.y) is .Some(i) {
+                s.act(.CopyAround(i), mut cmds)
+                // It may have moved away from the pointer.
+                s.axis = .None
+            },
         .Right => {
             if hit is .Some(atom) && (s.view.picked == 0 || s.view.picks[0] != atom) { s.pick(atom) }
             let title = if hit is .Some(atom) { describe(s.view, atom) } else { s.view.file.clone() }
@@ -823,8 +836,9 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Move(x, y, shift, ctrl) => s.move_to(x, y, shift, ctrl)
         .Up => s.release(mut cmds)
         .Leave => if s.held is .None {
-            if s.hover is .Some(_) { s.stale = true }
+            if s.hover is .Some(_) || s.axis is .Some(_) { s.stale = true }
             s.hover = .None
+            s.axis = .None
         }
         .Wheel(dy, shift, ctrl) => if dy != 0.0 {
             if shift {

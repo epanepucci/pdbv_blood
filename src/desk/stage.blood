@@ -89,8 +89,11 @@ priv fn Stage.legends(mut s: Stage, v: pdbv.app.View, flat: pdbv.win.Pass, paper
     s.canvas.draw_once(bars, flat)
 }
 
+/// What the copies that symmetry makes have of the molecule, besides the surfaces.
+const COPIED: [u32; 7] = [pdbv.app.OBJ_CALPHA, pdbv.app.OBJ_BACKBONE, pdbv.app.OBJ_ZONE, pdbv.app.OBJ_RESIDUES, pdbv.app.OBJ_SIDES, pdbv.app.OBJ_SUPPORT, pdbv.app.OBJ_RIBBON]
+
 /// Draws the view, `w` by `h` pixels.
-pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Paper, rings: [Ring]) needs { pdbv.win.C, std.Unsafe } {
+pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Paper, rings: [Ring], axis: Option<u64>) needs { pdbv.win.C, std.Unsafe } {
     v.update()
     let scale = paper.scale
     s.plate.w = w
@@ -133,11 +136,26 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
         let fade: Option<u32> = if v.depth_cue { .Some(paper.background) } else { .None }
         let pass = pdbv.win.Pass { area: full, clip, matrix, width, fade, depth: true, haze: v.style.fade, shine: v.style.shine }
         for k in 0..pdbv.app.OBJ_COUNT { if v.objects[k].visible { s.canvas.draw(s.stored[k], pass) } }
+        // The copies are the same shapes in other places. Density and the sphere are only there once.
+        for i in 0..v.mates.len() {
+            let there = pdbv.win.Pass { matrix: matrix.mul(v.mates[i].matrix), tint: .Some(pdbv.app.tint_of(i)), ..pass }
+            for k in COPIED { if v.objects[k.to_u64()].visible { s.canvas.draw(s.stored[k.to_u64()], there) } }
+        }
         s.once(lines, pass, paper.light)
+        if axis is .Some(e) && v.element_line(e) is .Some(x) {
+            let mark = pdbv.gfx.Mesh.new()
+            mark.pen(width * 2, 0)
+            let ink: u32 = if paper.light { 0x303030 } else { 0xffffff }
+            if x.0 == x.1 { for d in [pdbv.chem.v3(3.0, 0.0, 0.0), pdbv.chem.v3(0.0, 3.0, 0.0), pdbv.chem.v3(0.0, 0.0, 3.0)] { mark.line(x.0.sub(d), x.0.add(d), ink) } } else { mark.line(x.0, x.1, ink) }
+            s.canvas.draw_once(mark, pass)
+        }
         // The protein comes last, so that the ligands in it can be seen through it.
         for n in [1u64, 0] {
             let k = pdbv.app.skin_object(n).to_u64()
             if v.objects[k].visible { s.canvas.draw_sheet(s.stored[k], pdbv.win.Pass { alpha: 1.0 - v.skins[n].coat.clear, ..pass }) }
+            if v.objects[k].visible { for i in 0..v.mates.len() {
+                s.canvas.draw_sheet(s.stored[k], pdbv.win.Pass { alpha: 1.0 - v.skins[n].coat.clear, matrix: matrix.mul(v.mates[i].matrix), tint: .Some(pdbv.app.tint_of(i)), ..pass })
+            } }
         }
         let circles = pdbv.gfx.Mesh.new()
         circles.pen(width, 0)

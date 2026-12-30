@@ -43,7 +43,7 @@ priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
 priv fn save_image(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let fine = Paper { scale: paper.scale * 2.0, ..paper }
     stage.late = false
-    stage.draw(mut s.view, (s.w * fine.scale).to_i32(), (s.h * fine.scale).to_i32(), fine, [])
+    stage.draw(mut s.view, (s.w * fine.scale).to_i32(), (s.h * fine.scale).to_i32(), fine, [], .None)
     stage.late = true
     s.stale = true
     let picture = image.Image { w: stage.plate.w.to_u32(), h: stage.plate.h.to_u32(), pixels: stage.plate.pixels.clone() }
@@ -73,6 +73,7 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             s.carry = .None
             s.recents.add(path, s.view.model.title)
             s.hover = .None
+            s.axis = .None
             s.menu = .None
             s.first = 0
             s.opened = []
@@ -487,7 +488,7 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
                 s.w = r.w
                 s.h = r.h
                 s.strip_w = (r.x + r.w + (if s.docks.len() > 0 { DOCK } else { 0.0 }) + (if s.settings || s.marks { PANEL } else { 0.0 }) - 28.0 - BESIDE)
-                stage.draw(mut s.view, (r.w * scale).to_i32(), (r.h * scale).to_i32(), paper, rings(s))
+                stage.draw(mut s.view, (r.w * scale).to_i32(), (r.h * scale).to_i32(), paper, rings(s), s.axis)
                 show(mut s, mut sh, stage.plate, scale)
                 // Once more, to show the newest image.
                 again = stage.behind && (s.stale || resized)
