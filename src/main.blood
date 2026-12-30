@@ -78,7 +78,7 @@ priv fn legacy(options: pdbv.app.Options) -> u8 needs { pdbv.win.C, pdbv.net.Cur
     0
 }
 
-priv fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let options = pdbv.app.parse_options(std.os.args()) catch { pdbv.app.BadUsage { reason } => {
         std.sys.Stdio.eprintln("\nWARNING: $reason")
         std.sys.Stdio.eprintln(pdbv.app.USAGE)
@@ -112,6 +112,6 @@ priv fn start() -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsa
     legacy(options)?
 }
 
-pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     provide { std.Unsafe } { provide { ui.WindowHost, pdbv.win.C, pdbv.net.Curl } { start()? } }
 }

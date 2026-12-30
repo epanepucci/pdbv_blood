@@ -101,3 +101,10 @@ test "the summary opens, and Escape closes it" {
     send(mut s, .Dismiss)
     assert s.modal == .None
 }
+
+test "a link waits for the main loop, and leaves the summary open" {
+    let s = two()
+    send(mut s, .Summary)
+    send(mut s, .Web("https://doi.org/10.1/a"))
+    assert s.modal == .Summary && s.todo.len() == 1 && s.todo[0] is .Web(address) && address == "https://doi.org/10.1/a"
+}

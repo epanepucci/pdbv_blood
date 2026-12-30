@@ -1,8 +1,9 @@
 /// The summary of a structure: what its file says, as a table.
 namespace pdbv.app
 
-/// A line of the table. `more` is less important and goes below the value.
-pub struct Fact { pub name: str, pub value: str, pub more: str = "" }
+/// A line of the table. `more` is less important and goes below the value. `link` is a web address
+/// that the value leads to, or nothing.
+pub struct Fact { pub name: str, pub value: str, pub more: str = "", pub link: str = "" }
 
 pub struct Facts { pub title: str, pub rows: Vec<Fact> }
 
@@ -12,6 +13,28 @@ const AUTHORS: u64 = 12
 
 priv fn Facts.add(mut f: Facts, name: str, value: str, more: str) {
     if value != "" { f.rows.push(Fact { name: name.clone(), value: value.clone(), more: more.clone() }) }
+}
+
+/// The web address of the paper: from its DOI, or else from its number in PubMed. Nothing if the
+/// file has neither. Files can say anything, so only what looks right becomes a part of an address.
+pub fn paper_link(a: pdbv.chem.About) -> str {
+    let doi = a.doi.trim()
+    if doi.starts_with("10.") && doi.contains("/") && doi.len() < 300 {
+        let out = "https://doi.org/"
+        for b in std.bytes.of_str(doi) {
+            let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '.' || b == '-' || b == '_'
+            if plain { out.push_scalar(b.to_u32()) } else {
+                let digits = "0123456789ABCDEF"
+                let high = (b / 16).to_u64()
+                let low = (b % 16).to_u64()
+                out = "$out%${digits[high..high + 1]}${digits[low..low + 1]}"
+            }
+        }
+        return out
+    }
+    // Entries without a number have -1.
+    let number = std.num.parse_u64(a.pubmed) ?? 0
+    if number > 0 { "https://pubmed.ncbi.nlm.nih.gov/$number/" } else { "" }
 }
 
 /// `1.50 Å`, or nothing when the file doesn't say.
@@ -121,6 +144,10 @@ pub fn View.facts(v: View) -> Vec<Facts> {
     if a.year != "" { source = "$source (${a.year})" }
     paper.add("Journal", source.trim(), "")
     paper.add("DOI", a.doi, "")
+    let number = std.num.parse_u64(a.pubmed) ?? 0
+    if a.doi == "" && number > 0 { paper.add("PubMed", "$number", "") }
+    let link = paper_link(a)
+    for i in 0..paper.rows.len() { if paper.rows[i].name != "Title" { paper.rows[i].link = link.clone() } }
 
     let all: Vec<Facts> = [move entry, move how, move what, move small, move count, move paper]
     all.retain { f => f.rows.len() > 0 }

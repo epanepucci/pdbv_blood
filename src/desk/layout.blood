@@ -374,7 +374,7 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
                 v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", describe(s.view, atom), small(mut v, t.text)) }
             }
         }
-        if s.toast != "" {
+        if s.toast != "" && s.modal != .Summary {
             let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { bottom: 18.0 } })
             v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, style: place }) { mut v =>
                 let pill = v.style(ui.Style {
@@ -527,7 +527,9 @@ priv fn summary(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             v.row("head", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
                 v.text("name", pdbv.app.shorten(pdbv.app.stem(s.view.file), 50, false), ink(mut v, t, 18.0, true))
                 v.space()
-                if tall > room { v.text("hint", "Scroll for more", small(mut v, t.subtle)) }
+                // The dialog covers the place of messages.
+                if s.toast != "" { v.text("hint", pdbv.app.shorten(s.toast, 78, false), small(mut v, if s.toast_bad { t.text } else { t.muted })) }
+                else if tall > room { v.text("hint", "Scroll for more", small(mut v, t.subtle)) }
                 tool(mut v, "close", "Close", false, true, t, .Dismiss)
             }
             if s.view.model.title != "" {
@@ -539,15 +541,15 @@ priv fn summary(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             v.scroll("table", ui.Box { h: .Fixed(std.f32.min(tall, room)), pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v =>
                 for i in 0..table.len() {
                     v.row("title$i", ui.Box { h: .Fixed(34.0), align: .End, pad: ui.Insets { bottom: 5.0 } }) { mut v => heading(mut v, "text", table[i].title.upper(), t) }
-                    for k in 0..table[i].rows.len() { fact(mut v, "fact$i-$k", table[i].rows[k].name, lines[i][k].0, lines[i][k].1, t) }
+                    for k in 0..table[i].rows.len() { fact(mut v, "fact$i-$k", table[i].rows[k].name, lines[i][k].0, lines[i][k].1, table[i].rows[k].link, t) }
                 }
             }
         }
     }
 }
 
-/// One line of the summary, with a thin rule above it.
-priv fn fact(mut v: ui.View<Msg>, key: str, name: str, value: [str], more: [str], t: ui.Theme) {
+/// One line of the summary, with a thin rule above it. With a `link`, a click on the value opens it.
+priv fn fact(mut v: ui.View<Msg>, key: str, name: str, value: [str], more: [str], link: str, t: ui.Theme) {
     let high = 18.0 * value.len().to_f32() + 16.0 * more.len().to_f32() + 10.0
     v.col(key, ui.Box { h: .Fixed(high + 1.0) }) { mut v =>
         v.row("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) }) { mut v => () }
@@ -558,7 +560,17 @@ priv fn fact(mut v: ui.View<Msg>, key: str, name: str, value: [str], more: [str]
             v.col("value", ui.Box {}) { mut v =>
                 let look = ink(mut v, t, 13.0, false)
                 let dim = small(mut v, t.muted)
-                for i in 0..value.len() { v.row("v$i", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => v.text("text", value[i], look) } }
+                if link != "" {
+                    let way = v.style(ui.Style {
+                        color: .Some(t.accent), font: ui.Font { size_pt: 13.0 }, bg: .Some(ui.Color.clear()), radius: 4.0, pad: ui.Insets.xy(0.0, 0.0)
+                        hover_bg: .Some(t.accent.with_alpha(0.16)), pressed_bg: .Some(t.accent.with_alpha(0.26))
+                    })
+                    for i in 0..value.len() {
+                        v.row("v$i", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => v.button_styled("text", if i + 1 == value.len() { "${value[i]}  ↗" } else { value[i].clone() }, way, .Web(link.clone())) }
+                    }
+                } else {
+                    for i in 0..value.len() { v.row("v$i", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => v.text("text", value[i], look) } }
+                }
                 for i in 0..more.len() { v.row("m$i", ui.Box { h: .Fixed(16.0), align: .Center }) { mut v => v.text("text", more[i], dim) } }
             }
         }

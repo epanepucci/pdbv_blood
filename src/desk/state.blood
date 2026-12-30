@@ -48,6 +48,8 @@ pub enum Msg {
     Folder(str)
     Open(str)
     Fetch(str)
+    /// Opens a web address in the browser.
+    Web(str)
     Query(str)
     Step(i64)
     Enter
@@ -110,7 +112,7 @@ struct Grab { dock: u64, x: f32, y: f32, moved: bool }
 
 /// Work that needs files, done after the messages.
 pub enum Task {
-    Act(pdbv.app.Action), List(str), Open(str), Fetch(str), Recent
+    Act(pdbv.app.Action), List(str), Open(str), Fetch(str), Recent, Web(str)
     /// Saves a bookmark: a new one or the one with this number, its name, note, and whether to keep measurements.
     Mark(Option<u64>, str, str, bool)
 }
@@ -743,7 +745,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let tall = items.len().to_f32() * 28.0 + 48.0
             s.menu = .Some(Menu { x: s.strip_w, y: s.top + std.f32.max(s.h - tall, 0.0), title: "Ligands, sugars and ions", items })
         }
-        .Summary => if s.view.model.len() > 0 { s.open_modal(.Summary, mut cmds) }
+        .Summary => if s.view.model.len() > 0 {
+            s.toast = ""
+            s.open_modal(.Summary, mut cmds)
+        }
         .Commands => s.open_modal(.Commands, mut cmds)
         .Files => {
             s.open_modal(.Files, mut cmds)
@@ -761,6 +766,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.modal = .None
             s.todo.push(.Fetch(move code))
         }
+        .Web(address) => s.todo.push(.Web(move address))
         .Query(text) => {
             s.query = move text
             s.choice = 0

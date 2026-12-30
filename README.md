@@ -175,7 +175,7 @@ This is what opens without `--legacy`. It is made with Blood's `ui` package. `--
 - The toolbar measures between the selected atoms, opens the plots and changes the colours. A button is dim until enough atoms are selected.
 - Rest the pointer on a button, switch or slider to see what it does and its keys.
 - The panel on the left turns objects on and off, sets the slab and the line width, and describes the selected atoms.
-- Under the name of the structure are its size and resolution. A click on the name shows what the file says about it: authors and dates, the method, resolution and R values, the crystal, molecules and organisms, ligands, and the publication. What a file doesn't say is left out. Escape closes it.
+- Under the name of the structure are its size and resolution. A click on the name shows what the file says about it: authors and dates, the method, resolution and R values, the crystal, molecules and organisms, ligands, and the publication. The journal and the DOI (or the PubMed number, without a DOI) are links that open the paper in the browser. What a file doesn't say is left out. Escape closes it.
 - The strip at the bottom is the sequence. Click a residue to go to it, and use the wheel to move along.
 - Plots open on the right. Click a point to select its atom, and use Options for the plot's menu.
 - Ctrl K searches all commands and the residues: type `718A` to go to one. Ctrl O opens a file.

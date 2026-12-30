@@ -100,8 +100,26 @@ priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.
     done.len() > 0
 }
 
-/// Does the work that needs files.
-priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper: Paper) needs { pdbv.net.Curl, pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+/// Opens a web address in the browser of the desktop. `setsid` returns at once and leaves the browser
+/// on its own, so pdbv neither waits for it nor takes it along when it quits.
+priv fn browse(address: str) -> bool needs { std.sys.Process } {
+    if !address.starts_with("https://") { return false }
+    let look = std.sys.command("xdg-open")
+    std.sys.arg(mut look, "--version")
+    look.stdout = .Null
+    look.stderr = .Null
+    let there = std.sys.Process.run_status(look) catch { _ => return false }
+    if there.status != .Code(0) { return false }
+    let c = std.sys.command("setsid")
+    for a in ["-f", "xdg-open", address.clone()] { std.sys.arg(mut c, a) }
+    c.stdout = .Null
+    c.stderr = .Null
+    let done = std.sys.Process.run_status(c) catch { _ => return false }
+    done.status == .Code(0)
+}
+
+/// Does the work that needs files or other programs.
+priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper: Paper) needs { pdbv.net.Curl, pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let tasks = std.mem.take(mut s.todo)
     for t in tasks {
         match t {
@@ -118,6 +136,7 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 s.tell()
             }
             .Open(path) => s.open(path),
+            .Web(address) => if browse(address) { s.notify("Opening $address", false) } else { s.notify("No browser found for $address", true) },
             .Fetch(code) => {
                 let path = pdbv.app.model_name(code)
                 if pdbv.app.exists(path) { s.open(path) }
@@ -182,7 +201,7 @@ priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
 /// What `start` returns when this build or this screen has no such window.
 pub const NO_WINDOW: u8 = 2
 
-pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let view = if args.files.len() == 0 { pdbv.app.View.new(pdbv.chem.Model.new(), "") } else { match pdbv.app.read_views(args) {
         .Ok(view) => move view,
         .Err(why) => {

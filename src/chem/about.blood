@@ -24,6 +24,8 @@ pub struct About {
     pub page: str = ""
     pub year: str = ""
     pub doi: str = ""
+    /// The number of the paper in PubMed.
+    pub pubmed: str = ""
     /// The other end of the resolution range.
     pub low: str = ""
     /// Of all reflections, for files without the next two.
@@ -39,7 +41,7 @@ pub struct About {
 }
 
 /// The columns of an mmCIF file, which come after the others of `ATOM_TAGS`.
-pub const ABOUT_TAGS: [str; 32] = [
+pub const ABOUT_TAGS: [str; 33] = [
     "_em_3d_reconstruction.resolution",
     "_refine.ls_d_res_low", "_refine.ls_r_factor_r_work", "_refine.ls_r_factor_obs", "_refine.ls_r_factor_r_free",
     "_refine.ls_number_reflns_obs", "_refine.ls_percent_reflns_obs",
@@ -51,7 +53,7 @@ pub const ABOUT_TAGS: [str; 32] = [
     "_entity_src_gen.entity_id", "_entity_src_gen.pdbx_gene_src_scientific_name", "_entity_src_gen.pdbx_host_org_scientific_name",
     "_entity_src_nat.entity_id", "_entity_src_nat.pdbx_organism_scientific",
     "_pdbx_entity_src_syn.entity_id", "_pdbx_entity_src_syn.organism_scientific",
-    "_entity.src_method",
+    "_entity.src_method", "_citation.pdbx_database_id_pubmed",
 ]
 
 const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -102,6 +104,7 @@ pub fn About.read(mut a: About, line: [u8], record: str) {
                 if a.page == "" { a.page = columns(line, 56, 61) }
                 if a.year == "" { a.year = columns(line, 62, 66) }
             }
+            "PMID" => a.pubmed = columns(line, 19, 79)
             // It continues without a space.
             "DOI" => a.doi = "${a.doi}${columns(line, 19, 79).lower()}"
             _ => ()
@@ -196,6 +199,7 @@ pub fn About.read_cif(mut a: About, c: Cif, data: [u8], first: u64) {
     a.page = c.fact(data, first, 15, paper)
     a.year = c.fact(data, first, 16, paper)
     a.doi = c.fact(data, first, 17, paper)
+    a.pubmed = c.fact(data, first, 32, paper)
     for row in 0..c.columns[first + 18].len() {
         if c.text(data, first + 19, row) != "polymer" { continue }
         let id = c.text(data, first + 18, row)

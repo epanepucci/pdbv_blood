@@ -115,6 +115,18 @@ test "the summary of a PDB file" {
     assert look_up(v, "Title") == "STRUCTURAL ANALYSIS OF HER2." && look_up(v, "Journal") == "J.BIOL.CHEM. 286, 18756 (2011)" && look_up(v, "DOI") == "10.1074/jbc.m110.206193"
 }
 
+priv fn link(doi: str, pubmed: str) -> str { paper_link(pdbv.chem.About { doi: doi.clone(), pubmed: pubmed.clone() }) }
+
+test "links to the paper" {
+    assert link("10.1074/jbc.M110.206193", "21454582") == "https://doi.org/10.1074/jbc.M110.206193"
+    // Old ones have odd characters.
+    assert link("10.1002/(SICI)1097-0134<1::AID>3.0;2-#", "") == "https://doi.org/10.1002/%28SICI%291097-0134%3C1%3A%3AAID%3E3.0%3B2-%23"
+    assert link("", "1504238") == "https://pubmed.ncbi.nlm.nih.gov/1504238/"
+    assert link("", "-1") == "" && link("file:///etc/passwd", "") == "" && link("--help", "") == "" && link("", "") == ""
+    let v = view_of(OLD)
+    for f in v.facts() { for x in f.rows { assert (x.link != "") == (x.name == "Journal" || x.name == "DOI") } }
+}
+
 test "the summary of an mmCIF file, with the resolution of cryo-EM" {
     let v = view_of(NEW)
     assert v.model.resolution == .Some(2.8) && look_up(v, "Method") == "Electron microscopy"
