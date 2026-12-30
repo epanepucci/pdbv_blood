@@ -107,6 +107,7 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
 
     let panel = main.child("body").child("panel")
     g.base = panel
+    g.add("file", "What the file says about the structure", "")
     g.act("ribbons", "Helices as bands, strands as arrows", .Toggle(pdbv.app.OBJ_RIBBON))
     let objects = [
         "Added C-alpha traces", "The atoms N, CA, C and O", "Every atom", "What is around the selection",

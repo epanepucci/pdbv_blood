@@ -93,3 +93,11 @@ test "Shift N selects no atoms, and leaves labels and measurements" {
     s.view.act(.SphereRadius(1.0))
     assert s.view.sphere_at == s.view.at(1) && s.view.sphere_reach == s.view.sphere_radius
 }
+
+test "the summary opens, and Escape closes it" {
+    let s = two()
+    send(mut s, .Summary)
+    assert s.modal == .Summary
+    send(mut s, .Dismiss)
+    assert s.modal == .None
+}

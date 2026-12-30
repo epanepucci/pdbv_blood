@@ -6,6 +6,8 @@ pub enum Msg {
     Theme
     /// Says who made the program, and its license.
     About
+    /// Shows what the file says about the structure.
+    Summary
     /// Opens or closes the display settings.
     Settings
     /// Opens or closes the list of bookmarks.
@@ -59,7 +61,7 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Recent, Text, Code, Mark }
+pub enum Modal { None, Commands, Files, Recent, Text, Code, Mark, Summary }
 
 @derive(Copy, Eq)
 pub enum NoteKey { Enter, Back, Up, Down }
@@ -501,7 +503,7 @@ priv fn State.open_modal(mut s: State, modal: Modal, mut cmds: ui.Cmds<Msg>) {
     s.query = ""
     s.choice = 0
     s.refresh()
-    cmds.focus(FIELD())
+    if modal != .Summary { cmds.focus(FIELD()) }
 }
 
 /// Looks up what was typed again.
@@ -741,6 +743,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let tall = items.len().to_f32() * 28.0 + 48.0
             s.menu = .Some(Menu { x: s.strip_w, y: s.top + std.f32.max(s.h - tall, 0.0), title: "Ligands, sugars and ions", items })
         }
+        .Summary => if s.view.model.len() > 0 { s.open_modal(.Summary, mut cmds) }
         .Commands => s.open_modal(.Commands, mut cmds)
         .Files => {
             s.open_modal(.Files, mut cmds)

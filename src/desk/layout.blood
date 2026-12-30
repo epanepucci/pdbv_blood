@@ -153,15 +153,32 @@ priv fn slider(mut v: ui.View<Msg>, which: Dial, filled: f32, width: f32, t: ui.
     }
 }
 
+/// The resolution, or why there is none.
+priv fn quality(m: pdbv.chem.Model) -> str {
+    let r = pdbv.app.resolution_text(m)
+    if r != "" { return "Resolution $r" }
+    let how = pdbv.app.method_text(m)
+    if how.contains("NMR") { how } else { "Resolution not recorded" }
+}
+
 priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     let v0: view pdbv.app.View = s.view
     let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 14.0 } })
     let dim = small(mut v, t.muted)
     v.scroll("panel", ui.Box { w: .Fixed(PANEL), h: .Fixed(h), gap: 3.0, style }) { mut v =>
         let title = v.style(ui.Style { color: .Some(t.text), font: ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD }, pad: ui.Insets.xy(8.0, 0.0) })
-        v.text("file", if v0.model.len() == 0 { "No structure" } else { pdbv.app.stem(v0.file) }, title)
-        v.row("counts", ui.Box { pad: ui.Insets { left: 8.0, bottom: 10.0 } }) { mut v =>
+        if v0.model.len() == 0 { v.text("file", "No structure", title) } else {
+            let name = v.style(ui.Style {
+                color: .Some(t.text), font: ui.Font { size_pt: 16.0, face: ui.FACE_SEMIBOLD }, pad: ui.Insets.xy(8.0, 3.0), radius: 7.0, bg: .Some(ui.Color.clear())
+                hover_bg: .Some(t.text.with_alpha(0.09)), pressed_bg: .Some(t.text.with_alpha(0.16))
+            })
+            v.button_styled("file", "${pdbv.app.shorten(pdbv.app.stem(v0.file), 20, false)}  ›", name, .Summary)
+        }
+        v.row("counts", ui.Box { pad: ui.Insets { left: 8.0 } }) { mut v =>
             v.text("atoms", "${v0.model.len()} atoms, ${v0.model.residues()} residues", dim)
+        }
+        v.row("resolution", ui.Box { pad: ui.Insets { left: 8.0, bottom: 10.0 } }) { mut v =>
+            if v0.model.len() > 0 { v.text("text", quality(v0.model), dim) }
         }
         heading(mut v, "show", "  SHOW", t)
         let ribbon = v0.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
@@ -470,8 +487,87 @@ priv fn line_with(mut v: ui.View<Msg>, i: u64, label: str, more: str, right: str
     }
 }
 
-priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
+/// The width of the summary, and of its first column.
+const SUMMARY: f32 = 640.0
+const NAMES: f32 = 150.0
+
+/// How many characters fit in a line of the summary. Capitals are wider.
+priv fn room(text: str, most: u64) -> u64 { if text.upper() == text { most * 3 / 4 } else { most } }
+
+/// The table of what the file says about the structure.
+priv fn summary(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 60.0 } })
+    let title = wrap(s.view.model.title, room(s.view.model.title, 74))
+    let table = s.view.facts()
+    // The table is as high as its lines, if the window has room for that.
+    let tall: f32 = 0.0
+    let lines: Vec<Vec<(Vec<str>, Vec<str>)>> = []
+    for f in table {
+        tall += 34.0
+        let rows: Vec<(Vec<str>, Vec<str>)> = []
+        for x in f.rows {
+            let value = wrap(x.value, room(x.value, 62))
+            let more: Vec<str> = if x.more == "" { [] } else { wrap(x.more, 68) }
+            tall += 18.0 * value.len().to_f32() + 16.0 * more.len().to_f32() + 11.0
+            rows.push((value, more))
+        }
+        lines.push(rows)
+    }
+    let head = 52.0 + if s.view.model.title == "" { 0.0 } else { 19.0 * title.len().to_f32() }
+    let room = std.f32.max(h - 120.0 - head, 80.0)
+    v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
+        v.on_click(.Dismiss)
+        escape(mut v)
+        v.key(.Enter, ui.Mods {}, .Dismiss)
+        let card = v.style(ui.Style {
+            overlay: true, bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.all(12.0)
+            shadow_blur: 30.0, shadow_dy: 10.0, shadow_alpha: 0.45
+        })
+        v.col("card", ui.Box { w: .Fixed(SUMMARY), style: card }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+                v.text("name", pdbv.app.shorten(pdbv.app.stem(s.view.file), 50, false), ink(mut v, t, 18.0, true))
+                v.space()
+                if tall > room { v.text("hint", "Scroll for more", small(mut v, t.subtle)) }
+                tool(mut v, "close", "Close", false, true, t, .Dismiss)
+            }
+            if s.view.model.title != "" {
+                v.col("title", ui.Box { pad: ui.Insets { left: 8.0, bottom: 6.0 } }) { mut v =>
+                    let look = ink(mut v, t, 13.0, false)
+                    for i in 0..title.len() { v.row_ix(i, ui.Box { h: .Fixed(19.0) }) { mut v => v.text("line", title[i], look) } }
+                }
+            }
+            v.scroll("table", ui.Box { h: .Fixed(std.f32.min(tall, room)), pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v =>
+                for i in 0..table.len() {
+                    v.row("title$i", ui.Box { h: .Fixed(34.0), align: .End, pad: ui.Insets { bottom: 5.0 } }) { mut v => heading(mut v, "text", table[i].title.upper(), t) }
+                    for k in 0..table[i].rows.len() { fact(mut v, "fact$i-$k", table[i].rows[k].name, lines[i][k].0, lines[i][k].1, t) }
+                }
+            }
+        }
+    }
+}
+
+/// One line of the summary, with a thin rule above it.
+priv fn fact(mut v: ui.View<Msg>, key: str, name: str, value: [str], more: [str], t: ui.Theme) {
+    let high = 18.0 * value.len().to_f32() + 16.0 * more.len().to_f32() + 10.0
+    v.col(key, ui.Box { h: .Fixed(high + 1.0) }) { mut v =>
+        v.row("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) }) { mut v => () }
+        v.row("cells", ui.Box { h: .Fixed(high), pad: ui.Insets { top: 5.0 } }) { mut v =>
+            v.col("name", ui.Box { w: .Fixed(NAMES) }) { mut v =>
+                v.row("line", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => v.text("text", name, small(mut v, t.muted)) }
+            }
+            v.col("value", ui.Box {}) { mut v =>
+                let look = ink(mut v, t, 13.0, false)
+                let dim = small(mut v, t.muted)
+                for i in 0..value.len() { v.row("v$i", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => v.text("text", value[i], look) } }
+                for i in 0..more.len() { v.row("m$i", ui.Box { h: .Fixed(16.0), align: .Center }) { mut v => v.text("text", more[i], dim) } }
+            }
+        }
+    }
+}
+
+priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     if s.modal == .None { return }
+    if s.modal == .Summary { return summary(s, mut v, t, h) }
     let back = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, 0.45)), pad: ui.Insets { top: 84.0 } })
     v.col("modal", ui.Box { h: .Fill, align: .Center, style: back }) { mut v =>
         v.on_click(.Dismiss)
@@ -611,6 +707,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         tooltip(s, mut v, t, w, h)
         menu(s, mut v, t, w, h)
-        modal(s, mut v, t)
+        modal(s, mut v, t, h)
     }
 }

@@ -34,6 +34,7 @@ pub struct Model {
     pub resolution: Option<f32>
     pub cell: Option<UnitCell>
     pub group: str
+    pub about: About
     /// How the file turns positions into fractions of the cell: rows of three factors and a shift.
     pub frac: Option<[f32; 12]>
     /// What each residue is; `sorts[0]` is unused.
@@ -44,7 +45,7 @@ pub struct Model {
 pub struct BadFile { pub reason: str }
 
 pub fn Model.new() -> Model {
-    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", title: "", method: "", resolution: .None, cell: .None, group: "", frac: .None, sorts: [], compounds: Compounds.new() }
+    Model { atoms: [], first: [0], dropped_altloc: false, entry: "", title: "", method: "", resolution: .None, cell: .None, group: "", about: About {}, frac: .None, sorts: [], compounds: Compounds.new() }
 }
 pub fn Model.len(m: Model) -> u64 { m.atoms.len() }
 pub fn Model.residues(m: Model) -> u64 { m.first.len() - 1 }
@@ -68,7 +69,7 @@ pub fn Model.add(mut m: Model, data: [u8]) fails { BadFile } {
 }
 
 /// Columns `from..to` of a line, without the spaces around them.
-priv fn columns(line: [u8], from: u64, to: u64) -> str {
+fn columns(line: [u8], from: u64, to: u64) -> str {
     let end = if to < line.len() { to } else { line.len() }
     if from >= end { return "" }
     std.text.trim(std.text.from_utf8_lossy(line[from..end]))
@@ -111,7 +112,10 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
         let record = columns(line, 0, 6)
         let het = record.starts_with("HETATM")
         if !het && !record.starts_with("ATOM") {
-            if m.atoms.len() == 0 { m.read_header(line, record) }
+            if m.atoms.len() == 0 {
+                m.read_header(line, record)
+                m.about.read(line, record)
+            }
             continue
         }
         if line.len() < 38 { continue }
@@ -177,6 +181,7 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
             het
         })
     }
+    m.about.finish()
     m.find_sorts()
 }
 
@@ -184,7 +189,7 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
 priv fn Model.read_header(mut m: Model, line: [u8], record: str) {
     match record {
         "HEADER" => if m.entry == "" { m.entry = columns(line, 62, 66) }
-        "TITLE " => {
+        "TITLE" => {
             // The next lines start with a space.
             let more = columns(line, 10, 80)
             m.title = if m.title == "" { more } else { "${m.title} $more" }
@@ -267,13 +272,17 @@ pub const COMPOUNDS: u64 = 40
 
 /// Adds the atoms of an mmCIF file, with the same choices as for a PDB file.
 pub fn Model.add_cif(mut m: Model, data: [u8]) {
-    let c = read_cif(data, ATOM_TAGS)
+    let tags: Vec<str> = [t.clone() for t in ATOM_TAGS]
+    for t in ABOUT_TAGS { tags.push(t.clone()) }
+    let c = read_cif(data, tags)
     if m.atoms.len() == 0 {
         m.entry = c.text(data, 17, 0)
         m.method = c.text(data, 18, 0)
         m.title = std.text.trim(c.text(data, 39, 0).replace("\n", " "))
         m.cell = c.unit_cell(data, 19)
-        m.resolution = resolution_of(c.number(data, 38, 0) ?? 0.0)
+        // Cryo-EM structures have theirs in another table.
+        m.resolution = resolution_of(c.number(data, 38, 0) ?? c.number(data, ATOM_TAGS.len(), 0) ?? 0.0)
+        m.about.read_cif(c, data, ATOM_TAGS.len())
         m.group = c.text(data, 25, 0)
         if c.columns[26].len() > 0 {
             let all: [f32; 12] = [0.0; 12]

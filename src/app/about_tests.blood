@@ -1,0 +1,131 @@
+namespace pdbv.app
+
+const OLD: str = """
+    HEADER    TRANSFERASE/TRANSFERASE INHIBITOR       23-NOV-10   3POZ              
+    TITLE     A KINASE                                                              
+    TITLE    2 OF HUMANS                                                            
+    COMPND    MOL_ID: 1;                                                            
+    COMPND   2 MOLECULE: EPIDERMAL GROWTH                                           
+    COMPND   3 FACTOR RECEPTOR;                                                     
+    COMPND   4 CHAIN: A, B;                                                         
+    COMPND   5 MUTATION: YES;                                                       
+    COMPND   6 MOL_ID: 2;                                                           
+    COMPND   7 MOLECULE: PEPTIDE;                                                   
+    COMPND   8 CHAIN: C                                                             
+    SOURCE    MOL_ID: 2;                                                            
+    SOURCE   2 SYNTHETIC: YES;                                                      
+    SOURCE   3 MOL_ID: 1;                                                           
+    SOURCE   4 ORGANISM_SCIENTIFIC: HOMO SAPIENS;                                   
+    SOURCE   5 EXPRESSION_SYSTEM: SPODOPTERA FRUGIPERDA                             
+    EXPDTA    X-RAY DIFFRACTION                                                     
+    AUTHOR    K.AERTGEERTS,R.SKENE,                                                 
+    AUTHOR   2 S.SOGABE                                                             
+    REVDAT   2   15-JUN-11 3POZ    1       JRNL                                     
+    REVDAT   1   30-MAR-11 3POZ    0                                                
+    JRNL        TITL   STRUCTURAL ANALYSIS                                          
+    JRNL        TITL 2 OF HER2.                                                     
+    JRNL        REF    J.BIOL.CHEM.                  V. 286 18756 2011              
+    JRNL        DOI    10.1074/JBC.M110.206193                                      
+    REMARK   2 RESOLUTION.    1.50 ANGSTROMS.                                       
+    REMARK   3   RESOLUTION RANGE LOW  (ANGSTROMS) : 50.00                          
+    REMARK   3   COMPLETENESS FOR RANGE        (%) : 97.2                           
+    REMARK   3   NUMBER OF REFLECTIONS             : 50707                          
+    REMARK   3   R VALUE     (WORKING + TEST SET) : 0.220                           
+    REMARK   3   R VALUE            (WORKING SET) : 0.219                           
+    REMARK   3   FREE R VALUE                     : 0.243                           
+    REMARK   3   BIN R VALUE           (WORKING SET) : 0.3760                       
+    REMARK   3   BIN FREE R VALUE                    : 0.3860                       
+    CRYST1   46.806   68.881  104.558  90.00  90.00  90.00 P 21 21 21    4          
+    ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00 10.00           C
+    """
+
+const NEW: str = """
+    data_6VXX
+    _entry.id 6VXX
+    _exptl.method 'ELECTRON MICROSCOPY'
+    _em_3d_reconstruction.resolution 2.8
+    _pdbx_database_status.recvd_initial_deposition_date 2020-02-25
+    _cell.length_a 1.0
+    _refine.ls_R_factor_obs 0.1780000
+    loop_
+    _citation.id
+    _citation.title
+    _citation.journal_abbrev
+    _citation.year
+    1 'Another one' Nature 2001
+    primary 'The one' Cell 2020
+    loop_
+    _entity.id
+    _entity.type
+    _entity.src_method
+    _entity.pdbx_description
+    _entity.pdbx_mutation
+    1 polymer man 'Spike glycoprotein' 'R682S, R683G'
+    2 polymer syn Peptide ?
+    3 water nat water ?
+    loop_
+    _entity_poly.entity_id
+    _entity_poly.pdbx_strand_id
+    1 A,B,C
+    2 D
+    _entity_src_gen.entity_id 1
+    _entity_src_gen.pdbx_gene_src_scientific_name 'SARS-CoV-2'
+    _entity_src_gen.pdbx_host_org_scientific_name 'Homo sapiens'
+    loop_
+    _atom_site.group_PDB
+    _atom_site.type_symbol
+    _atom_site.auth_atom_id
+    _atom_site.auth_comp_id
+    _atom_site.auth_asym_id
+    _atom_site.auth_seq_id
+    _atom_site.Cartn_x
+    _atom_site.Cartn_y
+    _atom_site.Cartn_z
+    ATOM C CA GLY A 1 0.0 0.0 0.0
+    """
+
+priv fn view_of(text: str) -> View {
+    let m = pdbv.chem.Model.new()
+    m.add(std.bytes.of_str(text)) catch { _ => () }
+    View.new(move m, "a.pdb")
+}
+
+/// The value and what is below it, or nothing.
+priv fn look_up(v: View, name: str) -> str {
+    for f in v.facts() { for x in f.rows { if x.name == name { return if x.more == "" { x.value.clone() } else { "${x.value}|${x.more}" } } } }
+    ""
+}
+
+test "dates are written out" {
+    assert pdbv.chem.plain_date("2010-11-23") == "23 November 2010" && pdbv.chem.plain_date("23-NOV-10") == "23 November 2010"
+    assert pdbv.chem.plain_date("01-MAY-92") == "1 May 1992" && pdbv.chem.plain_date("") == "" && pdbv.chem.plain_date("2010-13-01") == "2010-13-01"
+}
+
+test "the summary of a PDB file" {
+    let v = view_of(OLD)
+    assert resolution_text(v.model) == "1.50 Å" && method_text(v.model) == "X-ray diffraction"
+    assert v.model.title == "A KINASE OF HUMANS"
+    assert look_up(v, "Authors") == "K.AERTGEERTS; R.SKENE; S.SOGABE"
+    assert look_up(v, "Deposited") == "23 November 2010" && look_up(v, "Released") == "30 March 2011"
+    assert look_up(v, "R-work") == "0.219" && look_up(v, "R-free") == "0.243" && look_up(v, "R value") == ""
+    assert look_up(v, "Resolution") == "1.50 Å|Data from 50.00 Å" && look_up(v, "Reflections") == "50707|97.2% complete"
+    assert look_up(v, "Unit cell") == "46.81 × 68.88 × 104.56 Å|α 90°, β 90°, γ 90°" && look_up(v, "Space group") == "P 21 21 21"
+    assert look_up(v, "2 chains") == "EPIDERMAL GROWTH FACTOR RECEPTOR|Chains A, B\nHOMO SAPIENS, made in SPODOPTERA FRUGIPERDA\nHas mutations"
+    assert look_up(v, "Chain C") == "PEPTIDE|Synthetic"
+    assert look_up(v, "Title") == "STRUCTURAL ANALYSIS OF HER2." && look_up(v, "Journal") == "J.BIOL.CHEM. 286, 18756 (2011)" && look_up(v, "DOI") == "10.1074/jbc.m110.206193"
+}
+
+test "the summary of an mmCIF file, with the resolution of cryo-EM" {
+    let v = view_of(NEW)
+    assert v.model.resolution == .Some(2.8) && look_up(v, "Method") == "Electron microscopy"
+    assert look_up(v, "3 chains") == "Spike glycoprotein|Chains A, B, C\nSARS-CoV-2, made in Homo sapiens\nMutations: R682S, R683G"
+    assert look_up(v, "Chain D") == "Peptide|Synthetic" && look_up(v, "Title") == "The one" && look_up(v, "Journal") == "Cell (2020)"
+    // There is no crystal, and nothing is made up.
+    assert look_up(v, "Unit cell") == "" && look_up(v, "R-free") == "" && look_up(v, "R-work") == "" && look_up(v, "R value") == "0.178"
+}
+
+test "a file that says nothing has a summary of its atoms" {
+    let v = view_of("ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00 10.00           C\n")
+    let f = v.facts()
+    assert f.len() == 1 && f[0].title == "In the file" && look_up(v, "Atoms") == "1|Without hydrogens" && resolution_text(v.model) == ""
+}

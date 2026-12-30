@@ -1,0 +1,215 @@
+/// What a file says about its structure besides the atoms: who, when, how, how well, and of what.
+namespace pdbv.chem
+
+/// One kind of chain.
+pub struct Molecule {
+    pub name: str = ""
+    /// Its chains, such as `A,B`.
+    pub chains: str = ""
+    pub organism: str = ""
+    /// The organism that made it, if it was another one.
+    pub host: str = ""
+    pub mutation: str = ""
+}
+
+/// Everything is empty where the file doesn't say it. Numbers are as the file writes them.
+pub struct About {
+    pub class: str = ""
+    pub authors: Vec<str> = []
+    pub deposited: str = ""
+    pub released: str = ""
+    pub paper: str = ""
+    pub journal: str = ""
+    pub volume: str = ""
+    pub page: str = ""
+    pub year: str = ""
+    pub doi: str = ""
+    /// The other end of the resolution range.
+    pub low: str = ""
+    /// Of all reflections, for files without the next two.
+    pub r_all: str = ""
+    pub r_work: str = ""
+    pub r_free: str = ""
+    pub reflections: str = ""
+    pub complete: str = ""
+    pub molecules: Vec<Molecule> = []
+    /// The COMPND and SOURCE records of a PDB file, until all of them are read.
+    compnd: str = ""
+    source: str = ""
+}
+
+/// The columns of an mmCIF file, which come after the others of `ATOM_TAGS`.
+pub const ABOUT_TAGS: [str; 32] = [
+    "_em_3d_reconstruction.resolution",
+    "_refine.ls_d_res_low", "_refine.ls_r_factor_r_work", "_refine.ls_r_factor_obs", "_refine.ls_r_factor_r_free",
+    "_refine.ls_number_reflns_obs", "_refine.ls_percent_reflns_obs",
+    "_pdbx_database_status.recvd_initial_deposition_date", "_pdbx_audit_revision_history.revision_date",
+    "_struct_keywords.pdbx_keywords", "_audit_author.name",
+    "_citation.id", "_citation.title", "_citation.journal_abbrev", "_citation.journal_volume", "_citation.page_first", "_citation.year", "_citation.pdbx_database_id_doi",
+    "_entity.id", "_entity.type", "_entity.pdbx_description", "_entity.pdbx_mutation",
+    "_entity_poly.entity_id", "_entity_poly.pdbx_strand_id",
+    "_entity_src_gen.entity_id", "_entity_src_gen.pdbx_gene_src_scientific_name", "_entity_src_gen.pdbx_host_org_scientific_name",
+    "_entity_src_nat.entity_id", "_entity_src_nat.pdbx_organism_scientific",
+    "_pdbx_entity_src_syn.entity_id", "_pdbx_entity_src_syn.organism_scientific",
+    "_entity.src_method",
+]
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// `2010-11-23` and `23-NOV-10` as `23 November 2010`. Anything else stays as it is.
+pub fn plain_date(text: str) -> str {
+    let p = text.trim().split("-")
+    if p.len() != 3 { return text.trim() }
+    if p[0].len() == 4 {
+        let month = std.num.parse_u64(p[1]) ?? 0
+        let day = std.num.parse_u64(p[2]) ?? 0
+        return if month < 1 || month > 12 || day == 0 { text.trim() } else { "$day ${MONTHS[month - 1]} ${p[0]}" }
+    }
+    let day = std.num.parse_u64(p[0]) ?? 0
+    let year = std.num.parse_u64(p[2]) ?? 0
+    for m in MONTHS {
+        if day > 0 && p[2].len() == 2 && m[0..3].upper() == p[1].upper() { return "$day $m ${if year < 70 { 2000 + year } else { 1900 + year }}" }
+    }
+    text.trim()
+}
+
+/// Adds a line of a text that goes on over several.
+priv fn longer(old: str, more: str) -> str { if old == "" { more.clone() } else if old.ends_with("-") { "$old$more" } else { "$old $more" } }
+
+/// The value of a `NAME   : VALUE` line of REMARK 3.
+priv fn after_colon(text: str) -> str {
+    let at = text.find(":") ?? return ""
+    let value = text[at + 1..text.len()].trim()
+    if value == "NULL" { "" } else { value }
+}
+
+/// Reads a line of a PDB file that stands before the atoms.
+pub fn About.read(mut a: About, line: [u8], record: str) {
+    match record {
+        "HEADER" => {
+            a.class = columns(line, 10, 50)
+            a.deposited = plain_date(columns(line, 50, 59))
+        }
+        "REVDAT" => if columns(line, 7, 10) == "1" && a.released == "" { a.released = plain_date(columns(line, 13, 22)) }
+        "AUTHOR" => for name in columns(line, 10, 79).split(",") { if name.trim() != "" { a.authors.push(name.trim()) } }
+        "COMPND" => a.compnd = longer(a.compnd, columns(line, 10, 80))
+        "SOURCE" => a.source = longer(a.source, columns(line, 10, 80))
+        "JRNL" => match columns(line, 12, 16) {
+            "TITL" => a.paper = longer(a.paper, columns(line, 19, 79))
+            "REF" => {
+                a.journal = longer(a.journal, columns(line, 19, 47))
+                if a.volume == "" { a.volume = columns(line, 51, 55) }
+                if a.page == "" { a.page = columns(line, 56, 61) }
+                if a.year == "" { a.year = columns(line, 62, 66) }
+            }
+            // It continues without a space.
+            "DOI" => a.doi = "${a.doi}${columns(line, 19, 79).lower()}"
+            _ => ()
+        }
+        "REMARK" => {
+            let text = columns(line, 7, 80)
+            if !text.starts_with("3 ") { return }
+            let name = text[1..text.find(":") ?? text.len()].trim()
+            // The first one counts; the bins come later.
+            if name == "RESOLUTION RANGE LOW  (ANGSTROMS)" || name == "RESOLUTION RANGE LOW (ANGSTROMS)" { if a.low == "" { a.low = after_colon(text) } }
+            else if name.starts_with("R VALUE") && name.ends_with("(WORKING SET)") { if a.r_work == "" { a.r_work = after_colon(text) } }
+            else if name.starts_with("R VALUE") && name.ends_with("(WORKING + TEST SET)") { if a.r_all == "" { a.r_all = after_colon(text) } }
+            else if name == "FREE R VALUE" { if a.r_free == "" { a.r_free = after_colon(text) } }
+            else if name == "NUMBER OF REFLECTIONS" { if a.reflections == "" { a.reflections = after_colon(text) } }
+            else if name.starts_with("COMPLETENESS FOR RANGE") { if a.complete == "" { a.complete = after_colon(text) } }
+        }
+        _ => ()
+    }
+}
+
+/// The parts of a COMPND or SOURCE text, which is `NAME: VALUE; NAME: VALUE`.
+priv fn parts(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in text.split(";") {
+        let at = p.find(":") ?? continue
+        out.push((p[0..at].trim(), p[at + 1..p.len()].trim()))
+    }
+    out
+}
+
+/// Makes the molecules of a PDB file, once all its lines are read.
+pub fn About.finish(mut a: About) {
+    if a.compnd == "" { return }
+    let ids: Vec<str> = []
+    for p in parts(a.compnd) {
+        if p.0 == "MOL_ID" {
+            ids.push(p.1.clone())
+            a.molecules.push(Molecule {})
+        }
+        if a.molecules.len() == 0 { continue }
+        let k = a.molecules.len() - 1
+        match p.0 {
+            "MOLECULE" => a.molecules[k].name = p.1.clone()
+            "CHAIN" => a.molecules[k].chains = p.1.replace(" ", "")
+            "MUTATION" => a.molecules[k].mutation = if p.1 == "YES" { "yes" } else { p.1.clone() }
+            _ => ()
+        }
+    }
+    let now = ids.len()
+    for p in parts(a.source) {
+        if p.0 == "MOL_ID" {
+            now = ids.len()
+            for i in 0..ids.len() { if ids[i] == p.1 { now = i } }
+        }
+        if now >= ids.len() { continue }
+        match p.0 {
+            "ORGANISM_SCIENTIFIC" => a.molecules[now].organism = p.1.clone()
+            "SYNTHETIC" => if a.molecules[now].organism == "" { a.molecules[now].organism = "Synthetic" }
+            "EXPRESSION_SYSTEM" => a.molecules[now].host = p.1.clone()
+            _ => ()
+        }
+    }
+    a.compnd = ""
+    a.source = ""
+}
+
+/// Text of column `k` of `ABOUT_TAGS`, on one line.
+priv fn Cif.fact(c: Cif, data: [u8], first: u64, k: u64, row: u64) -> str { std.text.trim(c.text(data, first + k, row).replace("\n", " ")) }
+
+/// The row where column `k` says `id`.
+priv fn Cif.row_of(c: Cif, data: [u8], first: u64, k: u64, id: str) -> Option<u64> {
+    for row in 0..c.columns[first + k].len() { if c.text(data, first + k, row) == id { return .Some(row) } }
+    .None
+}
+
+/// Reads an mmCIF file, where `ABOUT_TAGS` start at column `first`.
+pub fn About.read_cif(mut a: About, c: Cif, data: [u8], first: u64) {
+    a.low = c.fact(data, first, 1, 0)
+    a.r_work = c.fact(data, first, 2, 0)
+    a.r_all = c.fact(data, first, 3, 0)
+    a.r_free = c.fact(data, first, 4, 0)
+    a.reflections = c.fact(data, first, 5, 0)
+    a.complete = c.fact(data, first, 6, 0)
+    a.deposited = plain_date(c.fact(data, first, 7, 0))
+    a.released = plain_date(c.fact(data, first, 8, 0))
+    a.class = c.fact(data, first, 9, 0)
+    for row in 0..c.columns[first + 10].len() { a.authors.push(c.fact(data, first, 10, row)) }
+    let paper = c.row_of(data, first, 11, "primary") ?? 0
+    a.paper = c.fact(data, first, 12, paper)
+    a.journal = c.fact(data, first, 13, paper)
+    a.volume = c.fact(data, first, 14, paper)
+    a.page = c.fact(data, first, 15, paper)
+    a.year = c.fact(data, first, 16, paper)
+    a.doi = c.fact(data, first, 17, paper)
+    for row in 0..c.columns[first + 18].len() {
+        if c.text(data, first + 19, row) != "polymer" { continue }
+        let id = c.text(data, first + 18, row)
+        let m = Molecule { name: c.fact(data, first, 20, row), mutation: c.fact(data, first, 21, row) }
+        if c.row_of(data, first, 22, id) is .Some(i) { m.chains = c.fact(data, first, 23, i).replace(" ", "") }
+        if c.row_of(data, first, 24, id) is .Some(i) {
+            m.organism = c.fact(data, first, 25, i)
+            m.host = c.fact(data, first, 26, i)
+        } else if c.row_of(data, first, 27, id) is .Some(i) {
+            m.organism = c.fact(data, first, 28, i)
+        } else if c.row_of(data, first, 29, id) is .Some(i) {
+            m.organism = c.fact(data, first, 30, i)
+        }
+        if m.organism == "" && c.text(data, first + 31, row) == "syn" { m.organism = "Synthetic" }
+        a.molecules.push(m)
+    }
+}

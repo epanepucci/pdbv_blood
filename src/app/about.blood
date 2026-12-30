@@ -1,0 +1,128 @@
+/// The summary of a structure: what its file says, as a table.
+namespace pdbv.app
+
+/// A line of the table. `more` is less important and goes below the value.
+pub struct Fact { pub name: str, pub value: str, pub more: str = "" }
+
+pub struct Facts { pub title: str, pub rows: Vec<Fact> }
+
+/// The most molecules, and the most authors, that are listed.
+const MOLECULES: u64 = 40
+const AUTHORS: u64 = 12
+
+priv fn Facts.add(mut f: Facts, name: str, value: str, more: str) {
+    if value != "" { f.rows.push(Fact { name: name.clone(), value: value.clone(), more: more.clone() }) }
+}
+
+/// `1.50 Å`, or nothing when the file doesn't say.
+pub fn resolution_text(m: pdbv.chem.Model) -> str { if m.resolution is .Some(r) { "${pdbv.plots.fixed(r, 0, 2)} Å" } else { "" } }
+
+/// The words of a text that is all in capitals, such as `X-RAY DIFFRACTION`, as in a sentence.
+pub fn method_text(m: pdbv.chem.Model) -> str {
+    let s = m.method.trim()
+    if s == "" { return "" }
+    let low = s.lower()
+    "${low[0..1].upper()}${low[1..low.len()]}".replace("nmr", "NMR").replace("Nmr", "NMR")
+}
+
+/// Whether the file is of a crystal, so that its cell means something.
+priv fn crystal(m: pdbv.chem.Model) -> bool {
+    let s = m.method.upper()
+    s == "" || s.contains("DIFFRACTION") || s.contains("CRYSTALLOGRAPHY")
+}
+
+/// An R value with three digits. Some files write more.
+priv fn factor(text: str) -> str {
+    let x = std.num.parse_f32(text) catch { _ => return text.clone() }
+    pdbv.plots.fixed(x, 0, 3)
+}
+
+priv fn angle(x: f32) -> str {
+    let s = pdbv.plots.fixed(x, 0, 2)
+    if s.ends_with(".00") { s[0..s.len() - 3].clone() } else { s.clone() }
+}
+
+priv fn chains_text(chains: str) -> (str, str) {
+    let list = [c.trim() for c in chains.split(",") if c.trim() != ""]
+    if list.len() == 0 { return ("Molecule", "") }
+    if list.len() == 1 { return ("Chain ${list[0]}", "") }
+    let all = ""
+    for c in list { all = if all == "" { c.clone() } else { "$all, $c" } }
+    ("${list.len()} chains", all)
+}
+
+pub fn View.facts(v: View) -> Vec<Facts> {
+    let m: view pdbv.chem.Model = v.model
+    let a: view pdbv.chem.About = m.about
+    let entry = Facts { title: "Entry", rows: [] }
+    entry.add("PDB code", m.entry.upper(), "")
+    entry.add("Class", a.class, "")
+    let names = ""
+    for i in 0..std.num.min(a.authors.len(), AUTHORS) { names = if i == 0 { a.authors[i].clone() } else { "$names; ${a.authors[i]}" } }
+    if a.authors.len() > AUTHORS { names = "$names; and ${a.authors.len() - AUTHORS} more" }
+    entry.add("Authors", names, "")
+    entry.add("Deposited", a.deposited, "")
+    entry.add("Released", a.released, "")
+
+    let how = Facts { title: "Experiment", rows: [] }
+    how.add("Method", method_text(m), "")
+    let low = std.num.parse_f32(a.low) ?? 0.0
+    how.add("Resolution", resolution_text(m), if low > 0.0 { "Data from ${pdbv.plots.fixed(low, 0, 2)} Å" } else { "" })
+    if a.r_work == "" { how.add("R value", factor(a.r_all), "") }
+    how.add("R-work", factor(a.r_work), "")
+    how.add("R-free", factor(a.r_free), "")
+    how.add("Reflections", a.reflections, if a.complete != "" { "${a.complete}% complete" } else { "" })
+    if crystal(m) && m.cell is .Some(u) {
+        how.add("Space group", m.group, "")
+        how.add("Unit cell", "${pdbv.plots.fixed(u.a, 0, 2)} × ${pdbv.plots.fixed(u.b, 0, 2)} × ${pdbv.plots.fixed(u.c, 0, 2)} Å", "α ${angle(u.alpha)}°, β ${angle(u.beta)}°, γ ${angle(u.gamma)}°")
+    }
+
+    let what = Facts { title: "Molecules", rows: [] }
+    for i in 0..std.num.min(a.molecules.len(), MOLECULES) {
+        let x: view pdbv.chem.Molecule = a.molecules[i]
+        let (label, chains) = chains_text(x.chains)
+        let more = if chains != "" { "Chains $chains" } else { "" }
+        let from = if x.organism != "" && x.host != "" && x.organism.lower() != x.host.lower() { "${x.organism}, made in ${x.host}" } else { x.organism.clone() }
+        if from != "" { more = if more == "" { from } else { "$more\n$from" } }
+        if x.mutation != "" {
+            let changed = if x.mutation == "yes" { "Has mutations" } else { "Mutations: ${x.mutation}" }
+            more = if more == "" { changed } else { "$more\n$changed" }
+        }
+        what.add(label, if x.name == "" { "Not named" } else { x.name.clone() }, more)
+    }
+    if a.molecules.len() > MOLECULES { what.add("Others", "${a.molecules.len() - MOLECULES} more kinds of chains", "") }
+
+    let small = Facts { title: "Ligands, sugars and ions", rows: [] }
+    for g in guest_groups(m) {
+        let full = m.full_name(g.1[0])
+        let place = if g.1.len() == 1 { m.atoms[m.span(g.1[0]).0].resid.trim() } else { "× ${g.1.len()}" }
+        small.add("${g.0}  $place", if full == "" { g.0.clone() } else { full.clone() }, "")
+    }
+
+    let count = Facts { title: "In the file", rows: [] }
+    let waters: u64 = 0
+    let chains: Vec<str> = []
+    for r in 1..m.residues() + 1 {
+        if m.sort(r) == .Water { waters += 1 }
+        let c = m.atoms[m.span(r).0].chain.clone()
+        if !chains.contains(c) { chains.push(c) }
+    }
+    count.add("Atoms", "${m.len()}", if m.dropped_altloc { "Without hydrogens, and with the first of alternative conformations only" } else { "Without hydrogens" })
+    count.add("Residues", "${m.residues()}", if waters == 0 { "" } else if waters == 1 { "1 of them is a water" } else { "$waters of them are waters" })
+    count.add("Chains", "${chains.len()}", "")
+    // Files from NMR have zeros.
+    if m.mean_bfact() > 0.0 { count.add("Mean B-factor", "${pdbv.plots.fixed(m.mean_bfact(), 0, 1)} Å²", "") }
+
+    let paper = Facts { title: "Publication", rows: [] }
+    paper.add("Title", a.paper, "")
+    let source = a.journal.clone()
+    if a.volume != "" { source = "$source ${a.volume}" }
+    if a.page != "" { source = "$source, ${a.page}" }
+    if a.year != "" { source = "$source (${a.year})" }
+    paper.add("Journal", source.trim(), "")
+    paper.add("DOI", a.doi, "")
+
+    let all: Vec<Facts> = [move entry, move how, move what, move small, move count, move paper]
+    all.retain { f => f.rows.len() > 0 }
+    all
+}

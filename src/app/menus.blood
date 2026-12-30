@@ -65,10 +65,8 @@ priv fn none_or(list: Vec<Item>, text: str) -> Vec<Item> {
     if list.len() > 0 { list } else { [Item { label: text.clone(), title: true }] }
 }
 
-/// The ligands, sugars and ions by name. Those with several residues have a menu of them. Names are
-/// followed by the full one, up to `most` characters of it.
-pub fn guest_menu(v: View, most: u64) -> Vec<Item> {
-    let m: view pdbv.chem.Model = v.model
+/// The ligands, sugars and ions by name, with the residues of each.
+pub fn guest_groups(m: pdbv.chem.Model) -> Vec<(str, Vec<u64>)> {
     let groups: Vec<(str, Vec<u64>)> = []
     let at: std.Map<str, u64> = std.Map.new()
     for r in 1..m.residues() + 1 {
@@ -80,8 +78,15 @@ pub fn guest_menu(v: View, most: u64) -> Vec<Item> {
             groups.push((name, [r]))
         }
     }
+    groups
+}
+
+/// The ligands, sugars and ions by name. Those with several residues have a menu of them. Names are
+/// followed by the full one, up to `most` characters of it.
+pub fn guest_menu(v: View, most: u64) -> Vec<Item> {
+    let m: view pdbv.chem.Model = v.model
     let out: Vec<Item> = []
-    for g in groups {
+    for g in guest_groups(m) {
         let rows = g.1.clone()
         let full = if most > 0 { shorten(m.full_name(rows[0]), most, false) } else { "" }
         let more = if full == "" || full == g.0 { "" } else { "  $full" }
