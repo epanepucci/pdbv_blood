@@ -217,6 +217,8 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
         }
     }
     let (lines, labels) = a.view.measures()
+    let widths = [a.canvas.fonts[small].width(l.text) for l in labels]
+    let lettering = Lettering { ascent: a.canvas.fonts[small].ascent, descent: a.canvas.fonts[small].descent }
     let eyes: Vec<f32> = if a.view.stereo { [-1.0, 1.0] } else { [0.0] }
     for eye in eyes {
         let half = area.w / 2
@@ -228,11 +230,9 @@ priv fn App.draw_main(mut a: App, i: u64) needs { pdbv.win.C, std.Unsafe } {
         let pass = pdbv.win.Pass { area, clip, matrix, width: a.view.width, fade, depth: true, haze: a.view.style.fade, shine: a.view.style.shine }
         for k in 0..OBJ_COUNT { if a.view.objects[k].visible { a.canvas.draw(a.stored[k], pass) } }
         a.canvas.draw_once(lines, pass)
-        for l in labels {
-            let c = matrix.apply(l.at)
-            if c.x.abs() > 1.0 || c.y.abs() > 1.0 || c.z.abs() > 1.0 { continue }
-            let p = area.to_pixels(c)
-            let color = if a.view.depth_cue { blend(l.color, background, p.z * a.view.style.fade) } else { l.color }
+        for p in place_labels(labels, widths, matrix, area, lettering) {
+            let l: view Label = labels[p.label]
+            let color = if a.view.depth_cue { blend(l.color, background, p.depth * a.view.style.fade) } else { l.color }
             a.canvas.text(target, small, p.x, p.y, l.text, color, clip)
         }
     }

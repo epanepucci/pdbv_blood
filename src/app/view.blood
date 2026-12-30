@@ -76,9 +76,6 @@ pub const UNDO_ANGLE: u32 = 7
 /// A bookmark replaced the measurements.
 pub const UNDO_MEASURES: u32 = 8
 
-/// A piece of text at a point of the model.
-pub struct Label { pub at: pdbv.chem.V3, pub text: str, pub color: u32 }
-
 pub struct RamaPlot {
     pub rows: Vec<pdbv.plots.Rama>
     pub regions: bool = true
@@ -939,7 +936,7 @@ pub fn View.measures(v: View) -> (pdbv.gfx.Mesh, Vec<Label>) {
     for i in v.names {
         let a = v.model.atoms.get_view(i) ?? continue
         let what: view str = if a.kind == pdbv.chem.ATOM_CA { a.resname } else { a.name }
-        labels.push(Label { at: a.at, text: "$what ${a.resid}", color: pdbv.chem.rgb(pdbv.chem.WHITE) })
+        labels.push(Label { at: a.at, text: "$what ${a.resid}", color: pdbv.chem.rgb(pdbv.chem.WHITE), hold: .Atom })
     }
     mesh.pen(0, 1)
     for d in v.distances {
@@ -955,14 +952,17 @@ pub fn View.measures(v: View) -> (pdbv.gfx.Mesh, Vec<Label>) {
         mesh.line(v.at(t.0), v.at(t.1), green)
         mesh.line(v.at(t.1), v.at(t.2), green)
         mesh.line(v.at(t.2), v.at(t.3), green)
-        let text = " ${pdbv.plots.fixed(v.model.dihedral(t.0, t.1, t.2, t.3), 0, 2)}"
+        let text = " ${pdbv.plots.fixed(v.model.dihedral(t.0, t.1, t.2, t.3), 0, 1)}°"
         labels.push(Label { at: v.at(t.1).mid(v.at(t.2)), text, color: green })
     }
     for t in v.angles {
+        mesh.pen(0, 2)
         mesh.line(v.at(t.0), v.at(t.1), cyan)
         mesh.line(v.at(t.1), v.at(t.2), cyan)
+        mesh.pen(0, 0)
+        let middle = angle_arc(mut mesh, v.at(t.0), v.at(t.1), v.at(t.2), cyan)
         let angle = pdbv.chem.angle_at(v.at(t.0), v.at(t.1), v.at(t.2))
-        labels.push(Label { at: v.at(t.1), text: " ${pdbv.plots.fixed(angle, 0, 2)}", color: cyan })
+        labels.push(Label { at: middle, text: "${pdbv.plots.fixed(angle, 0, 1)}°", color: cyan, hold: .Away(v.at(t.1)) })
     }
     for j in v.joins {
         mesh.pen(j.width, j.style)

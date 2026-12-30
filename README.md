@@ -205,6 +205,7 @@ The molecule is still drawn with OpenGL through X, so a Wayland desktop needs Xw
 - The Ramachandran plot has the Top8000 regions in place of PROCHECK's, and no theoretical ones.
 - A click in a plot always moves the molecule there. Centering on the whole molecule also resets the zoom.
 - Ligands are shown from the start, and residues can be sticks or balls and sticks. The original draws lines only.
+- Angles have an arc, and the numbers of measurements move aside when they would cover another label. The original writes an angle on top of the atom's label.
 - H shows the hydrogen bonds of the whole residue and checks who gives the hydrogen and the angles. The original shows everything within 2.3 to 3.3 Å of one atom.
 - The chi plot has the standard angles. The original takes the smallest one where a side chain forks.
 - `-b` colours the main window too.

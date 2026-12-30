@@ -78,7 +78,8 @@ test "measuring needs enough picks" {
     v.act(.Distance)
     let (mesh, labels) = v.measures()
     assert labels.len() == 7
-    assert mesh.verts.len() == 12
+    // Three lines, and an angle with two and an arc of 24.
+    assert mesh.verts.len() == 12 + 48
     assert labels[4].text == " 3.60"
 }
 

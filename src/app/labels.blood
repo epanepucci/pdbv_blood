@@ -1,0 +1,110 @@
+/// The labels of atoms and measurements, and where they go so that they don't cover each other.
+namespace pdbv.app
+
+/// How a label is placed: an atom's own stays beside it, those of measurements make room for others.
+@derive(Copy)
+pub enum Hold {
+    Atom
+    Beside
+    /// Centred, on the far side as seen from this point.
+    Away(pdbv.chem.V3)
+}
+
+/// A piece of text at a point of the model.
+pub struct Label { pub at: pdbv.chem.V3, pub text: str, pub color: u32, pub hold: Hold = .Beside }
+
+/// The font of the labels, in pixels, and how far they are from their point.
+@derive(Copy)
+pub struct Lettering { pub ascent: f32, pub descent: f32, pub dx: f32 = 0.0, pub dy: f32 = 0.0 }
+
+/// Where a label's text starts, and how deep its point is, from 0 to 1.
+@derive(Copy)
+pub struct Placed { pub label: u64, pub x: f32, pub y: f32, pub depth: f32 }
+
+@derive(Copy)
+struct Box { x: f32, y: f32, w: f32, h: f32 }
+
+priv fn Box.meets(a: Box, b: Box) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+priv fn free(b: Box, taken: Vec<Box>) -> bool {
+    for t in taken { if b.meets(t) { return false } }
+    true
+}
+
+/// Places the labels that can be seen. `widths` are those of their texts. A measurement that would
+/// cover another label moves to the nearest place that is free.
+pub fn place_labels(labels: [Label], widths: [f32], matrix: pdbv.gfx.Mat, area: pdbv.gfx.Rect, font: Lettering) -> Vec<Placed> {
+    let out: Vec<Placed> = []
+    let taken: Vec<Box> = []
+    let h = font.ascent + font.descent
+    // Those of atoms come first, because they don't move.
+    for atoms in [true, false] {
+        for i in 0..labels.len() {
+            if (labels[i].hold is .Atom) != atoms { continue }
+            let c = matrix.apply(labels[i].at)
+            if c.x.abs() > 1.0 || c.y.abs() > 1.0 || c.z.abs() > 1.0 { continue }
+            let p = area.to_pixels(c)
+            let w = widths[i]
+            let b = Box { x: p.x + font.dx, y: p.y + font.dy - font.descent, w, h }
+            if labels[i].hold is .Away(from) {
+                let q = area.to_pixels(matrix.apply(from))
+                let dx = p.x - q.x
+                let dy = p.y - q.y
+                let far = std.f32.sqrt(dx * dx + dy * dy)
+                // Seen from the side there is no direction; above is as good as any.
+                if far < 0.5 { dx = 0.0; dy = 1.0 } else { dx = dx / far; dy = dy / far }
+                let reach = 0.3 * h + dx.abs() * w / 2.0 + dy.abs() * h / 2.0
+                b.x = p.x + dx * reach - w / 2.0
+                b.y = p.y + dy * reach - h / 2.0
+            }
+            if !atoms { b = nearest_free(b, taken) }
+            // The circle around a selected atom also needs room.
+            taken.push(if atoms { Box { x: p.x - font.dx, w: w + 2.0 * font.dx, ..b } } else { b })
+            out.push(Placed { label: i, x: b.x, y: b.y + font.descent, depth: p.z })
+        }
+    }
+    out
+}
+
+/// The box, or the nearest place around it where it meets no other. Stays when there is none near.
+priv fn nearest_free(b: Box, taken: Vec<Box>) -> Box {
+    if free(b, taken) { return b }
+    for ring in 1..13 {
+        let r = ring.to_f32() * b.h / 3.0
+        for k in 0..16 {
+            // Up and down first, which is the shortest way past a line of text.
+            let (s, c) = std.f32.sin_cos((k / 2).to_f32() * std.f32.PI / 8.0)
+            let side: f32 = if k % 2 == 0 { 1.0 } else { -1.0 }
+            let moved = Box { x: b.x + s * r * side, y: b.y + c * r * side, ..b }
+            if free(moved, taken) { return moved }
+        }
+    }
+    b
+}
+
+/// An arc between the arms of the angle `a`, `b`, `c`, as a line, and the point in its middle.
+pub fn angle_arc(mut mesh: pdbv.gfx.Mesh, a: pdbv.chem.V3, b: pdbv.chem.V3, c: pdbv.chem.V3, rgb: u32) -> pdbv.chem.V3 {
+    let r = std.f32.clamp(0.35 * std.f32.min(a.dist(b), c.dist(b)), 0.0, 1.2)
+    let angle = pdbv.chem.angle_at(a, b, c) * std.f32.PI / 180.0
+    if r < 0.001 || angle.is_nan() { return b }
+    let x = a.sub(b).unit()
+    // At right angles to the first arm, towards the second.
+    let to = c.sub(b).unit()
+    let y = to.sub(x.times(x.dot(to)))
+    if y.dot(y) < 0.000001 {
+        // The arms are in one line, so any direction will do.
+        y = x.cross(if x.x.abs() < 0.8 { pdbv.chem.v3(1.0, 0.0, 0.0) } else { pdbv.chem.v3(0.0, 1.0, 0.0) })
+    }
+    y = y.unit()
+    let steps: u64 = 24
+    let last = b.add(x.times(r))
+    let middle = last
+    for i in 1..steps + 1 {
+        let (s, k) = std.f32.sin_cos(angle * i.to_f32() / steps.to_f32())
+        let next = b.add(x.times(r * k)).add(y.times(r * s))
+        mesh.line(last, next, rgb)
+        last = next
+        if i == steps / 2 { middle = next }
+    }
+    middle
+}

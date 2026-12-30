@@ -96,6 +96,8 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
     }
     let (lines, labels) = v.measures()
     let font = s.canvas.font("sans-serif", v.style.label * scale)
+    let widths = [s.canvas.fonts[font].width(l.text) for l in labels]
+    let lettering = pdbv.app.Lettering { ascent: s.canvas.fonts[font].ascent, descent: s.canvas.fonts[font].descent, dx: 9.0 * scale, dy: 5.0 * scale }
     let eyes: Vec<f32> = if v.stereo { [-1.0, 1.0] } else { [0.0] }
     for eye in eyes {
         let half = w / 2
@@ -116,12 +118,9 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
             circles.ellipse(p.x / scale, p.y / scale, 7.0, 7.0, false, r.color)
         }
         s.canvas.draw_once(circles, pdbv.win.Pass { clip, ..flat })
-        for l in labels {
-            let c = matrix.apply(l.at)
-            if c.x.abs() > 1.0 || c.y.abs() > 1.0 || c.z.abs() > 1.0 { continue }
-            let p = full.to_pixels(c)
-            let color = if paper.light { darker(l.color) } else { l.color }
-            s.canvas.text(target, font, p.x + 9.0 * scale, p.y + 5.0 * scale, l.text, color, clip)
+        for p in pdbv.app.place_labels(labels, widths, matrix, full, lettering) {
+            let l: view pdbv.app.Label = labels[p.label]
+            s.canvas.text(target, font, p.x, p.y, l.text, if paper.light { darker(l.color) } else { l.color }, clip)
         }
     }
     let figures = pdbv.gfx.Mesh.new()
