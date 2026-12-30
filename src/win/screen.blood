@@ -149,6 +149,9 @@ pub fn Screen.add(mut s: Screen, move kind: Kind, title: str, x: i32, y: i32, w:
         let name = c_bytes(title)
         C.store_name(s.display, id, name)
         C.change_property(s.display, id, s.net_name, s.utf8, 8, 0, name, title.len().to_i32())
+        // Type 6 is CARDINAL.
+        let icon = icon_words()
+        C.change_words(s.display, id, C.intern_atom(s.display, c"_NET_WM_ICON", 0), 6, 32, 0, icon, icon.len().to_i32())
     }
     C.make_current(s.display, id, s.context)
     s.windows.push(Window { id, kind, w, h, target: Target.none(), dirty: true, mapped: false, interval: -1 })

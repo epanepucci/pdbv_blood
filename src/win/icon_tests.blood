@@ -1,0 +1,10 @@
+namespace pdbv.win
+
+test "the icon has a blue ring, a red atom and nothing around them" {
+    let p = icon(128)
+    assert p.len() == 128 * 128
+    assert p[0] == 0 && p[46 * 128 + 66] == 0 && p[127 * 128 + 127] == 0
+    assert p[46 * 128 + 97] == 0xff5b8def && p[111 * 128 + 36] == 0xffe5484d
+    let w = icon_words()
+    assert w.len() == 4 * 2 + 16 * 16 + 32 * 32 + 48 * 48 + 128 * 128 && w[0] == 16 && w[258] == 32
+}

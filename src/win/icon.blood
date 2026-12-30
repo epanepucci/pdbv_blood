@@ -1,0 +1,58 @@
+/// The program's icon, a ring with a tail like the letter p. It is the same as `assets/logo.svg`.
+namespace pdbv.win
+
+const RING: [(f32, f32); 6] = [(66.88, 11.1), (97.75, 28.93), (97.75, 64.58), (66.88, 82.4), (36.0, 64.58), (36.0, 28.93)]
+const TAIL: (f32, f32) = (36.0, 111.15)
+const HALF: f32 = 6.325
+const ATOM: f32 = 12.07
+
+/// How far a point is from the line between two others.
+priv fn from_line(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let t = std.f32.clamp(((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy), 0.0, 1.0)
+    let ex = x - a.0 - t * dx
+    let ey = y - a.1 - t * dy
+    std.f32.sqrt(ex * ex + ey * ey)
+}
+
+/// The icon `n` pixels wide and high, from the top left, as `0xAARRGGBB`.
+pub fn icon(n: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let step = 128.0 / n.to_f32()
+    for row in 0..n {
+        for column in 0..n {
+            let x = (column.to_f32() + 0.5) * step
+            let y = (row.to_f32() + 0.5) * step
+            let line = from_line(x, y, RING[4], TAIL)
+            for i in 0..6u64 { line = std.f32.min(line, from_line(x, y, RING[i], RING[(i + 1) % 6])) }
+            let dx = x - TAIL.0
+            let dy = y - TAIL.1
+            // Pixels at an edge are partly covered.
+            let blue = std.f32.clamp((HALF - line) / step + 0.5, 0.0, 1.0)
+            let red = std.f32.clamp((ATOM - std.f32.sqrt(dx * dx + dy * dy)) / step + 0.5, 0.0, 1.0)
+            let alpha = red + blue * (1.0 - red)
+            if alpha <= 0.0 {
+                out.push(0)
+                continue
+            }
+            out.push(((alpha * 255.0).round().to_u32() << 24) | shade(0xe5, 0x5b, red / alpha, 16) | shade(0x48, 0x8d, red / alpha, 8) | shade(0x4d, 0xef, red / alpha, 0))
+        }
+    }
+    out
+}
+
+priv fn shade(a: u32, b: u32, part: f32, shift: u32) -> u32 {
+    (a.to_f32() * part + b.to_f32() * (1.0 - part)).round().to_u32() << shift
+}
+
+/// The icon in several sizes, as `_NET_WM_ICON` wants it: width, height and pixels, a word for each.
+pub fn icon_words() -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in [16u64, 32, 48, 128] {
+        out.push(n)
+        out.push(n)
+        for p in icon(n) { out.push(p.to_u64()) }
+    }
+    out
+}

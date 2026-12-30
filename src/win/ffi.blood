@@ -21,6 +21,8 @@ pub extern service C {
     fn move_resize(d: u64, w: u64, x: i32, y: i32, width: u32, height: u32) = "XMoveResizeWindow"
     fn store_name(d: u64, w: u64, @ptr name: [u8]) = "XStoreName"
     fn change_property(d: u64, w: u64, property: u64, type_: u64, format: i32, mode: i32, @ptr data: [u8], n: i32) = "XChangeProperty"
+    /// The same, for data of 32 bits, which Xlib takes as a word each.
+    fn change_words(d: u64, w: u64, property: u64, type_: u64, format: i32, mode: i32, @ptr data: [u64], n: i32) = "XChangeProperty"
     fn set_protocols(d: u64, w: u64, @ptr atoms: [u64], n: i32) = "XSetWMProtocols"
     fn set_normal_hints(d: u64, w: u64, @ptr hints: [u64]) = "XSetWMNormalHints"
     fn set_class_hint(d: u64, w: u64, @ptr names: [u64]) = "XSetClassHint"

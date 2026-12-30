@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="The pdbv logo: a six-membered ring with a tail, like the letter p" width="112">
+
 # pdbv
 
 A viewer for protein structures in PDB and mmCIF files.
@@ -49,6 +51,8 @@ Run `build/pdbv` without arguments for the options, and press F10 in the window 
 | Shift + wheel | thickness of the visible slab |
 | Ctrl + wheel | contour level of the electron density |
 | Ctrl + middle drag | move in depth |
+
+To find pdbv among the applications of the desktop, run `./install.sh`. It writes two files in `~/.local/share`: the icon and an entry that starts the new interface. Wayland desktops take the icon of a window from there. Run it again if the program moves. `./install.sh --remove` deletes both.
 
 `PDBV_SAMPLES` sets the antialiasing (4 by default, 0 for none). `PDBV_VSYNC=0` stops waiting
 for the screen's refresh.
