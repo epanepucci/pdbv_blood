@@ -144,7 +144,7 @@ pub fn View.set_balls(mut v: View, balls: pdbv.chem.Balls) {
 /// Goes back to how the program starts.
 pub fn View.plain_style(mut v: View) {
     v.style = pdbv.chem.Style {}
-    v.spin = .Edges
+    v.spin = FIRST_SPIN
     v.undress()
     v.ribbon_stale = true
     for k in [Knob.Line, .Near, .Around] { v.set_knob(k, k.start()) }

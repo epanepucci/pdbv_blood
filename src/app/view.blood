@@ -159,7 +159,7 @@ pub struct View {
     pub far_plane: f32 = 50.0
     pub axis: Turn = .Both
     /// How dragging turns the model.
-    pub spin: Spin = .Edges
+    pub spin: Spin = FIRST_SPIN
 
     pub stereo: bool = false
     pub stereo_gap: f32 = 20.0

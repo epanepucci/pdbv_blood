@@ -51,7 +51,7 @@ build/pdbv --fetch 3POZ
 | Mouse | |
 | --- | --- |
 | Left click | pick an atom |
-| Left drag | rotate (near the edge: roll), or draw a figure after pressing 1, 2 or 3 |
+| Left drag | rotate (outside of the ball: roll), or draw a figure after pressing 1, 2 or 3 |
 | Middle click | center on an atom, without selecting it |
 | Right click | menu |
 | Right drag | rotate, in the same way |
@@ -104,8 +104,8 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 
 - How dragging rotates:
   - "Axes": left and right turn about the vertical axis of the screen, up and down about the horizontal one.
-  - "Axes + roll" (at the start): the same, and a drag that starts near the edge of the view rolls the model, like turning a steering wheel.
-  - "Arcball": the mouse holds a ball around the model (Shoemake, 1992). Dragging back to where it began brings the old view back, and outside of the ball it rolls. The model turns by twice the angle on the ball.
+  - "Axes + roll": the same, and a drag that starts near the edge of the view rolls the model, like turning a steering wheel.
+  - "Arcball" (at the start): the mouse holds a ball around the model (Shoemake, 1992). Dragging back to where it began brings the old view back, and outside of the ball it rolls. The model turns by twice the angle on the ball.
   - X, Y and Z choose a single axis for all three, and B goes back to both.
 - Spheres: for no atoms, for water (at the start), for all single atoms such as ions, or for every atom. Single atoms that are not spheres are crosses, as in the original.
 - How thick sticks are, and how large the balls between them.

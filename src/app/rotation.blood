@@ -14,6 +14,9 @@ pub enum Spin {
 /// Each with its name in the window and in the settings file.
 pub const SPINS: [(Spin, str, str); 3] = [(.Axes, "Axes", "axes"), (.Edges, "Axes + roll", "axes-and-roll"), (.Ball, "Arcball", "arcball")]
 
+/// What the program starts with.
+pub const FIRST_SPIN: Spin = .Ball
+
 /// A drag that turns the model: where it began, in pixels from the bottom left, whether it rolls
 /// the model, and how far the ball has turned since.
 @derive(Copy)

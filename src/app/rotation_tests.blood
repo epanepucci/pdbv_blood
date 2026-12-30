@@ -15,7 +15,7 @@ priv fn drag(mut v: View, path: [(f32, f32)]) {
 
 test "a drag along the edge rolls the model with the mouse" {
     let v = sample(4)
-    assert v.spin == .Edges
+    v.spin = .Edges
     let start = v.turn
     // A quarter of the way round, against the clock.
     drag(mut v, [(790.0, 300.0), (680.0, 580.0), (400.0, 590.0)])
@@ -42,7 +42,7 @@ test "a drag along the edge rolls the model with the mouse" {
 
 test "the arcball follows the mouse and comes back" {
     let v = sample(4)
-    v.spin = .Ball
+    assert v.spin == .Ball
     let start = v.turn
     // What is in front goes along: the ball has a radius of 270, and turns twice the angle.
     drag(mut v, [(400.0, 300.0), (400.0 + 135.0, 300.0)])
@@ -72,9 +72,10 @@ test "the way of turning is remembered" {
         x.dress_like(w)
         assert x.spin == s.0
     }
-    assert v.settings_text() == "rotation arcball\n"
+    v.act(.Spin(.Edges))
+    assert v.settings_text() == "rotation axes-and-roll\n"
     v.use_settings("rotation sideways\n")
-    assert v.spin == .Ball
+    assert v.spin == .Edges
     v.act(.PlainStyle)
-    assert v.spin == .Edges && v.settings_text() == ""
+    assert v.spin == .Ball && v.settings_text() == ""
 }
