@@ -51,10 +51,10 @@ build/pdbv --fetch 3POZ
 | Mouse | |
 | --- | --- |
 | Left click | pick an atom |
-| Left drag | rotate, or draw a figure after pressing 1, 2 or 3 |
+| Left drag | rotate (near the edge: roll), or draw a figure after pressing 1, 2 or 3 |
 | Middle click | center on an atom, without selecting it |
 | Right click | menu |
-| Right drag | rotate |
+| Right drag | rotate, in the same way |
 | Middle drag, or Shift + left or right drag | pan |
 | Wheel | zoom |
 | Shift + wheel | thickness of the visible slab |
@@ -102,6 +102,11 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 
 "Display" in the toolbar opens a panel with sliders.
 
+- How dragging rotates:
+  - "Axes": left and right turn about the vertical axis of the screen, up and down about the horizontal one.
+  - "Axes + roll" (at the start): the same, and a drag that starts near the edge of the view rolls the model, like turning a steering wheel.
+  - "Arcball": the mouse holds a ball around the model (Shoemake, 1992). Dragging back to where it began brings the old view back, and outside of the ball it rolls. The model turns by twice the angle on the ball.
+  - X, Y and Z choose a single axis for all three, and B goes back to both.
 - Spheres: for no atoms, for water (at the start), for all single atoms such as ions, or for every atom. Single atoms that are not spheres are crosses, as in the original.
 - How thick sticks are, and how large the balls between them.
 - The size of the spheres is a part of each atom's van der Waals radius (Bondi, 1964). 20% makes balls and sticks, 100% fills the space. Elements that have no such radius get 2 Å.

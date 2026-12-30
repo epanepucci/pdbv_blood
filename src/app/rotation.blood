@@ -1,0 +1,67 @@
+/// How dragging with the mouse turns the model.
+namespace pdbv.app
+
+@derive(Copy, Eq)
+pub enum Spin {
+    /// Left and right turn about the vertical axis of the screen, up and down about the horizontal one.
+    Axes
+    /// The same, and a drag that starts near an edge rolls the model in the plane of the screen.
+    Edges
+    /// The mouse holds a ball around the model (Shoemake, 1992). Outside of the ball it rolls.
+    Ball
+}
+
+/// Each with its name in the window and in the settings file.
+pub const SPINS: [(Spin, str, str); 3] = [(.Axes, "Axes", "axes"), (.Edges, "Axes + roll", "axes-and-roll"), (.Ball, "Arcball", "arcball")]
+
+/// A drag that turns the model: where it began, in pixels from the bottom left, whether it rolls
+/// the model, and how far the ball has turned since.
+@derive(Copy)
+pub struct Grab { pub x: f32, pub y: f32, pub roll: bool, done: pdbv.gfx.Mat }
+
+/// How far from the edges of a window a drag rolls the model.
+pub fn roll_margin(w: f32, h: f32) -> f32 { std.f32.clamp(std.f32.min(w, h) * 0.1, 24.0, 80.0) }
+
+/// The radius of the ball that the mouse holds.
+pub fn ball_radius(w: f32, h: f32) -> f32 { std.f32.min(w, h) * 0.45 }
+
+/// Begins a drag in a window of `w` by `h` pixels.
+pub fn View.grab(v: View, x: f32, y: f32, w: f32, h: f32) -> Grab {
+    let m = roll_margin(w, h)
+    let edge = x < m || y < m || x > w - m || y > h - m
+    Grab { x, y, roll: v.spin == .Edges && v.axis == .Both && edge, done: pdbv.gfx.Mat.identity() }
+}
+
+/// Begins the drag again from here, for when the mouse did something else in between.
+pub fn Grab.again(g: Grab, x: f32, y: f32) -> Grab { Grab { x, y, roll: g.roll, done: pdbv.gfx.Mat.identity() } }
+
+/// The point of the ball, of radius 1, under a point of the window. Outside, it is the nearest of the rim.
+priv fn on_ball(x: f32, y: f32, w: f32, h: f32) -> pdbv.chem.V3 {
+    let r = ball_radius(w, h)
+    let px = (x - w * 0.5) / r
+    let py = (y - h * 0.5) / r
+    let far = px * px + py * py
+    if far > 1.0 {
+        let k = 1.0 / std.f32.sqrt(far)
+        return pdbv.chem.v3(px * k, py * k, 0.0)
+    }
+    pdbv.chem.v3(px, py, std.f32.sqrt(1.0 - far))
+}
+
+/// Turns the model as the mouse goes from one point to the next.
+pub fn View.drag_rotate(mut v: View, mut g: Grab, x0: f32, y0: f32, x: f32, y: f32, w: f32, h: f32) {
+    if g.roll {
+        let (ax, ay, bx, by) = (x0 - w * 0.5, y0 - h * 0.5, x - w * 0.5, y - h * 0.5)
+        // Close to the middle, the direction means nothing.
+        if ax * ax + ay * ay < 100.0 || bx * bx + by * by < 100.0 { return }
+        let angle = std.f32.atan2(ax * by - ay * bx, ax * bx + ay * by) * 180.0 / std.f32.PI
+        v.turn = pdbv.gfx.Mat.rotation(angle, .Z).mul(v.turn)
+    } else if v.spin == .Ball && v.axis == .Both {
+        // From the start each time, so that going back there also turns the model back.
+        let now = pdbv.gfx.Mat.arc(on_ball(g.x, g.y, w, h), on_ball(x, y, w, h))
+        v.turn = now.mul(g.done.transposed()).mul(v.turn)
+        g.done = now
+    } else {
+        v.drag_turn(x - x0, y - y0)
+    }
+}

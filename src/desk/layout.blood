@@ -234,6 +234,10 @@ priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             tool(mut v, "reset", "Reset", false, true, t, .Do(.PlainStyle))
             tool(mut v, "close", "×", false, true, t, .Settings)
         }
+        heading(mut v, "rotation", "  DRAGGING ROTATES WITH", t)
+        v.row("spins", ui.Box { pad: ui.Insets { left: 2.0 } }) { mut v =>
+            for x in pdbv.app.SPINS { choice(mut v, x.1, v0.spin == x.0, t, .Do(.Spin(x.0))) }
+        }
         heading(mut v, "atoms", "  SPHERES FOR", t)
         v.row("balls", ui.Box { pad: ui.Insets { left: 2.0 } }) { mut v =>
             for b in pdbv.app.BALLS { choice(mut v, b.1, v0.style.balls == b.0, t, .Do(.Balls(b.0))) }
@@ -381,6 +385,12 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
     v.stack("stage", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         v.col("molecule", ui.Box { h: .Fill }) { mut v =>
             for i in 0..s.bands.len() { v.image("band$i", ui.Size { w, h: s.bands[i].h }, s.bands[i].image) }
+        }
+        if s.guide() is .Some(g) {
+            // What the mouse holds, while it turns the model.
+            let line = v.style(ui.Style { overlay: true, blocks_input: false, radius: g.2, border_w: 1.0, border: .Some(t.text.with_alpha(0.18)) })
+            let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: (w - g.0) * 0.5, top: (h - g.1) * 0.5 } })
+            v.row("guide", ui.Box { h: .Fill, style: place }) { mut v => v.rect("line", ui.Box { w: .Fixed(g.0), h: .Fixed(g.1), style: line }) }
         }
         if s.hover is .Some(atom) {
             // Left of the pointer when there is no room on the right.

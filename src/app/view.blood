@@ -158,6 +158,8 @@ pub struct View {
     pub near_plane: f32 = -50.0
     pub far_plane: f32 = 50.0
     pub axis: Turn = .Both
+    /// How dragging turns the model.
+    pub spin: Spin = .Edges
 
     pub stereo: bool = false
     pub stereo_gap: f32 = 20.0
@@ -770,6 +772,7 @@ pub fn View.act(mut v: View, action: Action) {
         .Balls(b) => v.set_balls(b),
         .Turn(k, x) => v.set_knob(k, x),
         .PlainStyle => v.plain_style(),
+        .Spin(s) => v.spin = s,
         .ToggleDepth => v.depth_cue = !v.depth_cue,
         .ToggleStereo => v.stereo = !v.stereo,
         .StereoGap(by) => {

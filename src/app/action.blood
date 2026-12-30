@@ -83,6 +83,8 @@ pub enum Action {
     Turn(Knob, f32)
     /// Goes back to the display settings that the program starts with.
     PlainStyle
+    /// How dragging with the mouse turns the model.
+    Spin(Spin)
     ToggleHelp
     FullScreen
     ToggleStereo

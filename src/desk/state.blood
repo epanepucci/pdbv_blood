@@ -106,7 +106,7 @@ pub struct Dock { pub plot: pdbv.app.Plot, pub image: ui.ImageId, pub w: f32, pu
 pub struct Band { pub image: ui.ImageId, pub h: f32 }
 
 @derive(Copy)
-struct Held { button: ui.Button, x: f32, y: f32, moved: bool }
+struct Held { button: ui.Button, x: f32, y: f32, moved: bool, grab: pdbv.app.Grab }
 
 /// A move of the centre and a zoom that take a moment.
 @derive(Copy)
@@ -321,7 +321,7 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
     if s.view.model.len() == 0 {
         // Only these make sense without a molecule.
         let fine = match action {
-            .Quit | .FullScreen | .ToggleHelp | .Fetch | .Reopen(_) | .ForgetFiles | .Balls(_) | .Turn(_, _) | .PlainStyle => true,
+            .Quit | .FullScreen | .ToggleHelp | .Fetch | .Reopen(_) | .ForgetFiles | .Balls(_) | .Turn(_, _) | .PlainStyle | .Spin(_) => true,
             _ => false,
         }
         if !fine {
@@ -583,20 +583,38 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
     let dx = x - d.x
     let dy = d.y - y
     if !d.moved && dx.abs() < 5.0 && dy.abs() < 5.0 { return }
-    s.held = .Some(Held { x, y, moved: true, ..d })
+    let grab = d.grab
     s.hover = .None
     match d.button {
         .Left | .Right => {
             s.settle()
-            if shift { s.view.drag_shift(dx, dy) } else { s.view.drag_turn(dx, dy) }
+            if shift {
+                s.view.drag_shift(dx, dy)
+                grab = grab.again(x, s.h - y)
+            } else { s.view.drag_rotate(mut grab, d.x, s.h - d.y, x, s.h - y, s.w, s.h) }
         }
         .Middle => {
             s.settle()
             if ctrl { s.view.drag_depth(dx) } else { s.view.drag_shift(dx, dy) }
         }
     }
+    s.held = .Some(Held { x, y, moved: true, grab, ..d })
     s.view.message = ""
     s.stale = true
+}
+
+/// The width, height and corner radius of a line around the middle that shows how a drag turns the
+/// model: the arcball, or where the zone for rolling begins.
+pub fn State.guide(s: State) -> Option<(f32, f32, f32)> {
+    let .Some(d) = s.held else { return .None }
+    if !d.moved || d.button == .Middle || s.view.axis != .Both { return .None }
+    if d.grab.roll {
+        let m = pdbv.app.roll_margin(s.w, s.h)
+        return .Some((s.w - 2.0 * m, s.h - 2.0 * m, 12.0))
+    }
+    if s.view.spin != .Ball { return .None }
+    let r = pdbv.app.ball_radius(s.w, s.h)
+    .Some((2.0 * r, 2.0 * r, r))
 }
 
 priv fn State.press(mut s: State, button: ui.Button, x: f32, y: f32) {
@@ -619,7 +637,7 @@ priv fn State.press(mut s: State, button: ui.Button, x: f32, y: f32) {
         s.drawing = true
         return
     }
-    s.held = .Some(Held { button, x, y, moved: false })
+    s.held = .Some(Held { button, x, y, moved: false, grab: s.view.grab(x, s.h - y, s.w, s.h) })
 }
 
 priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {

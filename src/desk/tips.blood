@@ -145,6 +145,10 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.base = settings.child("head")
     g.add("reset", "Back to the settings at the start", "")
     g.add("close", "Close these settings", "")
+    g.base = settings.child("spins")
+    g.add("Axes", "Left and right, up and down: always about the axes of the screen", "")
+    g.add("Axes + roll", "The same, and a drag that starts near the edge rolls the model", "")
+    g.add("Arcball", "The mouse holds a ball around the model, and rolls it from outside", "")
     g.base = settings.child("balls")
     let balls = ["Crosses for all single atoms", "Spheres for water, crosses for other single atoms", "Spheres for water and other single atoms", "Spheres for every atom"]
     for i in 0..4u64 { g.add(pdbv.app.BALLS[i].1, balls[i], "") }

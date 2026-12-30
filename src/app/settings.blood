@@ -16,6 +16,7 @@ pub fn View.settings_text(v: View) -> str {
     if v.style.balls != plain.balls {
         for b in BALLS { if b.0 == v.style.balls { out.push("spheres-for ${key(b.1)}\n") } }
     }
+    if v.spin != .Edges { for s in SPINS { if s.0 == v.spin { out.push("rotation ${s.2}\n") } } }
     for k in KNOBS {
         let x = v.knob(k)
         if (x - k.start()).abs() > 0.0001 { out.push("${key(k.name())} ${pdbv.plots.fixed(x, 0, 3)}\n") }
@@ -30,6 +31,10 @@ pub fn View.use_settings(mut v: View, text: str) {
         if words.len() != 2 { continue }
         if words[0] == "spheres-for" {
             for b in BALLS { if key(b.1) == words[1] { v.set_balls(b.0) } }
+            continue
+        }
+        if words[0] == "rotation" {
+            for s in SPINS { if s.2 == words[1] { v.spin = s.0 } }
             continue
         }
         let x = std.num.parse_f32(words[1]) ?? continue

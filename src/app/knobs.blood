@@ -144,6 +144,7 @@ pub fn View.set_balls(mut v: View, balls: pdbv.chem.Balls) {
 /// Goes back to how the program starts.
 pub fn View.plain_style(mut v: View) {
     v.style = pdbv.chem.Style {}
+    v.spin = .Edges
     v.undress()
     v.ribbon_stale = true
     for k in [Knob.Line, .Near, .Around] { v.set_knob(k, k.start()) }
@@ -152,6 +153,7 @@ pub fn View.plain_style(mut v: View) {
 /// Takes over the settings of another view, which this one replaces.
 pub fn View.dress_like(mut v: View, other: View) {
     v.style = other.style
+    v.spin = other.spin
     v.width = other.width
     v.sphere_radius = other.sphere_radius
     v.near_radius = other.near_radius

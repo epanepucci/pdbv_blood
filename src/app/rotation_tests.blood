@@ -1,0 +1,80 @@
+namespace pdbv.app
+
+/// How far apart two matrices are.
+priv fn apart(a: pdbv.gfx.Mat, b: pdbv.gfx.Mat) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..16u64 { most = std.f32.max(most, (a.m[i] - b.m[i]).abs()) }
+    most
+}
+
+/// Drags through these points of an 800 by 600 window.
+priv fn drag(mut v: View, path: [(f32, f32)]) {
+    let g = v.grab(path[0].0, path[0].1, 800.0, 600.0)
+    for i in 1..path.len() { v.drag_rotate(mut g, path[i - 1].0, path[i - 1].1, path[i].0, path[i].1, 800.0, 600.0) }
+}
+
+test "a drag along the edge rolls the model with the mouse" {
+    let v = sample(4)
+    assert v.spin == .Edges
+    let start = v.turn
+    // A quarter of the way round, against the clock.
+    drag(mut v, [(790.0, 300.0), (680.0, 580.0), (400.0, 590.0)])
+    assert apart(v.turn, pdbv.gfx.Mat.rotation(90.0, .Z).mul(start)) < 0.001
+    // It goes on rolling away from the edge, and nothing jumps in the middle.
+    v.turn = start
+    drag(mut v, [(790.0, 300.0), (500.0, 300.0), (400.0, 300.0), (400.0, 400.0)])
+    assert apart(v.turn, start) < 0.001
+    // From further in, it is the same as without the zone.
+    let w = sample(4)
+    w.spin = .Axes
+    v.turn = start
+    w.turn = start
+    drag(mut v, [(400.0, 300.0), (430.0, 310.0)])
+    drag(mut w, [(400.0, 300.0), (430.0, 310.0)])
+    assert apart(v.turn, w.turn) == 0.0 && apart(v.turn, start) > 0.01
+    // Without the zone, and with one axis chosen, the edge is like the rest.
+    w.turn = start
+    drag(mut w, [(790.0, 300.0), (790.0, 340.0)])
+    assert (w.turn.m[1] - start.m[1]).abs() < 0.001
+    v.axis = .X
+    assert !v.grab(790.0, 300.0, 800.0, 600.0).roll
+}
+
+test "the arcball follows the mouse and comes back" {
+    let v = sample(4)
+    v.spin = .Ball
+    let start = v.turn
+    // What is in front goes along: the ball has a radius of 270, and turns twice the angle.
+    drag(mut v, [(400.0, 300.0), (400.0 + 135.0, 300.0)])
+    assert apart(v.turn, pdbv.gfx.Mat.rotation(60.0, .Y).mul(start)) < 0.001
+    v.turn = start
+    drag(mut v, [(400.0, 300.0), (400.0, 300.0 + 135.0)])
+    assert apart(v.turn, pdbv.gfx.Mat.rotation(-60.0, .X).mul(start)) < 0.001
+    // The way there makes no difference.
+    v.turn = start
+    drag(mut v, [(400.0, 300.0), (520.0, 380.0), (300.0, 450.0), (350.0, 200.0), (400.0, 300.0)])
+    assert apart(v.turn, start) < 0.001
+    // Outside of the ball it rolls, twice the angle.
+    drag(mut v, [(790.0, 300.0), (400.0 + 390.0, 300.0 + 390.0)])
+    assert apart(v.turn, pdbv.gfx.Mat.rotation(90.0, .Z).mul(start)) < 0.001
+}
+
+test "the way of turning is remembered" {
+    let v = sample(4)
+    assert v.settings_text() == ""
+    for s in SPINS {
+        v.act(.Spin(s.0))
+        let w = sample(4)
+        w.use_settings(v.settings_text())
+        assert w.spin == s.0
+        // Another file that is opened keeps it too.
+        let x = sample(4)
+        x.dress_like(w)
+        assert x.spin == s.0
+    }
+    assert v.settings_text() == "rotation arcball\n"
+    v.use_settings("rotation sideways\n")
+    assert v.spin == .Ball
+    v.act(.PlainStyle)
+    assert v.spin == .Edges && v.settings_text() == ""
+}
