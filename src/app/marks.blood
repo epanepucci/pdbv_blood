@@ -10,6 +10,8 @@ pub struct Bookmark {
     pub note: str = ""
     /// The selected atoms, newest first.
     pub atoms: Vec<str> = []
+    /// The chains of the copy of the molecule that is shown, or nothing for all of the file.
+    pub copy: str = ""
     pub place: Place
     pub show: Show
     /// The measurements, if they are kept.
@@ -229,7 +231,7 @@ pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
         })
     }
     Bookmark {
-        name: name.clone(), note: note.clone(), show, measures
+        name: name.clone(), note: note.clone(), show, measures, copy: v.copy_name()
         atoms: [n.atom(m, v.picks[k]) for k in 0..std.num.min(v.picked, 4)]
         place: Place { center: xyz(v.center), shift: xyz(v.shift), turn: [v.turn.m[i] for i in 0..16], slab: [v.near_plane, v.far_plane] }
     }
@@ -326,6 +328,7 @@ priv fn View.use_ranges(mut v: View, n: NameTable, show: Show) {
 /// this file doesn't have are left out, and the message counts the measurements lost with them.
 pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
     let wanted: Vec<u32> = []
+    v.show_copy(v.copy_named(b.copy))
     let n = names_of(v.model)
     v.picked = 0
     v.atom_line = ""

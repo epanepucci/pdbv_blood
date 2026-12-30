@@ -1,0 +1,130 @@
+namespace pdbv.app
+
+/// Two copies of a chain of four residues, the second 40 Å away, each with a sulfate.
+priv fn pair() -> View {
+    let rows = ""
+    for c in [("A", 0.0f32), ("B", 40.0)] {
+        for r in 1..5u64 { for a in [("N", 0.0f32), ("CA", 1.5), ("C", 2.5)] {
+            rows.push("ATOM ${a.0[0..1]} ${a.0} ALA ${c.0} ${c.0} $r ${r.to_f32() * 3.8 + a.1} ${a.1} ${c.1}\n")
+        } }
+    }
+    rows.push("HETATM S S SO4 C A 101 5.0 5.0 0.0\nHETATM O O1 SO4 C A 101 5.0 6.4 0.0\nHETATM S S SO4 D B 101 5.0 5.0 40.0\nHETATM O O1 SO4 D B 101 5.0 6.4 40.0\n")
+    let head = "data_T\nloop_\n_pdbx_struct_assembly_gen.assembly_id\n_pdbx_struct_assembly_gen.asym_id_list\n1 A,C\n2 B,D\n#\nloop_\n_atom_site.group_PDB\n_atom_site.type_symbol\n_atom_site.auth_atom_id\n_atom_site.auth_comp_id\n_atom_site.label_asym_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n"
+    let m = pdbv.chem.Model.new()
+    m.add_cif(std.bytes.of_str("$head$rows#\n"))
+    let v = View.new(move m, "test.cif")
+    v.start(true, true, true)
+    v
+}
+
+test "one copy alone, the other, and all again" {
+    let v = pair()
+    assert v.model.apart && v.copy == 0 && v.model.len() == 28 && v.residues.len() == 2
+    let all = v.objects[OBJ_SUPPORT.to_u64()].shape.mesh.verts.len()
+    let far = v.home
+    v.act(.ShowCopy(1))
+    assert v.copy == 1 && v.model.len() == 14 && v.residues.len() == 1 && v.message == "Showing copy 1 of 2 (chain A)"
+    assert v.objects[OBJ_SUPPORT.to_u64()].shape.mesh.verts.len() * 2 <= all && v.home.z.abs() < 0.001 && v.center == v.home
+    assert v.zones.len() == 1 && v.zones[0].to == 11 && v.bfact.rows.len() == 4
+    v.act(.ShowCopy(2))
+    assert v.copy == 2 && v.model.atoms[0].chain == "B" && v.home.z == 40.0 && v.residues.len() == 1
+    v.act(.ShowCopy(0))
+    assert v.copy == 0 && v.whole is .None && v.model.len() == 28 && v.residues.len() == 2 && v.home.dist(far) < 0.001
+    // There is no such copy.
+    v.act(.ShowCopy(3))
+    assert v.copy == 0 && v.model.len() == 28
+}
+
+test "what was selected and measured stays with its atoms" {
+    let v = pair()
+    v.pick(12)
+    v.pick(1)
+    v.act(.Distance)
+    v.pick(4)
+    v.act(.Distance)
+    v.act(.ShowCopy(1))
+    // Only the second distance is within copy A, and atom 12 is of B.
+    assert v.distances == [(4, 1)] && v.picked == 2 && v.picks[0] == 4 && v.names.len() == 2 && v.undo.len() == 0
+    v.act(.ShowCopy(2))
+    assert v.distances.len() == 0 && v.picked == 0 && v.atom_line == ""
+    v.pick(0)
+    v.act(.ShowCopy(0))
+    assert v.picks[0] == 12 && v.picked == 1
+}
+
+test "a ligand that was hidden stays hidden, and those of a new copy show" {
+    let v = pair()
+    v.pick(24)
+    assert v.model.atoms[24].resname == "SO4"
+    v.act(.RemoveResidue)
+    v.act(.ShowCopy(1))
+    assert v.residues.len() == 0
+    v.act(.ShowCopy(2))
+    assert v.residues.len() == 1
+}
+
+test "a surface that was ordered for another copy is not used" {
+    let v = pair()
+    let o = v.next_order() ?? return
+    v.act(.ShowCopy(1))
+    assert o.view != v.id && v.next_order() is .Some(n) && n.balls.len() == 12
+}
+
+test "bookmarks bring back their copy" {
+    let v = pair()
+    v.act(.ShowCopy(2))
+    v.pick(4)
+    let b = v.bookmark("b", "", true)
+    assert b.copy == "B" && b.atoms[0] == "2B/CA"
+    let w = pair()
+    let whole = w.bookmark("all", "", false)
+    w.act(.ShowCopy(1))
+    let _ = w.go_to(b)
+    assert w.copy == 2 && w.picks[0] == 4 && w.residues.len() == 1
+    let _ = w.go_to(whole)
+    assert w.copy == 0 && w.residues.len() == 2
+    // A file without these chains shows everything.
+    b.copy = "Q"
+    let _ = w.go_to(b)
+    assert w.copy == 0 && w.picks[0] == 16
+}
+
+test "a residue of another copy brings that one" {
+    let v = pair()
+    v.act(.ShowCopy(1))
+    assert v.center_on("3B") && v.copy == 2 && v.model.atoms[v.picks[0]].resid == "3B" && v.center == v.at(v.picks[0])
+    assert v.center_on("1B") && v.copy == 2 && !v.center_on("9A")
+}
+
+test "chains that belong together are not called copies" {
+    let v = pair()
+    v.model.apart = false
+    v.act(.ShowCopy(2))
+    assert v.message == "Showing only chain B, one of 2" && copy_menu(v)[1].label == "Chain A"
+}
+
+test "the summary counts what the file has" {
+    let v = pair()
+    v.act(.ShowCopy(1))
+    let seen = false
+    for f in v.facts() { for r in f.rows {
+        if r.name == "Atoms" { assert r.value == "28" }
+        if r.name == "Copies" {
+            seen = true
+            assert r.value == "2" && r.more.contains("Showing copy 1 of 2")
+        }
+    } }
+    assert seen
+    assert copy_menu(v).len() == 3
+}
+
+test "a file with copies opens with the first" {
+    provide { std.sys.MemFs } {
+        let text = "data_T\nloop_\n_pdbx_struct_assembly_gen.assembly_id\n_pdbx_struct_assembly_gen.asym_id_list\n1 A\n2 B\n#\nloop_\n_atom_site.group_PDB\n_atom_site.type_symbol\n_atom_site.auth_atom_id\n_atom_site.auth_comp_id\n_atom_site.label_asym_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\nATOM C CA ALA A A 1 0 0 0\nATOM C CA ALA B B 1 0 0 30\n#\n"
+        std.sys.Fs.write_atomic("/t.cif", std.bytes.of_str(text))?
+        assert read_view("/t.cif") is .Ok(v) && v.copy == 1 && v.model.len() == 1
+        assert read_views(parse_options(["--copy", "all", "/t.cif"])?) is .Ok(v) && v.copy == 0 && v.model.len() == 2
+        assert read_views(parse_options(["--copy", "2", "/t.cif"])?) is .Ok(v) && v.copy == 2
+        assert read_views(parse_options(["--copy", "3", "/t.cif"])?) is .Err(_)
+    }
+}

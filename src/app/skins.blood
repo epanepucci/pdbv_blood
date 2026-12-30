@@ -50,6 +50,16 @@ priv fn bare(coat: Coat) -> Skin { Skin { coat, asked: false, ready: false, atom
 
 fn skins() -> Vec<Skin> { [bare(COATS[0]), bare(COATS[1])] }
 
+/// Forgets the surfaces, because the atoms are others now.
+fn View.drop_surfaces(mut v: View) {
+    for k in 0..2u64 {
+        v.skins[k] = bare(v.skins[k].coat)
+        let o = skin_object(k).to_u64()
+        v.objects[o].stale = true
+        if v.objects[o].visible && !v.has_part(k) { v.objects[o].visible = false }
+    }
+}
+
 priv fn part(k: u64) -> pdbv.surface.Part { if k == 0 { .Protein } else { .Others } }
 
 /// The object of each surface.

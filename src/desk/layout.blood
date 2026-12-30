@@ -180,6 +180,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         v.row("resolution", ui.Box { pad: ui.Insets { left: 8.0, bottom: 10.0 } }) { mut v =>
             if v0.model.len() > 0 { v.text("text", quality(v0.model), dim) }
         }
+        if v0.model.copies.len() > 0 { copies(v0, mut v, t) }
         heading(mut v, "show", "  SHOW", t)
         let ribbon = v0.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
         toggle(mut v, "ribbons", "Ribbons", ribbon, t, .Do(.Toggle(pdbv.app.OBJ_RIBBON)))
@@ -226,6 +227,22 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             v.row("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => v.text("text", "Click an atom to select it.", dim) }
         } else {
             selection(s, mut v, t, dim)
+        }
+    }
+}
+
+/// Which copy of the molecule is shown: a button for each when they fit in a row, or else a list.
+priv fn copies(v0: pdbv.app.View, mut v: ui.View<Msg>, t: ui.Theme) {
+    let list: view Vec<str> = v0.model.copies
+    heading(mut v, "copies", if v0.model.apart { "  COPIES" } else { "  CHAINS" }, t)
+    let wide: f32 = 34.0
+    for name in list { wide += 12.0 + 7.5 * name.len().to_f32() }
+    v.row("copy", ui.Box { pad: ui.Insets { left: 2.0, bottom: 10.0 } }) { mut v =>
+        if wide <= PANEL - 32.0 {
+            choice(mut v, "All", v0.copy == 0, t, .Do(.ShowCopy(0)))
+            for i in 0..list.len() { choice(mut v, list[i], v0.copy == i + 1, t, .Do(.ShowCopy(i + 1))) }
+        } else {
+            tool(mut v, "list", if v0.copy == 0 { "All ${list.len()}  ›" } else { "${v0.copy} of ${list.len()}: ${pdbv.app.shorten(pdbv.app.chains_named(v0.copy_name()), 18, false)}  ›" }, false, true, t, .Copies)
         }
     }
 }

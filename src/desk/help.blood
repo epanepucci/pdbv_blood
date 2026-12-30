@@ -88,10 +88,11 @@ pub fn mouse_help() -> Vec<HelpPart> {
 }
 
 /// The usage: a title and what there is to know, for each thing one would like to do.
-pub const USAGE_HELP: [(str, str); 10] = [
+pub const USAGE_HELP: [(str, str); 11] = [
     ("Open a structure", "Open, in the toolbar, takes the path of a PDB or mmCIF file, or a PDB code such as 3POZ, which it fetches from the Protein Data Bank. It also lists the files opened recently. Click the name at the top left to see what the file says about the structure."),
     ("Look around", "Drag to rotate and use the wheel to zoom. Middle click an atom to center on it, or click a residue in the sequence at the bottom to go there. Space brings back the whole molecule. Shift and the wheel make the visible slab thinner, to look inside."),
     ("Choose what is shown", "The panel on the left turns the trace, ribbons, atoms, surfaces and density on and off. Ribbons and surfaces can be colored in several ways. The density of an entry is fetched when it is first shown. The colors, sizes and transparency are under Display."),
+    ("Show one copy of the molecule", "Crystals often have several copies of a molecule beside each other. When the file says that each is a molecule of its own, only the first one shows. Copies, near the top of the panel on the left, goes to another one or shows all. Files with several chains that belong together open whole, and Chains shows one of them."),
     ("Select and measure", "Click an atom to select it. The last four count: two for a distance, three for an angle, four for a torsion. The buttons in the toolbar are dim until enough atoms are selected. H shows the hydrogen bonds of the selected residue."),
     ("Look at a residue or ligand", "Ligands are shown from the start, and the button beside the sequence lists them. Right click an atom for what can be done with its residue: show it as lines, sticks, or balls and sticks, add its neighbours, or show what is around it."),
     ("See the electrostatic potential", "Choose Charge under Surface. Red is negative and blue is positive. This is an approximation by Coulomb's law, to look at and not to quote."),

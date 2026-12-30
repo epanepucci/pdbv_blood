@@ -1,0 +1,159 @@
+/// The copies of a molecule in a file. Crystals often have several beside each other, and each can
+/// be shown alone.
+namespace pdbv.chem
+
+/// The columns that say which chains make a molecule or complex, an "assembly".
+const COPY_TAGS: [str; 2] = ["_pdbx_struct_assembly_gen.assembly_id", "_pdbx_struct_assembly_gen.asym_id_list"]
+
+/// The chains of each assembly, by their `label` names.
+fn read_assemblies(c: Cif, data: [u8], first: u64) -> Vec<Vec<str>> {
+    let ids: Vec<str> = []
+    let out: Vec<Vec<str>> = []
+    for row in 0..c.columns[first].len() {
+        let id = c.text(data, first, row)
+        let at = ids.len()
+        for i in 0..ids.len() { if ids[i] == id { at = i } }
+        if at == ids.len() {
+            ids.push(id)
+            out.push([])
+        }
+        for name in c.text(data, first + 1, row).split(",") {
+            let plain = name.trim()
+            // Symmetry makes some assemblies from the same chain several times.
+            if plain != "" && !out[at].contains(plain) { out[at].push(plain) }
+        }
+    }
+    out
+}
+
+/// Which assembly each chain is in, from 1. Nothing if one is in two of them, because then these are
+/// different views of the same molecules and not copies.
+priv fn owners(assemblies: [Vec<str>]) -> Option<std.Map<str, u32>> {
+    let out: std.Map<str, u32> = std.Map.new()
+    for i in 0..assemblies.len() {
+        for name in assemblies[i] {
+            if (out.get(name) ?? 0) > 0 { return .None }
+            out.insert(name.clone(), i.to_u32() + 1)
+        }
+    }
+    .Some(out)
+}
+
+priv fn Model.in_chain(m: Model, r: u64) -> bool { m.sort(r) == .Protein || m.sort(r) == .Nucleic }
+
+priv fn Model.chain_of(m: Model, r: u64) -> str { m.atoms[m.span(r).0].chain.clone() }
+
+/// Finds the copies: the assemblies that the file lists, or else its chains. `strands` has the `label`
+/// name of the chain of each residue, from the first one on. Comes after `find_sorts`.
+fn Model.find_copies(mut m: Model, strands: [str], assemblies: [Vec<str>]) {
+    m.copies = []
+    m.owner = []
+    m.apart = false
+    let owner: Vec<u32> = [0]
+    if assemblies.len() > 1 && strands.len() == m.residues() && owners(assemblies) is .Some(at) {
+        for name in strands { owner.push(at.get(name) ?? 0) }
+        m.apart = m.number_copies(owner, assemblies.len())
+        if m.apart { return }
+    }
+
+    let chains: std.Map<str, u32> = std.Map.new()
+    let count: u32 = 0
+    for r in 1..m.residues() + 1 {
+        if !m.in_chain(r) || (chains.get(m.chain_of(r)) ?? 0) > 0 { continue }
+        count += 1
+        chains.insert(m.chain_of(r), count)
+    }
+    if count < 2 { return }
+    // Sugars and ligands can have chain names of their own. They go with the chain beside them.
+    for r in 1..m.residues() + 1 {
+        let name = m.chain_of(r)
+        if (chains.get(name) ?? 0) > 0 { continue }
+        chains.insert(name, chains.get(m.nearest_chain(m.main_atom(r))) ?? 0)
+    }
+    owner = [0]
+    for r in 1..m.residues() + 1 { owner.push(chains.get(m.chain_of(r)) ?? 0) }
+    let _ = m.number_copies(owner, count.to_u64())
+}
+
+/// The chain of protein, DNA or RNA that is nearest to an atom.
+priv fn Model.nearest_chain(m: Model, atom: u64) -> str {
+    let best = ""
+    let least: f32 = std.f32.INFINITY
+    for r in 1..m.residues() + 1 {
+        if !m.in_chain(r) { continue }
+        let (from, to) = m.span(r)
+        for i in from..to {
+            let d = m.atoms[i].at.dist(m.atoms[atom].at)
+            if d < least {
+                least = d
+                best = m.atoms[i].chain.clone()
+            }
+        }
+    }
+    best
+}
+
+/// Uses the copy of each residue, and names the copies by their chains. Copies without a chain of
+/// protein, DNA or RNA don't count. Returns whether there are two or more.
+priv fn Model.number_copies(mut m: Model, owner: [u32], count: u64) -> bool {
+    let chains: Vec<Vec<str>> = Vec.from_fn(count) { _ => [] }
+    for r in 1..m.residues() + 1 {
+        if owner[r] == 0 || !m.in_chain(r) { continue }
+        let k = owner[r].to_u64() - 1
+        let name = m.chain_of(r)
+        if !chains[k].contains(name) { chains[k].push(name) }
+    }
+    let names: Vec<str> = []
+    let number: Vec<u32> = [0]
+    for list in chains {
+        if list.len() == 0 {
+            number.push(0)
+            continue
+        }
+        let text = ""
+        for i in 0..std.num.min(list.len(), 4) { text = if i == 0 { list[0].clone() } else { "$text, ${list[i]}" } }
+        names.push(if list.len() > 4 { "$text…" } else { text })
+        number.push(names.len().to_u32())
+    }
+    if names.len() < 2 { return false }
+    m.copies = names
+    m.owner = [number[k.to_u64()] for k in owner]
+    true
+}
+
+/// The copy that a residue belongs to, from 1, or 0 when it is in none.
+pub fn Model.copy_of(m: Model, r: u64) -> u64 { if r < m.owner.len() { m.owner[r].to_u64() } else { 0 } }
+
+/// Copy `k` alone, and the place that each of its atoms has in `m`.
+pub fn Model.only(m: Model, k: u64) -> (Model, Vec<u64>) {
+    let out = Model.new()
+    out.dropped_altloc = m.dropped_altloc
+    out.entry = m.entry.clone()
+    out.title = m.title.clone()
+    out.method = m.method.clone()
+    out.resolution = m.resolution
+    out.cell = m.cell
+    out.group = m.group.clone()
+    out.about = m.about.clone()
+    out.frac = m.frac
+    out.compounds = m.compounds.clone()
+    out.copies = m.copies.clone()
+    out.apart = m.apart
+    out.sorts = [.Water]
+    out.owner = [0]
+    let places: Vec<u64> = []
+    for r in 1..m.residues() + 1 {
+        if m.copy_of(r) != k { continue }
+        let (from, to) = m.span(r)
+        out.first.push(out.atoms.len())
+        out.sorts.push(m.sort(r))
+        out.owner.push(k.to_u32())
+        for i in from..to {
+            let a = m.atoms[i].clone()
+            a.resnum = out.first.len() - 1
+            out.atoms.push(a)
+            places.push(i)
+        }
+    }
+    (out, places)
+}

@@ -65,7 +65,12 @@ priv fn chains_text(chains: str) -> (str, str) {
 }
 
 pub fn View.facts(v: View) -> Vec<Facts> {
-    let m: view pdbv.chem.Model = v.model
+    // The file is described as a whole, also when only one copy is shown.
+    if v.whole is .Some(w) { return facts_of(w, v.copy_note()) }
+    facts_of(v.model, "")
+}
+
+priv fn facts_of(m: pdbv.chem.Model, shown: str) -> Vec<Facts> {
     let a: view pdbv.chem.About = m.about
     let entry = Facts { title: "Entry", rows: [] }
     entry.add("PDB code", m.entry.upper(), "")
@@ -123,6 +128,7 @@ pub fn View.facts(v: View) -> Vec<Facts> {
     count.add("Atoms", "${m.len()}", if m.dropped_altloc { "Without hydrogens, and with the first of alternative conformations only" } else { "Without hydrogens" })
     count.add("Residues", "${m.residues()}", if waters == 0 { "" } else if waters == 1 { "1 of them is a water" } else { "$waters of them are waters" })
     count.add("Chains", "${chains.len()}", "")
+    if m.apart { count.add("Copies", "${m.copies.len()}", if shown == "" { "Each is a molecule or complex of its own" } else { "Each is a molecule or complex of its own. $shown." }) }
     // Files from NMR have zeros.
     if m.mean_bfact() > 0.0 { count.add("Mean B-factor", "${pdbv.plots.fixed(m.mean_bfact(), 0, 1)} Å²", "") }
 

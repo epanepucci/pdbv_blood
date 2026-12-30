@@ -82,6 +82,19 @@ A fetched entry comes from the RCSB. The file is kept in the current folder, for
 
 The last 15 files are remembered in `~/.config/pdbv/recent`. `pdbv` without a file starts with the dialog that lists them.
 
+## Copies of the molecule
+
+Crystals often have several copies of a molecule beside each other (the "asymmetric unit"), and files have all of them. 5LTP, for example, has six. When an mmCIF file lists several assemblies that have no chain in common, each is a molecule or complex of its own, and pdbv opens with the first one only.
+
+- "Copies", near the top of the side panel, goes to another one, with its own ligands and waters, or shows all. Files with many copies have a list there.
+- Everything else is then about this copy: the sequence, plots, surfaces, neighbours, hydrogen bonds and the files that are written. Contacts between copies need "All". The summary behind the name still counts what the whole file has.
+- Files whose chains belong together, and those that list no assemblies, such as PDB files, open whole. "Chains" in the same place shows one chain. Sugars and ligands with a chain name of their own go with the nearest chain.
+- Ctrl K and `-a` find residues of the other copies by their full name, such as `100E`, and show that copy.
+- Selected atoms and measurements stay when their atoms are still there. Bookmarks remember the copy; older ones show all.
+- `--copy 2` starts with the second copy, and `--copy all` with everything.
+
+Only atoms in the file are shown. Copies that symmetry would add are not made.
+
 ## Electron density
 
 M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map Fo-Fc: green (+3 sigma) where the model lacks something, red (-3 sigma) where it has too much. The side panel changes the levels, and how far the contours reach.

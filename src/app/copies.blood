@@ -1,0 +1,187 @@
+/// Showing one copy of the molecule out of several in the file. The view then has a model of that copy
+/// only, so that everything else needn't know about the others.
+namespace pdbv.app
+
+/// Where the atoms of a model are in another one of the same file.
+struct Moved { old: Vec<u64>, new: Vec<u64>, total: u64 }
+
+/// The new places of all atoms of the file, or `total` for those that are left out.
+priv fn moved(old: Vec<u64>, places: Vec<u64>, total: u64) -> Moved {
+    let new: Vec<u64> = []
+    if places.len() > 0 {
+        new = Vec.filled(total, total)
+        for i in 0..places.len() { new[places[i]] = i }
+    }
+    Moved { old: old.clone(), new, total }
+}
+
+/// The atom that was `i` before, if it is still there.
+priv fn Moved.atom(m: Moved, i: u64) -> Option<u64> {
+    let at = if m.old.len() == 0 { i } else if i < m.old.len() { m.old[i] } else { return .None }
+    let now = if m.new.len() == 0 { at } else if at < m.new.len() { m.new[at] } else { return .None }
+    if now < m.total { .Some(now) } else { .None }
+}
+
+/// What is left of a range. One of everything, or up to the end of the trace, stays that.
+priv fn Moved.range(m: Moved, r: Range, old: (u64, u64), new: (u64, u64)) -> Option<Range> {
+    if r.from == 0 && r.to == old.0 { return .Some(Range { from: 0, to: new.0, color: r.color }) }
+    if r.from == 0 && r.to == old.1 { return .Some(Range { from: 0, to: new.1, color: r.color }) }
+    let out: Option<Range> = .None
+    for i in r.from..r.to + 1 {
+        let at = m.atom(i) ?? continue
+        out = .Some(Range { from: if out is .Some(x) { x.from } else { at }, to: at, color: r.color })
+    }
+    out
+}
+
+/// The end of the trace and of everything.
+priv fn ends(m: pdbv.chem.Model) -> (u64, u64) {
+    if m.len() == 0 { return (0, 0) }
+    let last = m.last_calpha() ?? m.len() - 1
+    (m.residue_end(last), m.len() - 1)
+}
+
+/// The number of the copy with these chains, or 0.
+pub fn View.copy_named(v: View, chains: str) -> u64 {
+    for i in 0..v.model.copies.len() { if v.model.copies[i] == chains { return i + 1 } }
+    0
+}
+
+/// The chains of the copy that is shown, or nothing when all are.
+pub fn View.copy_name(v: View) -> str { if v.copy == 0 || v.copy > v.model.copies.len() { "" } else { v.model.copies[v.copy - 1].clone() } }
+
+/// `chain A`, or `chains A, B`.
+pub fn chains_named(name: str) -> str { if name.contains(",") { "chains $name" } else { "chain $name" } }
+
+/// Which copy is shown, for the user. Nothing when all of the file is.
+pub fn View.copy_note(v: View) -> str {
+    if v.copy == 0 { return "" }
+    let count = v.model.copies.len()
+    if v.model.apart { "Showing copy ${v.copy} of $count (${chains_named(v.copy_name())})" } else { "Showing only chain ${v.copy_name()}, one of $count" }
+}
+
+/// Shows copy `k` alone, or all of them with 0. What is shown of each residue and what was measured stays,
+/// as far as the atoms are there. The view goes to the middle, with the same orientation.
+pub fn View.show_copy(mut v: View, k: u64) {
+    if k == v.copy || k > v.model.copies.len() { return }
+    let old_ends = ends(v.model)
+    let shown: Vec<(u64, pdbv.chem.Look)> = [(v.model.span(x.r).0, x.look) for x in v.residues]
+    let sided: Vec<u64> = [v.model.span(r).0 for r in v.sides]
+
+    let old = std.mem.take(mut v.places)
+    let whole = match move std.mem.replace(mut v.whole, .None) {
+        .Some(m) => move m,
+        .None => std.mem.replace(mut v.model, pdbv.chem.Model.new()),
+    }
+    let total = whole.len()
+    if k == 0 { v.model = move whole } else {
+        let (part, places) = whole.only(k)
+        v.model = move part
+        v.places = places
+        v.whole = .Some(move whole)
+    }
+    v.copy = k
+    let m = moved(old, v.places, total)
+    let new_ends = ends(v.model)
+
+    v.calphas = [x for r in v.calphas if m.range(r, old_ends, new_ends) is .Some(x)]
+    v.backbones = [x for r in v.backbones if m.range(r, old_ends, new_ends) is .Some(x)]
+    v.zones = [x for r in v.zones if m.range(r, old_ends, new_ends) is .Some(x)]
+    v.sides = [v.model.atoms[i].resnum for x in sided if m.atom(x) is .Some(i)]
+    v.residues = []
+    for x in shown { if m.atom(x.0) is .Some(i) { v.residues.push(pdbv.chem.Shown { r: v.model.atoms[i].resnum, look: x.1 }) } }
+    // The ligands of a copy that wasn't there show as they do in a new file.
+    let had: Vec<bool> = Vec.filled(total, old.len() == 0)
+    for i in old { had[i] = true }
+    for r in 1..v.model.residues() + 1 {
+        let first = v.model.span(r).0
+        if v.model.is_guest(r) && !had[if k == 0 { first } else { v.places[first] }] { v.residues.push(pdbv.chem.Shown { r, look: v.first_look(r) }) }
+    }
+    v.move_measures(m)
+    v.renew_plots()
+    v.folds = []
+    // A surface that is still being made is for the other atoms.
+    v.id = std.sync.next_unique_id()
+    v.drop_surfaces()
+
+    v.build_support()
+    v.build_calphas()
+    v.build_backbones()
+    v.build_zones()
+    v.build_residues()
+    v.build_sides()
+    let traced = v.model.last_calpha() is .Some(_)
+    if !traced && v.objects[OBJ_SUPPORT.to_u64()].visible { v.show(OBJ_ZONE) }
+    let ribbon = v.objects[OBJ_RIBBON.to_u64()].visible && v.has_part(0)
+    v.objects[OBJ_RIBBON.to_u64()].visible = ribbon
+    if ribbon { v.build_ribbons() } else { v.put(OBJ_RIBBON, pdbv.chem.Shape.new()) }
+    v.contoured = .None
+    if v.objects[OBJ_SPHERE.to_u64()].visible {
+        let at = v.sphere_at
+        let reach = v.sphere_reach
+        let contents = v.contents
+        if v.picked > 0 { v.make_sphere(at, reach, contents) } else { v.objects[OBJ_SPHERE.to_u64()].visible = false }
+    }
+    // What isn't visible is made again when it is asked for, so an old one mustn't stay.
+    if !v.objects[OBJ_SPHERE.to_u64()].visible { v.put(OBJ_SPHERE, pdbv.chem.Shape.new()) }
+
+    v.home = v.model.center()
+    v.center = v.home
+    v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
+    v.fit()
+}
+
+/// Keeps the selected atoms, labels and measurements whose atoms are still there.
+priv fn View.move_measures(mut v: View, m: Moved) {
+    let picks: [u64; 4] = [0, 0, 0, 0]
+    let picked: u64 = 0
+    for i in 0..std.num.min(v.picked, 4) {
+        if m.atom(v.picks[i]) is .Some(a) {
+            picks[picked] = a
+            picked += 1
+        }
+    }
+    v.picks = picks
+    v.picked = picked
+    v.auto_picks = 0
+    if picked > 0 { v.describe() } else { v.atom_line = "" }
+
+    let before = v.distances.len() + v.near.len() + v.torsions.len() + v.angles.len() + v.joins.len()
+    v.names = [a for i in v.names if m.atom(i) is .Some(a)]
+    v.distances = [(a, b) for d in v.distances if m.atom(d.0) is .Some(a) && m.atom(d.1) is .Some(b)]
+    v.near = [(a, b) for d in v.near if m.atom(d.0) is .Some(a) && m.atom(d.1) is .Some(b)]
+    v.angles = [(a, b, c) for d in v.angles if m.atom(d.0) is .Some(a) && m.atom(d.1) is .Some(b) && m.atom(d.2) is .Some(c)]
+    v.torsions = [(a, b, c, e) for d in v.torsions if m.atom(d.0) is .Some(a) && m.atom(d.1) is .Some(b) && m.atom(d.2) is .Some(c) && m.atom(d.3) is .Some(e)]
+    v.joins = [Join { a, b, ..j } for j in v.joins if m.atom(j.a) is .Some(a) && m.atom(j.b) is .Some(b)]
+    // Undo goes by the order of what there is, and these lists have the old atoms.
+    v.added.clear()
+    v.replaced.clear()
+    v.undo.retain { u => u != UNDO_MEASURES && u != UNDO_NEIGHBOURS }
+    if v.distances.len() + v.near.len() + v.torsions.len() + v.angles.len() + v.joins.len() < before { v.undo.clear() }
+}
+
+/// Goes to a residue of the whole file, and shows its copy if it isn't there.
+fn View.visit_whole(mut v: View, r: u64) {
+    let (copy, first) = match v.whole {
+        .None => return,
+        .Some(w) => {
+            let (from, to) = w.span(r)
+            if from >= to { return }
+            (w.copy_of(r), from)
+        }
+    }
+    v.show_copy(copy)
+    // A place in the file is one in the model when all is shown.
+    let at = first
+    for i in 0..v.places.len() { if v.places[i] == first { at = i } }
+    v.act(.Visit(v.model.atoms[at].resnum))
+}
+
+/// The copies to choose from.
+pub fn copy_menu(v: View) -> Vec<Item> {
+    let out: Vec<Item> = [Item { label: "All ${v.model.copies.len()} ${if v.model.apart { "copies" } else { "chains" }}", action: .Some(.ShowCopy(0)), mark: if v.copy == 0 { .On } else { .Off } }]
+    for i in 0..v.model.copies.len() {
+        out.push(Item { label: if v.model.apart { "Copy ${i + 1}: ${chains_named(v.model.copies[i])}" } else { "Chain ${v.model.copies[i]}" }, action: .Some(.ShowCopy(i + 1)), mark: if v.copy == i + 1 { .On } else { .Off } })
+    }
+    out
+}

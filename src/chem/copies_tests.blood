@@ -1,0 +1,61 @@
+namespace pdbv.chem
+
+/// Two copies, A with a sulfate and a water and B alone, 40 Å apart. `list` is the table of assemblies.
+priv fn crystal(list: str) -> Model {
+    let rows = ""
+    let n: u64 = 0
+    for c in [("A", "A", 0.0f32), ("B", "B", 40.0)] {
+        for r in 1..4u64 { for a in [("N", 0.0f32), ("CA", 1.5), ("C", 2.5)] {
+            n += 1
+            rows.push("ATOM $n ${a.0[0..1]} ${a.0} ALA ${c.0} $r ${c.1} $r ${r.to_f32() * 3.8 + a.1} 0.0 ${c.2}\n")
+        } }
+    }
+    rows.push("HETATM 90 S S SO4 C . A 101 5.0 5.0 0.0\nHETATM 91 O O HOH D . A 201 5.0 -5.0 0.0\n")
+    let head = "loop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n_atom_site.auth_atom_id\n_atom_site.auth_comp_id\n_atom_site.label_asym_id\n_atom_site.label_seq_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n"
+    let table = if list == "" { "" } else { "loop_\n_pdbx_struct_assembly_gen.assembly_id\n_pdbx_struct_assembly_gen.oper_expression\n_pdbx_struct_assembly_gen.asym_id_list\n$list#\n" }
+    let m = Model.new()
+    m.add_cif(std.bytes.of_str("data_T\n$table$head$rows#\n"))
+    m
+}
+
+test "assemblies that share no chain are copies" {
+    let m = crystal("1 1 A,C,D\n2 1 B\n")
+    assert m.residues() == 8 && m.copies == ["A", "B"] && m.apart
+    assert m.copy_of(1) == 1 && m.copy_of(4) == 2 && m.copy_of(7) == 1 && m.copy_of(8) == 1
+    let (a, places) = m.only(1)
+    assert a.residues() == 5 && a.len() == 11 && places[9] == 18 && a.atoms[9].resnum == 4
+    assert a.resid(5) == "201A" && a.sort(5) == .Water && a.sort(4) == m.sort(7) && a.copies == m.copies
+    let (b, _) = m.only(2)
+    assert b.residues() == 3 && b.atoms[0].chain == "B" && b.span(1) == (0, 3)
+}
+
+test "assemblies that overlap are no copies, but chains can be shown alone" {
+    let m = crystal("1 1 A,C,D\n2 1 A,B,C,D\n")
+    assert m.copies == ["A", "B"] && !m.apart && m.copy_of(8) == 1
+    let one = crystal("1 1 A,B,C,D\n")
+    assert one.copies == ["A", "B"] && !one.apart
+    assert !crystal("").apart
+}
+
+test "an assembly in several lines, or with more than its chains" {
+    // The same chain twice, by two symmetry operations.
+    let m = crystal("1 1 A,C\n1 2 A,D\n2 1 B,Z\n")
+    assert m.apart && m.copies == ["A", "B"] && m.copy_of(8) == 1
+    // What no assembly has is only there with all of the file.
+    let n = crystal("1 1 A\n2 1 B\n3 1 C\n")
+    assert n.apart && n.copies == ["A", "B"] && n.copy_of(7) == 0 && n.copy_of(8) == 0
+}
+
+test "a ligand with its own chain name goes with the nearest chain" {
+    let pdb = """
+        ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 10.00           C
+        ATOM      2  CA  ALA A   2       3.800   0.000   0.000  1.00 10.00           C
+        ATOM      3  CA  ALA B   1       0.000   0.000  40.000  1.00 10.00           C
+        ATOM      4  CA  ALA B   2       3.800   0.000  40.000  1.00 10.00           C
+        HETATM    5  C1  NAG X   1       2.000   3.000  38.000  1.00 10.00           C
+        HETATM    6  C2  NAG X   1       2.000   4.000  38.000  1.00 10.00           C
+        """
+    let m = Model.new()
+    m.add_pdb(std.bytes.of_str(pdb))
+    assert m.copies == ["A", "B"] && !m.apart && m.copy_of(5) == 2
+}

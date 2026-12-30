@@ -117,8 +117,14 @@ pub struct BfactPlot {
 pub struct View {
     /// A number that no other view has.
     pub id: u64
+    /// The atoms that are shown or can be: all of the file, or one copy of the molecule.
     pub model: pdbv.chem.Model
     pub file: str
+    /// The copy, from 1, or 0 for all of the file.
+    pub copy: u64 = 0
+    /// All of the file while only one copy is shown, and where the atoms of that one are in it.
+    pub whole: Option<pdbv.chem.Model> = .None
+    places: Vec<u64> = []
     pub objects: Vec<Object>
     pub calphas: Vec<Range>
     pub backbones: Vec<Range>
@@ -246,11 +252,8 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
 
 /// Builds the objects the program starts with. Only the supporting trace is visible.
 pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
-    let last = v.model.last_calpha() ?? v.model.len() - 1
-    let end = v.model.residue_end(last)
-    let support = pdbv.chem.Shape.new()
-    support.calpha(v.model, 0, last, pdbv.chem.LBLUE)
-    v.put(OBJ_SUPPORT, move support)
+    let end = v.model.residue_end(v.model.last_calpha() ?? v.model.len() - 1)
+    v.build_support()
     // Without a protein there is no trace to see, so show the atoms.
     let traced = v.model.last_calpha() is .Some(_)
     v.objects[OBJ_SUPPORT.to_u64()].visible = traced
@@ -263,13 +266,33 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
     v.build_zones()
     // The trace says nothing about ligands. Ions have no bonds, so they are balls.
     for r in 1..v.model.residues() + 1 {
-        if v.model.is_guest(r) { v.residues.push(pdbv.chem.Shown { r, look: if v.model.sort(r) == .Ion { .Balls } else { .Sticks } }) }
+        if v.model.is_guest(r) { v.residues.push(pdbv.chem.Shown { r, look: v.first_look(r) }) }
     }
     if v.residues.len() > 0 {
         v.build_residues()
         v.show(OBJ_RESIDUES)
     }
     v.fit()
+}
+
+/// The trace that shows where the chain is.
+fn View.build_support(mut v: View) {
+    let s = pdbv.chem.Shape.new()
+    s.calpha(v.model, 0, v.model.last_calpha() ?? v.model.len() - 1, pdbv.chem.LBLUE)
+    v.put(OBJ_SUPPORT, move s)
+}
+
+/// How a ligand, sugar or ion is shown at the start.
+fn View.first_look(v: View, r: u64) -> pdbv.chem.Look { if v.model.sort(r) == .Ion { .Balls } else { .Sticks } }
+
+/// Makes the numbers of the plots again, for other atoms.
+fn View.renew_plots(mut v: View) {
+    v.rama.rows = pdbv.plots.all_rama(v.model)
+    v.chi.rows = pdbv.plots.all_chi(v.model)
+    v.bfact.rows = pdbv.plots.all_bfact(v.model)
+    v.bfact.mean = v.model.mean_bfact()
+    v.bfact.range = v.model.bfact_range()
+    v.bfact.lens = Lens {}
 }
 
 /// Zooms out until a molecule that is larger than the window fits.
@@ -301,14 +324,14 @@ pub fn View.focus(mut v: View, atom: u64) {
     v.set_scale(EDGE / (r + v.sphere_radius))
 }
 
-priv fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
+fn View.put(mut v: View, index: u32, move shape: pdbv.chem.Shape) {
     let i = index.to_u64()
     v.objects[i].shape = shape
     v.objects[i].dressed = false
     v.objects[i].stale = true
 }
 
-priv fn View.show(mut v: View, index: u32) { v.objects[index.to_u64()].visible = true }
+fn View.show(mut v: View, index: u32) { v.objects[index.to_u64()].visible = true }
 
 pub fn View.build_calphas(mut v: View) {
     let s = pdbv.chem.Shape.new()
@@ -580,7 +603,12 @@ pub fn View.pick_from_plot(mut v: View, atom: u64) {
 
 /// Centres on a residue by name. Returns whether there is one.
 pub fn View.center_on(mut v: View, resid: str) -> bool {
-    let r = v.model.residue(resid) ?? return false
+    let found = v.model.residue(resid)
+    if found is .None && v.whole is .Some(w) && w.residue(resid) is .Some(r) {
+        v.visit_whole(r)
+        return true
+    }
+    let r = found ?? return false
     let atom = v.model.find(r, pdbv.chem.ATOM_CA) ?? v.model.span(r).0
     v.picks[0] = atom
     v.picked = std.num.max(v.picked, 1)
@@ -673,6 +701,11 @@ pub fn View.act(mut v: View, action: Action) {
                 v.act(.Center)
             }
         }
+        .ShowCopy(k) => {
+            v.show_copy(k)
+            v.message = if v.copy > 0 { v.copy_note() } else { "Showing all of the file" }
+        }
+        .VisitWhole(r) => v.visit_whole(r),
         .RemoveResidue => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum
             v.residues.retain { x => x.r != r }

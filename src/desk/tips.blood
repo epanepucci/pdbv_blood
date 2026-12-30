@@ -127,6 +127,10 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("depth", "Fade what is far away", .ToggleDepth)
     g.act("stereo", "Two images, for the left and the right eye", .ToggleStereo)
     g.add("auto", "Measure the distance after each selected atom", "")
+    g.base = panel.child("copy")
+    g.add("All", "Show all of the file", "")
+    g.add("list", "Choose the copy of the molecule that is shown", "")
+    for name in v.model.copies { g.add(name, "Show only ${pdbv.app.chains_named(name)}, with its ligands and waters", "") }
     g.base = panel.child("coloring")
     for c in COLORINGS { g.add(if c.0 == .Fold { "Fold" } else { c.1 }, "Color the ribbons by ${c.1.lower()}", "") }
     for k in 0..4u64 {

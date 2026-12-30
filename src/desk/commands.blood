@@ -87,6 +87,9 @@ pub fn commands(s: State) -> Vec<Choice> {
             out.push(switch("Surface of $what: $how", "", on && v.skins[k].coat.paint == p.0, .Paint(k, p.0)))
         }
     }
+    if v.model.copies.len() > 0 {
+        for i in pdbv.app.copy_menu(v) { if i.action is .Some(a) { out.push(switch("Show: ${i.label}", "", i.mark is .On, a)) } }
+    }
     out.push(switch("Electron density: 2Fo-Fc", "M", v.objects[pdbv.app.OBJ_MAP.to_u64()].visible, .Toggle(pdbv.app.OBJ_MAP)))
     out.push(switch("Electron density: Fo-Fc (difference)", "Shift M", v.objects[pdbv.app.OBJ_DIFFERENCE.to_u64()].visible, .Toggle(pdbv.app.OBJ_DIFFERENCE)))
     if v.shows_map() {
@@ -191,6 +194,11 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
                 }
             }
         }
+    }
+    // Residues of copies that aren't shown, when the name fits exactly.
+    if s.view.whole is .Some(w) && query.trim() != "" && w.residue(query) is .Some(r) && w.copy_of(r) != s.view.copy && w.resid(r).lower().trim() == query.trim() {
+        let k = w.copy_of(r)
+        out.push(Choice { label: "Go to ${w.atoms[w.span(r).0].resname} ${w.resid(r)}", keys: "", on: false, msg: .Do(.VisitWhole(r)), more: if k == 0 { "in all of the file" } else if w.apart { "in copy $k" } else { "in another chain" } })
     }
     if pdbv.net.code_in(typed) is .Some(code) {
         out.push(Choice { label: "Fetch $code from the Protein Data Bank", keys: "", on: false, msg: .Fetch(code) })

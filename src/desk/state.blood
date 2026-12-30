@@ -50,6 +50,8 @@ pub enum Msg {
     Slide(i64)
     StripCell(u64)
     Guests
+    /// Lists the copies of the molecule.
+    Copies
     Residue(u64)
     Commands
     /// Opens the help at a tab.
@@ -413,14 +415,16 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
             s.settle()
             s.todo.push(.Act(action))
         }
-        .Visit(_) => {
+        .Visit(_) | .VisitWhole(_) | .ShowCopy(_) => {
             s.modal = .None
             s.settle()
             let center = s.view.center
             let shift = s.view.shift
             let scale = s.view.scale()
+            let copy = s.view.copy
             s.view.act(action)
             s.glide_from(center, shift, scale)
+            if s.view.copy != copy { s.use_copy() }
             s.picked()
         }
         .Toggle(object) if s.view.lacks_map(object) => s.todo.push(.Act(action)),
@@ -441,6 +445,20 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
     }
 }
 
+/// Makes what depends on the atoms again, after another copy of the molecule came in place of them.
+fn State.use_copy(mut s: State) {
+    s.hover = .None
+    s.held = .None
+    s.grab = .None
+    s.menu = .None
+    s.opened = []
+    s.first = 0
+    s.lay_strip()
+    // The places of articles are residues of the other copy.
+    s.papers.list.clear()
+    for d in s.docks { s.view.act(.ShowAll(d.plot, true)) }
+}
+
 /// Glides to a bookmark. Maps that it shows and that are missing get fetched.
 priv fn State.visit(mut s: State, b: pdbv.app.Bookmark) {
     s.zoom_left = 0.0
@@ -448,7 +466,9 @@ priv fn State.visit(mut s: State, b: pdbv.app.Bookmark) {
     let shift = s.view.shift
     let scale = s.view.scale()
     let turn = s.view.turn
+    let copy = s.view.copy
     for object in s.view.go_to(b) { s.todo.push(.Act(.Toggle(object))) }
+    if s.view.copy != copy { s.use_copy() }
     s.glide_turning(center, shift, scale, .Some(turn))
     s.hover = .None
     if s.view.picked > 0 { s.follow() }
@@ -853,6 +873,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let tall = items.len().to_f32() * 28.0 + 48.0
             s.menu = .Some(Menu { x: s.strip_w, y: s.top + std.f32.max(s.h - tall, 0.0), title: "Ligands, sugars and ions", items })
         }
+        .Copies => s.menu = .Some(Menu { x: s.left + 6.0, y: s.top + 60.0, title: if s.view.model.apart { "Copies in the file" } else { "Chains in the file" }, items: pdbv.app.copy_menu(s.view) })
         .Summary => if s.view.model.len() > 0 {
             s.toast = ""
             s.open_modal(.Summary, mut cmds)

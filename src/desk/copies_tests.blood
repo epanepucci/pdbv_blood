@@ -1,0 +1,35 @@
+namespace pdbv.desk
+
+priv fn two_copies() -> State {
+    let text = "data_T\nloop_\n_pdbx_struct_assembly_gen.assembly_id\n_pdbx_struct_assembly_gen.asym_id_list\n1 A\n2 B\n#\nloop_\n_atom_site.group_PDB\n_atom_site.type_symbol\n_atom_site.auth_atom_id\n_atom_site.auth_comp_id\n_atom_site.label_asym_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\nATOM C CA ALA A A 1 0 0 0\nATOM C CA GLY A A 2 3.8 0 0\nATOM C CA ALA B B 1 0 0 30\n#\n"
+    let m = pdbv.chem.Model.new()
+    m.add_cif(std.bytes.of_str(text))
+    let v = pdbv.app.View.new(move m, "t.cif")
+    v.start(true, true, true)
+    v.show_copy(1)
+    State.new(move v)
+}
+
+test "the sequence and the search follow the copy" {
+    let s = two_copies()
+    assert s.strip.len() == lay_cells(s.view.model, []).len() && search(s, "2a")[0].msg is .Residue(2)
+    s.hover = .Some(1)
+    let found = search(s, "1b")
+    assert found[0].more == "in copy 2" && found[0].msg is .Do(a) && a == .VisitWhole(3)
+    let _ = on(mut s, found[0].msg.clone(), ui.Cmds.new<Msg>())
+    assert s.view.copy == 2 && s.hover is .None && s.view.picked == 1
+    let _ = on(mut s, .Do(.ShowCopy(0)), ui.Cmds.new<Msg>())
+    assert s.view.copy == 0 && s.strip.len() == lay_cells(s.view.model, []).len()
+}
+
+test "a bookmark brings its copy and the sequence with it" {
+    let s = two_copies()
+    let b = s.view.bookmark("one", "", false)
+    b.id = 1
+    s.shelf.marks.push(b)
+    let one = s.strip.len()
+    let _ = on(mut s, .Do(.ShowCopy(2)), ui.Cmds.new<Msg>())
+    assert s.strip.len() != one
+    let _ = on(mut s, .Do(.GoTo(1)), ui.Cmds.new<Msg>())
+    assert s.view.copy == 1 && s.strip.len() == one
+}

@@ -48,6 +48,10 @@ pub enum Action {
     CenterAtom(u64)
     /// Selects a residue and centres on it.
     Visit(u64)
+    /// Shows one copy of the molecule, or all of the file with 0.
+    ShowCopy(u64)
+    /// The same as `Visit` for a residue of the whole file, whose copy may not be shown.
+    VisitWhole(u64)
     PromptResidue
     /// Asks for the code of an entry to fetch.
     Fetch

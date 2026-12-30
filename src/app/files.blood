@@ -132,6 +132,10 @@ pub fn read_views(o: Options) -> Result<View, str> needs { std.sys.Fs } {
     if model.len() == 0 { return .Err("There are no atoms in ${o.files[0]}") }
     let view = View.new(move model, o.files[0])
     view.start(o.calpha, o.backbone, o.zone)
+    // Copies that are molecules of their own only get in each other's way.
+    let copy: u64 = if o.copy is .Some(k) { k } else if view.model.apart { 1 } else { 0 }
+    if copy > view.model.copies.len() { return .Err(if view.model.copies.len() == 0 { "There are no copies to choose from in ${o.files[0]}" } else { "There are only ${view.model.copies.len()} copies in ${o.files[0]}" }) }
+    view.show_copy(copy)
     // Drawings of an earlier file must not stay on the graphics card.
     for o in mut view.objects { o.stale = true }
     .Ok(move view)

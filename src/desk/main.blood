@@ -81,7 +81,10 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             s.plots_stale = true
             s.glide = .None
             s.zoom_left = 0.0
-            if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) } else { s.notify("Opened $path", false) }
+            if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) } else {
+                let note = s.view.copy_note()
+                s.notify(if note == "" { "Opened $path" } else { "Opened $path. $note" }, false)
+            }
         }
     }
 }
@@ -419,6 +422,7 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
         if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) }
         for f in args.files { s.recents.add(f, s.view.model.title) }
         if centered { s.follow() }
+        if s.view.copy > 0 && s.toast == "" { s.notify(s.view.copy_note(), false) }
         if args.center != "" && !centered { s.notify("There is no residue ${args.center}", true) }
         if args.help {
             s.modal = .Help
