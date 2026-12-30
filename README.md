@@ -102,7 +102,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
 
 K shows the surface of the protein: what a ball the size of water (1.4 Å) can touch. It is calculated in the background when a file opens, so it is usually there at once. Shift K shows the surface of everything else: ligands, sugars, ions, DNA and RNA, but not water. That one is calculated when it is first shown.
 
-- The side panel colours a surface by one colour, by the B-factor of the nearest atom, or by charge. The colour and the transparency are under "Display".
+- "Color", "B-factor" and "Charge" in the side panel choose what a surface is coloured by, and show it: one colour, the B-factor of the nearest atom, or the electrostatic potential. "Display" has the same choice, and the colours and the transparency.
 - Of a transparent surface only the nearest layer shows. Clicks go through it, to the atoms.
 - The surface is found on a grid of 0.5 Å, or a wider one for very large structures. With 14 processor cores, a protein of 2,400 atoms takes 0.1 s and one of 32,500 atoms 1.4 s.
 - Of files with several models, such as those of NMR structures, the first one counts.

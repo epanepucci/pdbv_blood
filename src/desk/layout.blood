@@ -194,10 +194,7 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         for k in 0..2u64 {
             let on = v0.objects[pdbv.app.skin_object(k).to_u64()].visible
             toggle(mut v, "skin$k", if k == 0 { "Protein" } else { "Everything else" }, on, t, .Do(.Toggle(pdbv.app.skin_object(k))))
-            if !on { continue }
-            v.row("paint$k", ui.Box { pad: ui.Insets { left: 2.0, bottom: 4.0 } }) { mut v =>
-                for p in pdbv.app.PAINTS { if k == 0 || p.0 != .Charge { choice(mut v, p.1, v0.skins[k].coat.paint == p.0, t, .Do(.Paint(k, p.0))) } }
-            }
+            paints(v0, mut v, k, t)
         }
         v.spacer("s0", .Fill, .Fixed(8.0))
         heading(mut v, "density", "  ELECTRON DENSITY", t)
@@ -249,9 +246,12 @@ priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             for x in pdbv.app.SPINS { choice(mut v, x.1, v0.spin == x.0, t, .Do(.Spin(x.0))) }
         }
         heading(mut v, "protein-surface", "  SURFACE OF THE PROTEIN", t)
+        paints(v0, mut v, 0, t)
+        if v0.skins[0].coat.paint == .Charge { knobs(v0, mut v, [.Volts], t, dim) }
         pigments(v0, mut v, 0, t)
-        knobs(v0, mut v, [.Clear, .Volts], t, dim)
+        knobs(v0, mut v, [.Clear], t, dim)
         heading(mut v, "other-surface", "  SURFACE OF EVERYTHING ELSE", t)
+        paints(v0, mut v, 1, t)
         pigments(v0, mut v, 1, t)
         knobs(v0, mut v, [.ClearOthers], t, dim)
         heading(mut v, "atoms", "  SPHERES FOR", t)
@@ -366,6 +366,14 @@ priv fn knobs(v0: pdbv.app.View, mut v: ui.View<Msg>, list: [pdbv.app.Knob], t: 
     for k in list {
         let (least, most, _) = k.range()
         dial(mut v, k.name(), k.name(), v0.knob_text(k), .Knob(k), (v0.knob(k) - least) / (most - least), t, dim)
+    }
+}
+
+/// What a surface can be coloured by. It is there before the surface is shown, and shows it.
+priv fn paints(v0: pdbv.app.View, mut v: ui.View<Msg>, k: u64, t: ui.Theme) {
+    let on = v0.objects[pdbv.app.skin_object(k).to_u64()].visible
+    v.row("paint$k", ui.Box { pad: ui.Insets { left: 2.0, bottom: 4.0 } }) { mut v =>
+        for p in pdbv.app.PAINTS { if k == 0 || p.0 != .Charge { choice(mut v, p.1, on && v0.skins[k].coat.paint == p.0, t, .Do(.Paint(k, p.0))) } }
     }
 }
 

@@ -51,6 +51,7 @@ test "a surface is coloured by one colour, B-factor or charge" {
         let .Some(o) = v.next_order() else { assert false; return }
         let _ = v.take_surface(pdbv.surface.make(o))
         v.act(.Pigment(0, 0x123456))
+        assert v.objects[OBJ_SURFACE.to_u64()].visible
         assert v.sheet(0).verts[0].color == 0xff123456 && v.legends().len() == 0
         v.act(.Paint(0, .Bfactor))
         assert v.objects[OBJ_SURFACE.to_u64()].visible && v.legends()[0].title.starts_with("B-factor")

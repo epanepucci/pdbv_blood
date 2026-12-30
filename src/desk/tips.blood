@@ -128,9 +128,10 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.add("auto", "Measure the distance after each selected atom", "")
     g.base = panel.child("coloring")
     for c in COLORINGS { g.add(if c.0 == .Fold { "Fold" } else { c.1 }, "Color the ribbons by ${c.1.lower()}", "") }
-    for k in 0..2u64 {
-        g.base = panel.child("paint$k")
-        g.add("Color", "Give the surface one color. Display has more of them", "")
+    for k in 0..4u64 {
+        // In the side panel, and in the display settings.
+        g.base = (if k < 2 { panel } else { main.child("body").child("settings") }).child("paint${k % 2}")
+        g.add("Color", "Give the surface one color, chosen under Display", "")
         g.add("B-factor", "Color the surface by the B-factor of the nearest atom", "")
         g.add("Charge", "Color by the electrostatic potential: red is negative, blue is positive", "")
     }

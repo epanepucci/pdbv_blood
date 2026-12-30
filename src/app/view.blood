@@ -726,9 +726,13 @@ pub fn View.act(mut v: View, action: Action) {
         }
         .Paint(k, paint) => {
             v.set_paint(k, paint)
+            // The choice is there to be seen.
             if !v.objects[skin_object(k).to_u64()].visible { v.act(.Toggle(skin_object(k))) }
         }
-        .Pigment(k, color) => v.set_pigment(k, color),
+        .Pigment(k, color) => {
+            v.set_pigment(k, color)
+            if !v.objects[skin_object(k).to_u64()].visible { v.act(.Toggle(skin_object(k))) }
+        }
         .Ribbons(by) => {
             v.coloring = by
             v.build_ribbons()
