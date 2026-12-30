@@ -333,6 +333,7 @@ priv fn selection(s: State, mut v: ui.View<Msg>, t: ui.Theme, dim: ui.StyleId) {
             tool(mut v, "side", "Side chain", false, true, t, .Do(.AddSide))
             tool(mut v, "around", "Around", false, true, t, .Do(.SphereAtoms))
         }
+        v.row("nearby", ui.Box {}) { mut v => tool(mut v, "beside", "Add neighbours", false, true, t, .Do(.AddNeighbours)) }
         let full = v0.model.full_name(v0.model.atoms[a].resnum)
         if full != "" && v0.model.is_guest(v0.model.atoms[a].resnum) { v.col("full", ui.Box {}) { mut v => paragraph(mut v, full, dim, 3) } }
         let p = v0.at(a)

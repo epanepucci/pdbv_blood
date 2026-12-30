@@ -42,6 +42,8 @@ pub enum Action {
     Deselect
     EraseLabel
     Center
+    /// Adds the residues near any atom of the selected one to those shown.
+    AddNeighbours
     /// Centres on this atom, without selecting it.
     CenterAtom(u64)
     /// Selects a residue and centres on it.
@@ -187,7 +189,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         '2' => .Draw(.Box, ctrl),
         '3' => .Draw(.Circle, ctrl),
         't' => .Torsion,
-        'o' => if ctrl { .ClearNeighbours } else { .Neighbours },
+        'o' => if ctrl { .ClearNeighbours } else if shift { .AddNeighbours } else { .Neighbours },
         'h' => if ctrl { .ClearNeighbours } else { .HBonds },
         'p' => .PhiPsi,
         'i' => if ctrl { .EditText } else { .InsertText },
@@ -198,7 +200,7 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
     .Some(a)
 }
 
-pub const HELP: [str; 54] = [
+pub const HELP: [str; 55] = [
     "       D - Distance from At.1 to At.2",
     "       T - Torsion between At.1, At.2, At.3 and At.4",
     "       V - Angle between At.1, At.2 and At.3",
@@ -217,6 +219,7 @@ pub const HELP: [str; 54] = [
     "       R - Add Residue to F5",
     "<shft R> - Residue as Lines, Sticks, Balls",
     "<ctrl R> - Remove Residue from F5",
+    "<shft O> - Add Neighbours of Residue to F5",
     "       S - Add SideChain to F6",
     "<ctrl S> - Remove SideChain from F6",
     "       + - Thicker Lines",

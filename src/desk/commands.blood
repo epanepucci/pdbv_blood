@@ -42,8 +42,8 @@ pub fn commands(s: State) -> Vec<Choice> {
         command("Measure torsion", "T", .Torsion)
         command("Show phi and psi", "P", .PhiPsi)
         command("Show the hydrogen bonds of the residue", "H", .HBonds)
-        command("Show neighbours", "O", .Neighbours)
-        command("Clear neighbours", "Ctrl H", .ClearNeighbours)
+        command("Show distances to nearby atoms", "O", .Neighbours)
+        command("Clear distances to nearby atoms", "Ctrl H", .ClearNeighbours)
         command("Join two atoms with a line", "L", .Line)
         command("Undo", "U", .Undo)
         command("Clear measurements", "W", .ClearMeasures)
@@ -63,6 +63,7 @@ pub fn commands(s: State) -> Vec<Choice> {
         command("Show the selected residue as balls and sticks", "", .ShowResidue(.Balls))
         command("Next style of the selected residue", "Shift R", .NextLook)
         command("Remove the selected residue", "Ctrl R", .RemoveResidue)
+        command("Add the neighbours of the selected residue", "Shift O", .AddNeighbours)
         command("Add the selected side chain", "S", .AddSide)
         command("Remove the selected side chain", "Ctrl S", .RemoveSide)
     ]
@@ -258,9 +259,10 @@ pub fn stage_menu(s: State, on_atom: bool) -> Vec<pdbv.app.Item> {
             out.push(pdbv.app.Item { label: l.1.clone(), action: .Some(.ShowResidue(l.0)), mark: if look is .Some(x) && x == l.0 { .On } else { .Off } })
         }
         if look is .Some(_) { out.push(entry("Hide residue", .RemoveResidue)) }
+        out.push(entry("Add neighbours", .AddNeighbours))
         out.push(entry("Show side chain", .AddSide))
         out.push(entry("Show atoms around", .SphereAtoms))
-        out.push(entry("Neighbours", .Neighbours))
+        out.push(entry("Distances to nearby atoms", .Neighbours))
         out.push(entry("Hydrogen bonds", .HBonds))
         out.push(entry("Phi and psi", .PhiPsi))
         if s.view.picked > 1 { out.push(entry("Distance to the last atom", .Distance)) }

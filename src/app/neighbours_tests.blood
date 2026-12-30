@@ -1,0 +1,53 @@
+namespace pdbv.app
+
+const POCKET: str = """
+    ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00 10.00           C
+    ATOM      2  CA  GLY A   2       3.800   0.000   0.000  1.00 10.00           C
+    ATOM      3  CA  GLY A   3      30.000   0.000   0.000  1.00 10.00           C
+    HETATM    4  S   SO4 A 201       0.000   6.000   0.000  1.00 10.00           S
+    HETATM    5  O1  SO4 A 201       0.000   3.500   0.000  1.00 10.00           O
+    HETATM    6  O   HOH A 301       0.000   9.000   0.000  1.00 10.00           O
+    HETATM    7  O   HOH A 302       0.000  12.000   0.000  1.00 10.00           O
+    """
+
+priv fn pocket() -> View {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(POCKET))
+    let v = View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    v
+}
+
+test "neighbours are near any atom of the residue" {
+    let v = pocket()
+    v.act(.AddNeighbours)
+    assert v.bell && v.residues.len() == 1
+    // The sulfur is 6 Å from the glycine, and the oxygen 3.5 Å.
+    v.pick(3)
+    v.act(.AddNeighbours)
+    assert v.message == "Added 1 residue and 1 water within 4.0 Å of SO4 201A"
+    assert v.look_of(1) == .Some(.Lines) && v.look_of(4) == .Some(.Sticks) && v.look_of(5) == .Some(.Lines)
+    assert v.residues.len() == 3
+    v.act(.AddNeighbours)
+    assert v.message == "Everything within 4.0 Å of SO4 201A is shown already" && v.residues.len() == 3
+    // Those of a water, one after the other.
+    v.pick(5)
+    v.act(.AddNeighbours)
+    assert v.message == "Added 1 water within 4.0 Å of HOH 301A" && v.residues.len() == 4
+    v.act(.Undo)
+    assert v.residues.len() == 3 && v.look_of(6) is .None
+    v.act(.Undo)
+    assert v.residues.len() == 1 && v.look_of(4) == .Some(.Sticks)
+}
+
+test "a residue that isn't shown comes with its neighbours" {
+    let v = pocket()
+    v.pick(1)
+    v.act(.AddNeighbours)
+    assert v.look_of(1) == .Some(.Lines) && v.look_of(2) == .Some(.Lines) && v.message == "Added 1 residue within 4.0 Å of GLY 2A"
+    v.act(.Undo)
+    assert v.look_of(1) is .None && v.look_of(2) is .None
+    v.pick(2)
+    v.act(.AddNeighbours)
+    assert v.message == "Nothing within 4.0 Å of GLY 3A" && v.look_of(3) == .Some(.Lines)
+}

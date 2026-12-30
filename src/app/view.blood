@@ -75,6 +75,7 @@ pub const UNDO_DRAWING: u32 = 6
 pub const UNDO_ANGLE: u32 = 7
 /// A bookmark replaced the measurements.
 pub const UNDO_MEASURES: u32 = 8
+pub const UNDO_NEIGHBOURS: u32 = 9
 
 pub struct RamaPlot {
     pub rows: Vec<pdbv.plots.Rama>
@@ -146,6 +147,8 @@ pub struct View {
     pub drawings: Vec<Drawing>
     pub notes: Vec<Note>
     pub undo: Vec<u32>
+    /// The residues that each `AddNeighbours` added, for undo.
+    pub added: Vec<Vec<u64>>
     /// The measurements before each bookmark that replaced them, and what could be undone then.
     pub replaced: Vec<(Kept, Vec<u32>)> = []
 
@@ -227,6 +230,7 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
         drawings: []
         notes: []
         undo: []
+        added: []
         center: home
         sphere_at: home
         home
@@ -338,6 +342,49 @@ priv fn View.show_residue(mut v: View, r: u64, look: pdbv.chem.Look) {
     v.residues.push(pdbv.chem.Shown { r, look })
     v.build_residues()
     v.show(OBJ_RESIDUES)
+}
+
+/// Shows the residues beside `r`, and `r` itself. Those that are shown already keep their style.
+priv fn View.add_neighbours(mut v: View, r: u64) {
+    let beside = v.model.residues_beside(r, v.near_radius)
+    let first = v.model.span(r).0
+    let place = "within ${pdbv.plots.fixed(v.near_radius, 0, 1)} Å of ${v.model.atoms[first].resname} ${v.model.atoms[first].resid.trim()}"
+    let waters: u64 = 0
+    let others: u64 = 0
+    let added: Vec<u64> = []
+    for x in beside {
+        if v.residues.any({ y => y.r == x }) { continue }
+        added.push(x)
+        if v.model.sort(x) == .Water { waters += 1 } else { others += 1 }
+    }
+    if !v.residues.any({ y => y.r == r }) { added.push(r) }
+    for x in added { v.residues.push(pdbv.chem.Shown { r: x }) }
+    v.message = if beside.len() == 0 {
+        "Nothing $place"
+    } else if waters + others == 0 {
+        "Everything $place is shown already"
+    } else {
+        let a = if others == 1 { "1 residue" } else { "$others residues" }
+        let b = if waters == 1 { "1 water" } else { "$waters waters" }
+        let what = if waters == 0 { a } else if others == 0 { b } else { "$a and $b" }
+        "Added $what $place"
+    }
+    if added.len() > 0 {
+        v.added.push(move added)
+        v.undo.push(UNDO_NEIGHBOURS)
+        v.build_residues()
+    }
+    v.show(OBJ_RESIDUES)
+}
+
+/// Hides what the last `add_neighbours` added. False when none of it is shown any more.
+priv fn View.drop_neighbours(mut v: View) -> bool {
+    let list = v.added.pop() catch { _ => return false }
+    let before = v.residues.len()
+    v.residues.retain { x => !list.contains(x.r) }
+    if v.residues.len() == before { return false }
+    v.build_residues()
+    true
 }
 
 pub fn View.build_sides(mut v: View) {
@@ -619,6 +666,7 @@ pub fn View.act(mut v: View, action: Action) {
                 _ => .Lines,
             })
         },
+        .AddNeighbours => if v.first_picks(1) { v.add_neighbours(v.model.atoms[a1].resnum) },
         .Visit(r) => {
             let (from, to) = v.model.span(r)
             if from < to {
@@ -862,6 +910,7 @@ priv fn View.take_back(mut v: View) {
             UNDO_DRAWING => drop_last(mut v.drawings),
             UNDO_ANGLE => drop_last(mut v.angles),
             UNDO_MEASURES => v.unreplace(),
+            UNDO_NEIGHBOURS => v.drop_neighbours(),
             _ => false,
         }
         if done { return }

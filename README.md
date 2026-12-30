@@ -108,6 +108,7 @@ Ligands and sugars are sticks when a file opens, and ions are balls. What they a
 - In the new window, the sequence names them (`03P`, `SO4`): ligands in orange, sugars in green, ions in purple. Many waters in a row are one cell, such as "126 waters", which a click opens and closes. DNA and RNA have their letters.
 - "Ligands" beside the sequence lists them by name, and so does the menu of the classic window. Ctrl K finds them by name, also by a part of the full one, such as "sulfate".
 - The residue of the selected atom can be lines, sticks, or balls and sticks. The buttons are under "Selected" in the side panel, and also in the menus. Shift R goes from one to the next, R shows lines, and Ctrl R hides the residue. Each residue keeps its own style; F5 hides them all.
+- Shift O adds the neighbours of the selected residue, ligand, sugar, ion or water: every residue and water with an atom within 4 Å of any of its atoms. New ones are lines, and those shown already keep their style. U takes them away again. The up and down arrows set another distance, and so does "Display".
 - Bonds of these residues come from the table in mmCIF files. In PDB files, atoms closer than 2.04 Å are bonded, which misses those of iodine.
 
 ## Bookmarks

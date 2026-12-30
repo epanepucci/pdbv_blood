@@ -294,6 +294,22 @@ pub fn Shape.residues(mut s: Shape, m: Model, list: [u64], side_chains: bool) {
     }
 }
 
+/// The other residues with an atom within `reach` of any atom of residue `r`, in file order.
+pub fn Model.residues_beside(m: Model, r: u64, reach: f32) -> Vec<u64> {
+    let (from, to) = m.span(r)
+    let out: Vec<u64> = []
+    for a in m.atoms {
+        if a.resnum == r || (out.len() > 0 && out[out.len() - 1] == a.resnum) { continue }
+        for i in from..to {
+            if a.at.dist(m.atoms[i].at) <= reach {
+                out.push(a.resnum)
+                break
+            }
+        }
+    }
+    out
+}
+
 /// The residues with an atom within `radius` of `center`, in file order.
 pub fn Model.residues_near(m: Model, center: V3, radius: f32) -> Vec<u64> {
     let out: Vec<u64> = []

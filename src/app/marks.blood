@@ -306,6 +306,7 @@ priv fn View.use_ranges(mut v: View, n: NameTable, show: Show) {
     }
     if residues != v.residues {
         v.residues = residues
+        v.added.clear()
         v.build_residues()
     }
     let sides = [r for s in show.sides if n.find(s) is .Some(r)]

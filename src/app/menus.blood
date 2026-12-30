@@ -144,6 +144,7 @@ pub fn main_menu(v: View, open: Vec<Plot>, shelf: Shelf, recents: Recents) -> Ve
         sub("Residue", [
             item("Lines: R", .AddResidue), item("Sticks", .ShowResidue(.Sticks)), item("Balls and sticks", .ShowResidue(.Balls)),
             item("Next style: shift-R", .NextLook), item("Hide: ctrl-R", .RemoveResidue),
+            item("Add neighbours: shift-O", .AddNeighbours),
         ]),
         sub("Ligands", none_or(guest_menu(v, 0), "No ligands")),
         sub("C-alphas", range_menu("C-ALPHAS", { e => .Calphas(e) })),
