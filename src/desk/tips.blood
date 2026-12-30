@@ -86,8 +86,7 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     let v: view pdbv.app.View = s.view
 
     let g = Group { base: main.child("toolbar"), wanted: id, found: .None }
-    g.add("open", "Open a PDB or mmCIF file", "Ctrl O")
-    g.act("fetch", "Get an entry from the Protein Data Bank", .Fetch)
+    g.add("open", "Open a file, or fetch an entry from the Protein Data Bank", "Ctrl O  F")
     g.act("center", needs_atoms(v.picked, 1, "Center on the selected atom"), .Center)
     g.act("reset", "Show the whole molecule", .ResetCenter)
     g.act("distance", needs_atoms(v.picked, 2, "Distance between the last 2 atoms"), .Distance)

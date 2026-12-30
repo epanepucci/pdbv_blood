@@ -75,7 +75,7 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Recent, Text, Code, Mark, Summary, Papers, PaperFiles }
+pub enum Modal { None, Commands, Files, Text, Mark, Summary, Papers, PaperFiles }
 
 @derive(Copy, Eq)
 pub enum NoteKey { Enter, Back, Up, Down }
@@ -124,7 +124,7 @@ struct Grab { dock: u64, x: f32, y: f32, moved: bool }
 
 /// Work that needs files, done after the messages.
 pub enum Task {
-    Act(pdbv.app.Action), List(str), Open(str), Fetch(str), Recent, Web(str)
+    Act(pdbv.app.Action), List(str), Open(str), Fetch(str), Web(str)
     /// Gets the main paper, reads one from a file, makes the ticked bookmarks, or deletes those of an article.
     Article, Read(str), Keep, DropPaper(str)
     /// Saves a bookmark: a new one or the one with this number, its name, note, and whether to keep measurements.
@@ -164,6 +164,10 @@ pub struct State {
     pub found: Vec<Choice> = []
     pub choice: u64 = 0
     pub folder: str = ""
+    /// What `~` stands for in a path that is typed.
+    pub home: str = ""
+    /// Whether the dialog lists all recent files.
+    pub all_recent: bool = false
     /// The names in the folder, and whether each is a folder.
     pub files: Vec<(str, bool)> = []
     pub menu: Option<Menu> = .None
@@ -340,7 +344,8 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
         .FullScreen => cmds.fullscreen(),
         .ToggleHelp | .PromptResidue => s.open_modal(.Commands, mut cmds),
         .InsertText => s.open_modal(.Text, mut cmds),
-        .Fetch => s.open_modal(.Code, mut cmds),
+        // Files and entries have the same dialog.
+        .Fetch => s.open_files(false, mut cmds),
         .Draw(figure, filled) => {
             let kind: u32 = match figure {
                 .Line => 0,
@@ -514,6 +519,13 @@ priv fn State.show_line(mut s: State, i: u64) {
     if i >= s.form.top + NOTE_LINES { s.form.top = i + 1 - NOTE_LINES }
 }
 
+/// The dialog for files and for entries of the Protein Data Bank.
+priv fn State.open_files(mut s: State, all_recent: bool, mut cmds: ui.Cmds<Msg>) {
+    s.all_recent = all_recent
+    s.open_modal(.Files, mut cmds)
+    s.todo.push(.List(s.folder.clone()))
+}
+
 priv fn State.open_modal(mut s: State, modal: Modal, mut cmds: ui.Cmds<Msg>) {
     s.modal = modal
     s.menu = .None
@@ -528,7 +540,6 @@ pub fn State.refresh(mut s: State) {
     s.found = match s.modal {
         .Commands => search(s, s.query),
         .Files | .PaperFiles => search_files(s, s.query),
-        .Recent => search_recent(s, s.query, 100),
         _ => [],
     }
     s.choice = std.num.min(s.choice, std.num.max(s.found.len(), 1) - 1)
@@ -682,8 +693,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.todo.push(.Mark(s.form.id, s.query.clone(), s.form.note(), s.form.keep && s.form.any))
         }
         .Recent => {
-            s.open_modal(.Recent, mut cmds)
-            s.todo.push(.Recent)
+            s.open_files(true, mut cmds)
         }
         .Slider(dial, filled) => {
             let k = std.f32.clamp(filled, 0.0, 1.0)
@@ -765,10 +775,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.open_modal(.Summary, mut cmds)
         }
         .Commands => s.open_modal(.Commands, mut cmds)
-        .Files => {
-            s.open_modal(.Files, mut cmds)
-            s.todo.push(.List(s.folder.clone()))
-        }
+        .Files => s.open_files(false, mut cmds)
         .Folder(path) => {
             s.open_modal(if s.modal == .PaperFiles { .PaperFiles } else { .Files }, mut cmds)
             s.todo.push(.List(move path))
@@ -815,6 +822,8 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Query(text) => {
             s.query = move text
             s.choice = 0
+            // A path leads to its folder.
+            if (s.modal == .Files || s.modal == .PaperFiles) && typed_path(s.query, s.home) is .Some(p) && p.0 != s.folder { s.todo.push(.List(p.0.clone())) }
             s.refresh()
         }
         .Step(by) => if s.modal == .Mark {
@@ -837,11 +846,6 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 }
             } else if s.modal == .Mark {
                 cmds.send(.SaveMark)
-            } else if s.modal == .Code {
-                match pdbv.net.entry_code(s.query) {
-                    .Some(code) => cmds.send(.Fetch(code)),
-                    .None => if s.query.trim() == "" { s.modal = .None } else { s.notify("${s.query.trim()} is not a PDB code", true) },
-                }
             } else if s.choice < s.found.len() {
                 // Folders have to know which files are wanted.
                 if s.modal != .PaperFiles { s.modal = .None }

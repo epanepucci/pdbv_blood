@@ -67,9 +67,18 @@ one with `BLOOD_CC`.
 
 It opens PDB files and mmCIF files, also when gzip has packed them. Large structures only come as mmCIF; they start zoomed out so that all of them is visible.
 
-F asks for a PDB code, such as `3POZ` or `pdb_00003poz`, and fetches the entry from the RCSB. The file is kept in the current folder, for example as `3POZ.cif.gz`. If it is already there, that file is opened. Only the code is sent.
+In the new window, "Open", Ctrl O and F lead to one dialog for files and for the Protein Data Bank. What you type decides:
 
-Both windows remember the last 15 files, in `~/.config/pdbv/recent`. In the new one they come first in the dialog of Ctrl O, and `pdbv` without a file starts with them. The classic menu has "Open recent".
+- Nothing yet: the recent files come first, then the current folder.
+- A PDB code, such as `3POZ` or `pdb_00003poz`, or the pasted address of an entry's page: files that are this entry come first, then "Fetch 3POZ".
+- A part of a name: the recent files and those of the folder that have it. Titles of recent files count too.
+- A path that starts with `/` or `~/`: the list follows it from folder to folder.
+
+In the classic window, F asks for a PDB code.
+
+A fetched entry comes from the RCSB. The file is kept in the current folder, for example as `3POZ.cif.gz`. If it is already there, that file is opened. Only the code is sent.
+
+Both windows remember the last 15 files, in `~/.config/pdbv/recent`. `pdbv` without a file starts with the dialog that lists them. The classic menu has "Open recent".
 
 ## Electron density
 
@@ -197,7 +206,7 @@ This is what opens without `--legacy`. It is made with Blood's `ui` package. `--
 - Under the name of the structure are its size and resolution. A click on the name shows what the file says about it: authors and dates, the method, resolution and R values, the crystal, molecules and organisms, ligands, and the publication. The journal and the DOI (or the PubMed number, without a DOI) are links that open the paper in the browser. What a file doesn't say is left out. Escape closes it.
 - The strip at the bottom is the sequence. Click a residue to go to it, and use the wheel to move along.
 - Plots open on the right. Click a point to select its atom, and use Options for the plot's menu.
-- Ctrl K searches all commands and the residues: type `718A` to go to one. Ctrl O opens a file.
+- Ctrl K searches all commands and the residues: type `718A` to go to one. Ctrl O opens a file or fetches one.
 - A right click on an atom opens a menu for it. The mouse and the keys otherwise work as above, except that Escape only closes things and Ctrl Q quits.
 - "Save image" writes `pdbv_N.png`, twice as fine as the screen.
 

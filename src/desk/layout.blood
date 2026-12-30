@@ -71,7 +71,6 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
     let picked = s.view.picked
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR), align: .Center, gap: 3.0, style }) { mut v =>
         tool(mut v, "open", "Open", false, true, t, .Files)
-        tool(mut v, "fetch", "Fetch", false, true, t, .Do(.Fetch))
         bar(mut v, "b1", t)
         tool(mut v, "center", "Center", false, picked >= 1, t, .Do(.Center))
         tool(mut v, "reset", "Reset", false, true, t, .Do(.ResetCenter))
@@ -609,11 +608,9 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         })
         v.col("card", ui.Box { w: .Fixed(560.0), gap: 4.0, style: card }) { mut v =>
             let hint = match s.modal {
-                .Files => "Open a PDB or mmCIF file",
+                .Files => "PDB code to fetch, name of a file, or path",
                 .PaperFiles => "Add an article: PDF, XML or text",
-                .Recent => "Recent files",
                 .Mark => "Name of the bookmark",
-                .Code => "PDB code, for example 3POZ",
                 .Text => "Text to add",
                 _ => "Type a command or a residue, for example 718A",
             }
@@ -623,16 +620,12 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             v.on_key(.Up, ui.Mods {}, .Step(-1))
             v.on_key(.Enter, ui.Mods {}, .Enter)
             if s.modal == .Mark { form(s, mut v, t) }
-            if s.modal == .Code {
-                v.row("how", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
-                    v.text("text", "Enter gets the entry from the Protein Data Bank (RCSB) and keeps it in the current folder.", small(mut v, t.subtle))
-                }
-            } else if s.modal == .Text {
+            if s.modal == .Text {
                 v.row("how", ui.Box { pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
                     v.text("text", "Enter, then click where the text goes.", small(mut v, t.subtle))
                 }
             } else if s.found.len() == 0 && s.modal != .Mark {
-                v.row("nothing", ui.Box { pad: ui.Insets.xy(10.0, 8.0) }) { mut v => v.text("text", "Nothing found", small(mut v, t.subtle)) }
+                v.row("nothing", ui.Box { pad: ui.Insets.xy(10.0, 8.0) }) { mut v => v.text("text", if s.modal == .Files { "No such file here, and not a PDB code" } else { "Nothing found" }, small(mut v, t.subtle)) }
             }
             // Scrolls so that the chosen line stays in sight.
             let top = if s.choice >= LINES { s.choice - LINES + 1 } else { 0 }

@@ -189,3 +189,33 @@ test "bookmarks and recent files are found by name, note and title" {
     s.recents.list.push(pdbv.app.Recent { path: "/data/3poz.cif", title: "Kinase", here: false })
     assert search_recent(s, "kin", 9).len() == 1 && search_recent(s, "", 9)[0].faint && search_files(s, "")[0].label == "3poz.cif"
 }
+
+test "paths that are typed" {
+    assert typed_path("/data/x/a", "/home/me") == .Some(("/data/x", "a")) && typed_path("/", "/h") == .Some(("/", ""))
+    assert typed_path("~/pdb/", "/home/me") == .Some(("/home/me/pdb", "")) && typed_path("~", "/h") == .Some(("/h", ""))
+    assert typed_path("3poz", "/h") is .None && typed_path("https://x/y", "/h") is .None
+}
+
+test "one dialog opens and fetches" {
+    let s = sample()
+    s.modal = .Files
+    s.folder = "/data"
+    s.files = [("old", true), ("3poz.pdb", false), ("my_1abc.cif", false)]
+    s.recents.list.push(pdbv.app.Recent { path: "/other/1abc.cif.gz", title: "Kinase", here: true })
+    s.recents.list.push(pdbv.app.Recent { path: "/data/3poz.pdb", title: "EGFR", here: true })
+    // The local copy comes first, once, and then the download.
+    let a = search_files(s, "3POZ")
+    assert a.len() == 2 && a[0].msg is .Open(p) && p == "/data/3poz.pdb" && a[1].msg is .Fetch(c) && c == "3POZ"
+    // Without one, the download comes before names that only have the code in them.
+    let b = search_files(s, "2xyz")
+    assert b.len() == 1 && b[0].msg is .Fetch(_)
+    let c = search_files(s, "1abc")
+    assert c.len() == 3 && c[0].msg is .Open(p) && p == "/other/1abc.cif.gz" && c[1].msg is .Fetch(_) && c[2].label == "my_1abc.cif"
+    let d = search_files(s, "https://www.rcsb.org/structure/1ABC")
+    assert d.len() == 2 && d[0].msg is .Open(_) && d[1].msg is .Fetch(_)
+    let e = search_files(s, "/data/my")
+    assert e.len() == 1 && e[0].msg is .Open(p) && p == "/data/my_1abc.cif"
+    assert search_files(s, "kinase").len() == 1 && search_files(s, "nothing").len() == 0
+    s.modal = .PaperFiles
+    assert search_files(s, "3poz").len() == 1
+}

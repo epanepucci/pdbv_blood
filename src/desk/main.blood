@@ -18,7 +18,12 @@ priv fn read_view(path: str) -> Result<pdbv.app.View, str> needs { std.sys.Fs } 
 priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
     let path = std.sys.Fs.resolve(if folder == "" { "." } else { folder }) catch { _ => folder.clone() }
     let found = std.sys.Fs.list(path) catch { _ => {
-        s.notify("Can't read the folder $path", true)
+        // A path that is being typed needn't be there yet.
+        if s.query != "" {
+            s.files.clear()
+            s.folder = folder.clone()
+            s.refresh()
+        } else { s.notify("Can't read the folder $path", true) }
         return
     } }
     s.files.clear()
@@ -29,7 +34,8 @@ priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
             s.files.push((e.name.clone(), is_folder))
         }
     }
-    s.folder = path
+    // The folder as it was typed, or the same path would be looked up at every key.
+    s.folder = if s.query != "" { folder.clone() } else { path }
     s.refresh()
 }
 
@@ -142,10 +148,6 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
             .List(folder) => {
                 s.recents.load()
                 s.list(folder)
-            }
-            .Recent => {
-                s.recents.load()
-                s.refresh()
             }
             .Mark(id, name, note, keep) => {
                 if id is .Some(k) { s.shelf.edit(mut s.view, k, name, note, keep) } else { s.shelf.add(mut s.view, name, note, keep) }
@@ -277,13 +279,14 @@ pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pd
     s.dark = !args.light
     s.shelf = pdbv.app.Shelf { folder: pdbv.app.bookmark_folder() }
     s.recents = pdbv.app.Recents { folder: pdbv.app.settings_folder() }
+    s.home = std.sys.Env.var_non_empty("HOME") ?? "/"
     let file = if args.files.len() > 0 { args.files[0].clone() } else { "" }
     if file == "" {
         // Without a file, the recent ones are the first thing to choose from.
         s.folder = std.sys.Fs.resolve(".") catch { _ => "/" }
         s.recents.load()
-        s.modal = if s.recents.list.len() > 0 { .Recent } else { .Files }
-        if s.modal == .Files { s.todo.push(.List(s.folder.clone())) }
+        s.modal = .Files
+        s.todo.push(.List(s.folder.clone()))
         s.refresh()
     } else {
         s.folder = parent(std.sys.Fs.resolve(file) catch { _ => "/" })
@@ -309,6 +312,8 @@ pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pd
     let again = false
     let moving = false
     let open = true
+    // A dialog that is there from the start gets the keys once it has been laid out.
+    let begins = s.modal != .None
     while open {
         // The last frame has been made, so the window and the state agree on the text.
         if s.modal == .Mark { s.follow_caret(w.focused(), w.eph.caret, w.eph.selection) }
@@ -364,6 +369,10 @@ pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pd
             }
         }
         let kind = w.step_host_with(s, mut sh, draw)
+        if begins && w.rect_of(FIELD()) is .Some(_) {
+            begins = false
+            if w.eph.focus_to(FIELD()) { w.invalidate() }
+        }
         if !(kind is ui.engine.FrameKind.Idle) {
             let _ = sh.present(mut w, kind, w.wants_frame())
             let now = std.perf.now_ns()

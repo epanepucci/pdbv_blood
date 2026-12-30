@@ -46,6 +46,22 @@ pub fn entry_code(text: str) -> Option<str> {
     .Some(t)
 }
 
+/// The code in what was typed or pasted: a code alone, the address of an entry's page, or its DOI.
+pub fn code_in(text: str) -> Option<str> {
+    if entry_code(text) is .Some(code) { return .Some(code) }
+    let t = text.trim().lower()
+    let known = false
+    for site in ["rcsb.org/", "wwpdb.org/", "ebi.ac.uk/", "pdbj.org/", "10.2210/pdb"] { if t.contains(site) { known = true } }
+    if !known { return .None }
+    for part in t.replace("?", "/").replace("#", "/").replace("=", "/").replace("&", "/").split("/") {
+        let word = part.clone()
+        for end in [".cif.gz", ".pdb.gz", ".cif", ".pdb", ".ent"] { if word.ends_with(end) { word = word[0..word.len() - end.len()].clone() } }
+        if word.len() == 7 && word.starts_with("pdb") { word = word[3..7].clone() }
+        if entry_code(word) is .Some(code) { return .Some(code) }
+    }
+    .None
+}
+
 /// The service of the National Center for Biotechnology Information for programs.
 const NCBI: str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 

@@ -30,8 +30,7 @@ pub const COLORINGS: [(pdbv.chem.Coloring, str); 4] = [(.Fold, "Structure"), (.C
 pub fn commands(s: State) -> Vec<Choice> {
     let v: view pdbv.app.View = s.view
     let out: Vec<Choice> = [
-        Choice { label: "Open file…", keys: "Ctrl O", on: false, msg: .Files }
-        command("Fetch from the Protein Data Bank (RCSB)…", "F", .Fetch)
+        Choice { label: "Open a file, or fetch from the Protein Data Bank…", keys: "Ctrl O  F", on: false, msg: .Files }
         Choice { label: "Recent files…", keys: "", on: false, msg: .Recent }
         command("Bookmark this view…", "Ctrl B", .Bookmark)
         Choice { label: "Bookmarks", keys: "", on: s.marks, msg: .Marks }
@@ -177,7 +176,7 @@ pub fn search(s: State, typed: str) -> Vec<Choice> {
             }
         }
     }
-    if pdbv.net.entry_code(typed) is .Some(code) {
+    if pdbv.net.code_in(typed) is .Some(code) {
         out.push(Choice { label: "Fetch $code from the Protein Data Bank", keys: "", on: false, msg: .Fetch(code) })
     }
     if query.trim() != "" {
@@ -197,16 +196,11 @@ pub fn search_recent(s: State, typed: str, most: u64) -> Vec<Choice> {
     for r in s.recents.list {
         if out.len() >= most { break }
         if !matches("${r.path} ${r.title}".lower(), query) { continue }
-        let name = r.path[(r.path.rfind("/") ?? 0) + 1..r.path.len()].clone()
         out.push(Choice {
-            label: pdbv.app.shorten(name, 26, false), on: false, msg: .Open(r.path.clone()), faint: !r.here
+            label: pdbv.app.shorten(pdbv.app.short_name(r.path), 26, false), on: false, msg: .Open(r.path.clone()), faint: !r.here
             keys: if r.here { pdbv.app.shorten(parent(r.path), 24, true) } else { "not there any more" }
             more: pdbv.app.shorten(r.title, 34, false)
         })
-    }
-    if most > SOME && query == "" {
-        out.push(Choice { label: "Open a file from a folder…", keys: "Ctrl O", on: false, msg: .Files })
-        if s.recents.list.len() > 0 { out.push(Choice { label: "Clear recent files", keys: "", on: false, msg: .Do(.ForgetFiles) }) }
     }
     out
 }
@@ -214,22 +208,63 @@ pub fn search_recent(s: State, typed: str, most: u64) -> Vec<Choice> {
 /// How many recent files come before a folder.
 const SOME: u64 = 4
 
-/// The recent files, and the folders and structures of `s.folder`, that fit what was typed.
+/// Splits a path that is typed into its folder and the name after that. Nothing if it isn't a path.
+/// `~` is the folder `home`.
+pub fn typed_path(typed: str, home: str) -> Option<(str, str)> {
+    let t = typed.trim()
+    if t == "~" { return .Some((home.clone(), "")) }
+    let whole = if t.starts_with("~/") { "$home${t[1..t.len()]}" } else { t }
+    if !whole.starts_with("/") { return .None }
+    let cut = whole.rfind("/") ?? 0
+    .Some((parent(whole), whole[cut + 1..whole.len()].clone()))
+}
+
+/// Whether a file is the entry `code`, such as `3poz.pdb` or `pdb3poz.ent.gz`.
+priv fn is_entry(path: str, code: str) -> bool {
+    let name = pdbv.app.short_name(path).lower()
+    let stem = name[0..name.find(".") ?? name.len()].clone()
+    stem == code.lower() || stem == "pdb${code.lower()}"
+}
+
+/// What the dialog for opening offers: files that are the entry with the typed code, the entry
+/// from the Protein Data Bank, recent files, and the folders and files of `s.folder`.
 pub fn search_files(s: State, typed: str) -> Vec<Choice> {
-    let query = typed.lower()
     let papers = s.modal == .PaperFiles
-    let out = if papers { [] } else { search_recent(s, typed, SOME) }
-    if !papers && query == "" && s.recents.list.len() > SOME { out.push(Choice { label: "All recent files…", keys: "", on: false, msg: .Recent }) }
-    if query == "" && s.folder != "/" { out.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)), more: "up from ${pdbv.app.shorten(s.folder, 50, true)}" }) }
+    let path = typed_path(typed, s.home)
+    let query = if path is .Some(p) { p.1.lower() } else { typed.trim().lower() }
+    let rest: Vec<Choice> = []
+    if !papers && path is .None {
+        rest = search_recent(s, typed, if s.all_recent || query != "" { 100 } else { SOME })
+        if query == "" && s.all_recent && s.recents.list.len() > 0 { rest.push(Choice { label: "Clear recent files", keys: "", on: false, msg: .Do(.ForgetFiles) }) }
+        else if query == "" && s.recents.list.len() > SOME { rest.push(Choice { label: "All recent files…", keys: "", on: false, msg: .Recent }) }
+    }
+    if query == "" && s.folder != "/" { rest.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)), more: "up from ${pdbv.app.shorten(s.folder, 50, true)}" }) }
     for f in s.files {
-        if out.len() >= MOST { break }
+        if rest.len() >= MOST { break }
         if !matches(f.0.lower(), query) { continue }
-        let path = if s.folder == "/" { "/${f.0}" } else { "${s.folder}/${f.0}" }
-        out.push(if f.1 {
-            Choice { label: "${f.0}/", keys: "folder", on: false, msg: .Folder(path) }
-        } else {
-            Choice { label: f.0.clone(), keys: "", on: false, msg: if papers { .PaperFile(path) } else { .Open(path) } }
-        })
+        let file = if s.folder == "/" { "/${f.0}" } else { "${s.folder}/${f.0}" }
+        if f.1 {
+            rest.push(Choice { label: "${f.0}/", keys: "folder", on: false, msg: .Folder(file) })
+            continue
+        }
+        // A search shows a recent file only once.
+        let old = false
+        if query != "" { for c in rest { if c.msg is .Open(p) && p == file { old = true } } }
+        if !old { rest.push(Choice { label: f.0.clone(), keys: if path is .None && query != "" { "this folder" } else { "" }, on: false, msg: if papers { .PaperFile(file) } else { .Open(file) } }) }
+    }
+    if papers || path is .Some(_) { return rest }
+    let .Some(code) = pdbv.net.code_in(typed) else { return rest }
+
+    // Files that are here already come before the download.
+    let out: Vec<Choice> = [c.clone() for c in rest if !c.faint && c.msg is .Open(p) && is_entry(p, code)]
+    // The recent ones are found by the code too when an address was pasted.
+    if out.len() == 0 { for c in search_recent(s, code, 100) { if !c.faint && c.msg is .Open(p) && is_entry(p, code) { out.push(c.clone()) } } }
+    let here = out.len()
+    out.push(Choice { label: "Fetch $code", keys: "", on: false, msg: .Fetch(code.clone()), more: "from the Protein Data Bank, into the current folder" })
+    for c in rest {
+        let first = false
+        for k in 0..here { if c.msg is .Open(p) && out[k].msg is .Open(q) && p == q { first = true } }
+        if !first { out.push(c.clone()) }
     }
     out
 }
