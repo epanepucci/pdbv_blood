@@ -123,9 +123,6 @@ pub fn commands(s: State) -> Vec<Choice> {
         out.push(switch("Rotate: ${a.1}", a.2, v.axis == a.0, .Rotate(a.0)))
     }
     for x in pdbv.app.SPINS { out.push(switch("Dragging rotates with: ${x.1.lower()}", "", v.spin == x.0, .Spin(x.0))) }
-    out.push(command("Scan protein: choose this kind of residue", "", .Scan))
-    out.push(command("Scan protein: next", ".", .ScanStep(1)))
-    out.push(command("Scan protein: previous", ",", .ScanStep(-1)))
     out.push(command("Draw a line", "1", .Draw(.Line, false)))
     out.push(command("Draw a rectangle", "2", .Draw(.Box, false)))
     out.push(command("Draw a filled rectangle", "Ctrl 2", .Draw(.Box, true)))

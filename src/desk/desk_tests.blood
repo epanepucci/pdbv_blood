@@ -163,7 +163,7 @@ test "a glide to a bookmark turns the molecule and ends exactly there" {
 
 test "without a structure only opening one works" {
     let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
-    for a in [pdbv.app.Action.Center, .SphereAtoms, .TogglePlot(.Rama), .Zones(.All), .Bookmark, .Toggle(3), .Scan] {
+    for a in [pdbv.app.Action.Center, .SphereAtoms, .TogglePlot(.Rama), .Zones(.All), .Bookmark, .Toggle(3)] {
         let _ = on(mut s, .Do(a), ui.Cmds.new<Msg>())
         assert s.toast_bad && s.modal == .None && s.todo.len() == 0 && s.docks.len() == 0
         s.toast_bad = false

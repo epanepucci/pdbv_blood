@@ -96,8 +96,6 @@ pub enum Action {
     StereoAngle(f32)
     NeighbourRadius(f32)
     SphereRadius(f32)
-    Scan
-    ScanStep(i32)
     /// Asks for the name of a new bookmark.
     Bookmark
     /// These go by the bookmark's number.
@@ -190,8 +188,6 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         'h' => if ctrl { .ClearNeighbours } else { .HBonds },
         'p' => .PhiPsi,
         'i' => if ctrl { .EditText } else { .InsertText },
-        ',' | '[' => .ScanStep(-1),
-        '.' | ']' => .ScanStep(1),
         _ => return .None,
     }
     .Some(a)

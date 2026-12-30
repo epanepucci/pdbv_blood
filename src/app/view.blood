@@ -193,9 +193,6 @@ pub struct View {
     pub auto_distance: bool = false
     auto_picks: u64 = 0
 
-    pub scan: Vec<u64>
-    scan_at: u64 = 0
-
     pub message: str = ""
     pub atom_line: str = ""
     /// Set when an action couldn't be done, for the caller to ring the bell and clear.
@@ -244,7 +241,6 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
         home
         shift: zero
         turn: pdbv.gfx.Mat.identity()
-        scan: []
     }
 }
 
@@ -827,15 +823,6 @@ pub fn View.act(mut v: View, action: Action) {
             }
         }
 
-        .Scan => {
-            let kind = v.model.atoms[a1].restyp
-            v.scan = [i for i in 0..v.model.len()
-                if v.model.atoms[i].restyp == kind && v.model.atoms[i].kind == pdbv.chem.ATOM_CA]
-            v.scan_at = 0
-            for i in v.scan { v.names.push(i) }
-            v.message = "${v.scan.len()} ${v.model.atoms[a1].resname} residues; step with , and ."
-        }
-        .ScanStep(by) => v.scan_step(by),
         .ShowAll(p, on) => match p {
             .Rama => for r in mut v.rama.rows { r.show = on },
             .Chi => for r in mut v.chi.rows { r.show = on },
@@ -940,23 +927,6 @@ priv fn drop_last<T>(mut list: Vec<T>) -> bool {
     if n == 0 { return false }
     list.truncate(n - 1)
     true
-}
-
-priv fn View.scan_step(mut v: View, by: i32) {
-    let n = v.scan.len()
-    if n == 0 {
-        v.message = "Choose \"Scan Protein, New residue\" first"
-        v.bell = true
-        return
-    }
-    v.scan_at = if by > 0 { (v.scan_at + 1) % n } else { (v.scan_at + n - 1) % n }
-    let old = v.picks[0]
-    v.picks[0] = v.scan[v.scan_at]
-    v.center = v.at(v.picks[0])
-    v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
-    v.build_sphere()
-    v.message = "Residue ${v.model.atoms[v.picks[0]].resid}"
-    v.picks[0] = old
 }
 
 /// Turns the model by a mouse movement in pixels.

@@ -59,7 +59,6 @@ pub fn key_help() -> Vec<HelpPart> {
             does("Add its neighbours", [.AddNeighbours]), does("Show or hide its side chain", [.AddSide, .RemoveSide])
             does("Atoms around it", [.SphereAtoms]), does("Residues around it", [.SphereResidues]), does("Side chains around it", [.SphereSides])
             does("Radius of this sphere", [.SphereRadius(-1.0), .SphereRadius(1.0)]), does("Distance of neighbours", [.NeighbourRadius(-0.2), .NeighbourRadius(0.2)])
-            does("Previous or next in a scan", [.ScanStep(-1), .ScanStep(1)])
         ] }
         HelpPart { title: "Draw and write", lines: [
             does("Line, rectangle, circle", [.Draw(.Line, false), .Draw(.Box, false), .Draw(.Circle, false)])

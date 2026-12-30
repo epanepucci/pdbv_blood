@@ -725,7 +725,7 @@ priv fn form(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
 fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 
 /// The keys that are characters.
-const PLAIN_KEYS: str = "abcdefghiklmnoprstuvwxyz123-=+,.[]"
+const PLAIN_KEYS: str = "abcdefghiklmnoprstuvwxyz123-=+"
 
 /// The keys of `pdbv.app.key_action`, with Ctrl, Shift or neither.
 priv fn keys(mut v: ui.View<Msg>) {

@@ -267,6 +267,7 @@ On Linux, the molecule is drawn with OpenGL through X, so a Wayland desktop need
 - The chi plot has the standard angles. The original takes the smallest one where a side chain forks.
 - The window is a new one, with a toolbar, panels and a command search in place of the pop-up menus. The option `-b` for its colour and the ten views on the keypad are gone.
 - The chi and B-factor plots handle residues numbered 1000 and up.
+- There is no "Scan Protein", which stepped through all residues of one kind. Ctrl K and the sequence go to a residue.
 - Dumps and images skip file names that already exist.
 - Choosing a text colour gives the colour it names.
 - Unknown options are an error.

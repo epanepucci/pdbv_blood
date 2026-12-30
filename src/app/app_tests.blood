@@ -127,18 +127,6 @@ test "ranges cover whole residues" {
     assert v.zones.len() == 0
 }
 
-test "stepping through residues wraps around" {
-    let v = sample(3)
-    v.act(.ScanStep(1))
-    assert v.bell
-    v.act(.Scan)
-    v.act(.ScanStep(-1))
-    assert v.center == v.at(13)
-    v.act(.ScanStep(1))
-    assert v.center == v.at(1)
-    assert v.picks[0] == 0
-}
-
 test "the slab stops at its limits" {
     let v = sample(2)
     for _ in 0..1000 { v.slab(false) }
