@@ -77,6 +77,9 @@ priv fn what_knob(k: pdbv.app.Knob) -> Tip {
         .Fade => ("How much far things fade, with the depth cue on", ""),
         .Shine => ("Strength of the reflections on solid surfaces", ""),
         .Around => ("Radius of the sphere around the selection", pair(.SphereRadius(-1.0), .SphereRadius(1.0))),
+        .Clear => ("How much of what is behind the surface of the protein shows", ""),
+        .ClearOthers => ("How much of what is behind the surface of everything else shows", ""),
+        .Volts => ("The potential that has the full red or blue", ""),
         .Near => ("How far neighbours are looked for", pair(.NeighbourRadius(-0.2), .NeighbourRadius(0.2))),
     }
     Tip { text: text.clone(), keys }
@@ -116,6 +119,8 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
         "Ligands, and residues that were added", "Side chains that were added one by one", "A line through the C-alphas",
     ]
     for i in 0..7u64 { g.act("o${i + 1}", objects[i], .Toggle(i.to_u32() + 1)) }
+    g.act("skin0", "What water can touch of the protein", .Toggle(pdbv.app.OBJ_SURFACE))
+    g.act("skin1", "The surface of ligands, sugars, ions, DNA and RNA", .Toggle(pdbv.app.OBJ_OTHERS))
     g.act("map", "Electron density of the crystal", .Toggle(pdbv.app.OBJ_MAP))
     g.act("difference", "Density that the model lacks (green) or has too much of (red)", .Toggle(pdbv.app.OBJ_DIFFERENCE))
     g.act("depth", "Fade what is far away", .ToggleDepth)
@@ -123,6 +128,12 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.add("auto", "Measure the distance after each selected atom", "")
     g.base = panel.child("coloring")
     for c in COLORINGS { g.add(if c.0 == .Fold { "Fold" } else { c.1 }, "Color the ribbons by ${c.1.lower()}", "") }
+    for k in 0..2u64 {
+        g.base = panel.child("paint$k")
+        g.add("Color", "Give the surface one color. Display has more of them", "")
+        g.add("B-factor", "Color the surface by the B-factor of the nearest atom", "")
+        g.add("Charge", "Color by the electrostatic potential: red is negative, blue is positive", "")
+    }
     g.base = panel.child("lines")
     g.act("thinner", "Thinner lines", .Width(-1))
     g.act("thicker", "Thicker lines", .Width(1))
@@ -149,6 +160,10 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.add("Axes", "Left and right, up and down: always about the axes of the screen", "")
     g.add("Axes + roll", "The same, and a drag that starts near the edge rolls the model", "")
     g.add("Arcball", "The mouse holds a ball around the model, and rolls it from outside", "")
+    for k in 0..2u64 {
+        g.base = settings.child("pigments$k")
+        for p in pdbv.app.PIGMENTS { g.add(p.1, p.1, "") }
+    }
     g.base = settings.child("balls")
     let balls = ["Crosses for all single atoms", "Spheres for water, crosses for other single atoms", "Spheres for water and other single atoms", "Spheres for every atom"]
     for i in 0..4u64 { g.add(pdbv.app.BALLS[i].1, balls[i], "") }

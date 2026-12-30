@@ -70,6 +70,20 @@ pub fn commands(s: State) -> Vec<Choice> {
     let ribbon = v.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
     out.push(switch("Show: Ribbons", "G", ribbon, .Toggle(pdbv.app.OBJ_RIBBON)))
     for c in COLORINGS { out.push(switch("Ribbons: color by ${c.1.lower()}", "", ribbon && v.coloring == c.0, .Ribbons(c.0))) }
+    for k in 0..2u64 {
+        let on = v.objects[pdbv.app.skin_object(k).to_u64()].visible
+        let what = if k == 0 { "the protein" } else { "everything else" }
+        out.push(switch("Show: Surface of $what", if k == 0 { "K" } else { "Shift K" }, on, .Toggle(pdbv.app.skin_object(k))))
+        for p in pdbv.app.PAINTS {
+            if k == 1 && p.0 == .Charge { continue }
+            let how = match p.0 {
+                .Plain => "one color",
+                .Bfactor => "color by B-factor",
+                .Charge => "color by electrostatic potential",
+            }
+            out.push(switch("Surface of $what: $how", "", on && v.skins[k].coat.paint == p.0, .Paint(k, p.0)))
+        }
+    }
     out.push(switch("Electron density: 2Fo-Fc", "M", v.objects[pdbv.app.OBJ_MAP.to_u64()].visible, .Toggle(pdbv.app.OBJ_MAP)))
     out.push(switch("Electron density: Fo-Fc (difference)", "Shift M", v.objects[pdbv.app.OBJ_DIFFERENCE.to_u64()].visible, .Toggle(pdbv.app.OBJ_DIFFERENCE)))
     if v.shows_map() {

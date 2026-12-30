@@ -1,0 +1,51 @@
+/// Which atoms a surface is made of, and the work of making one.
+namespace pdbv.surface
+
+/// The two surfaces: of the protein, and of everything else but water.
+@derive(Copy, Eq)
+pub enum Part { Protein, Others }
+
+/// What it takes to make a surface.
+pub struct Order {
+    /// The view that it is for.
+    pub view: u64
+    pub part: Part
+    pub balls: Vec<Ball>
+    pub charges: Vec<Vec<Charge>>
+}
+
+pub struct Done { pub view: u64, pub part: Part, pub surface: Surface }
+
+/// The residue after the last one of the first model. Files of NMR structures have many models
+/// of the same molecule, and a surface around all of them would show none.
+pub fn first_model(m: pdbv.chem.Model) -> u64 {
+    if m.residues() == 0 { return 1 }
+    let a: view pdbv.chem.Atom = m.atoms[0]
+    for r in 2..m.residues() + 1 {
+        let b: view pdbv.chem.Atom = m.atoms[m.span(r).0]
+        if b.resid == a.resid && b.resname == a.resname && b.name == a.name { return r }
+    }
+    m.residues() + 1
+}
+
+/// The atoms of a part, up to residue `end`.
+pub fn atoms_of(m: pdbv.chem.Model, part: Part, end: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for r in 1..end {
+        let sort = m.sort(r)
+        if sort == .Water || (sort == .Protein) != (part == .Protein) { continue }
+        let (from, to) = m.span(r)
+        for i in from..to { out.push(i) }
+    }
+    out
+}
+
+pub fn balls_of(m: pdbv.chem.Model, atoms: [u64]) -> Vec<Ball> {
+    [Ball { at: m.atoms[i].at, r: pdbv.chem.atom_radius(m.atoms[i].kind, m.atoms[i].name) } for i in atoms]
+}
+
+pub fn make(o: Order) -> Done needs { std.tasks.Tasks } {
+    let surface = wrap(o.balls)
+    surface.charge(o.charges)
+    Done { view: o.view, part: o.part, surface }
+}

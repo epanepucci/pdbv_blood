@@ -248,7 +248,32 @@ priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
 /// What `start` returns when this build or this screen has no such window.
 pub const NO_WINDOW: u8 = 2
 
-pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+/// Calculates surfaces until there are no more orders, on another thread than the window's.
+priv fn make_surfaces(orders: std.sync.Channel<pdbv.surface.Order>, done: std.sync.Channel<pdbv.surface.Done>) needs { std.tasks.Tasks } {
+    while true {
+        let o = orders.recv() catch { std.sync.ChannelClosed {} => return }
+        let _ = done.try_send(pdbv.surface.make(o))
+    }
+}
+
+pub fn start(args: pdbv.app.Options) -> u8 needs { std.tasks.Tasks, ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let orders: std.sync.Channel<pdbv.surface.Order> = std.sync.Channel.unbounded()
+    let surfaces: std.sync.Channel<pdbv.surface.Done> = std.sync.Channel.unbounded()
+    let result: Result<u8, std.sys.IoError> = scope {
+        let maker = fork { make_surfaces(orders, surfaces) }
+        let result: Result<u8, std.sys.IoError> = try { .Ok(run(args, orders, surfaces)?) } catch { e => .Err(e) }
+        // The window is gone, so nobody waits for a surface that is still being made.
+        std.sync.Channel.close(orders)
+        maker.join_ok()
+        result
+    }
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move surfaces)
+    result?
+}
+
+/// Opens the window and stays until it is closed. Surfaces are made elsewhere, from `orders`.
+priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>, surfaces: std.sync.Channel<pdbv.surface.Done>) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let home = std.sys.Env.var_non_empty("HOME") ?? "/"
     // macOS starts applications in the root folder, where fetched files can't be kept.
     if (std.sys.Fs.resolve(".") catch { _ => "/" }) == "/" { pdbv.net.go_to(home) }
@@ -324,6 +349,11 @@ pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pd
     // A dialog that is there from the start gets the keys once it has been laid out.
     let begins = s.modal != .None
     while open {
+        if s.view.next_order() is .Some(o) { let _ = orders.try_send(move o) }
+        if surfaces.try_recv() is .Ok(d) && s.view.take_surface(move d) {
+            if s.toast == pdbv.app.CALCULATING { s.toast = "" }
+            s.stale = true
+        }
         // The last frame has been made, so the window and the state agree on the text.
         if s.modal == .Mark { s.follow_caret(w.focused(), w.eph.caret, w.eph.selection) }
         open = {

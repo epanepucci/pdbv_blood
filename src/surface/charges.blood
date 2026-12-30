@@ -1,0 +1,201 @@
+/// The charges of the atoms of proteins: the PARSE set of Sitkoff, Sharp and Honig, J. Phys. Chem.
+/// 98, 1978 (1994), as PDB2PQR has it. Files of X-ray structures have no hydrogens, and
+/// the program doesn't read those of others, so they are placed here.
+namespace pdbv.surface
+
+/// Where the hydrogens of an atom are, going by its neighbours `a` and `b`.
+@derive(Copy, Eq)
+enum Place {
+    /// One, away from both neighbours.
+    One
+    /// The two of -NH2, in the plane of `a` and `b`, which are bonded to each other.
+    Two
+    /// The three of -NH3.
+    Three
+    /// One that can turn, as in -OH. It is put opposite to `b`.
+    Turning
+}
+
+/// Hydrogens with a charge of `q` each, and the length of the bond to `on`.
+struct Light { on: str, place: Place, a: str, b: str, q: f32, bond: f32 }
+
+struct Side { heavy: Vec<(str, f32)>, light: Vec<Light> }
+
+const NH: f32 = 1.01
+const CH: f32 = 1.08
+const OH: f32 = 0.96
+
+priv fn aromatic(on: str, a: str, b: str) -> Light { Light { on: on.clone(), place: .One, a: a.clone(), b: b.clone(), q: 0.125, bond: CH } }
+
+priv fn ring() -> Side {
+    Side {
+        heavy: [("CB", 0.125), ("CG", -0.125), ("CD1", -0.125), ("CE1", -0.125), ("CE2", -0.125), ("CD2", -0.125)]
+        light: [aromatic("CD1", "CG", "CE1"), aromatic("CE1", "CD1", "CZ"), aromatic("CE2", "CZ", "CD2"), aromatic("CD2", "CG", "CE2")]
+    }
+}
+
+/// The charges of a side chain. `CSS` is a cysteine in a disulfide bridge. Histidines count as
+/// neutral, though near acids they often are not.
+priv fn side(name: str) -> Side {
+    match name {
+        "ARG" => Side {
+            heavy: [("CD", 0.35), ("NE", -0.35), ("CZ", 0.35), ("NH1", -0.7), ("NH2", -0.7)]
+            light: [
+                Light { on: "NE", place: .One, a: "CD", b: "CZ", q: 0.45, bond: NH }
+                Light { on: "NH1", place: .Two, a: "CZ", b: "NE", q: 0.4, bond: NH }
+                Light { on: "NH2", place: .Two, a: "CZ", b: "NE", q: 0.4, bond: NH }
+            ]
+        },
+        "ASN" => Side { heavy: [("CG", 0.55), ("OD1", -0.55), ("ND2", -0.78)], light: [Light { on: "ND2", place: .Two, a: "CG", b: "CB", q: 0.39, bond: NH }] },
+        "GLN" => Side { heavy: [("CD", 0.55), ("OE1", -0.55), ("NE2", -0.78)], light: [Light { on: "NE2", place: .Two, a: "CD", b: "CG", q: 0.39, bond: NH }] },
+        "ASP" => Side { heavy: [("CG", 0.1), ("OD1", -0.55), ("OD2", -0.55)], light: [] },
+        "GLU" => Side { heavy: [("CD", 0.1), ("OE1", -0.55), ("OE2", -0.55)], light: [] },
+        "LYS" => Side { heavy: [("CE", 0.33), ("NZ", -0.32)], light: [Light { on: "NZ", place: .Three, a: "CE", b: "CD", q: 0.33, bond: NH }] },
+        "HIS" => Side {
+            heavy: [("CB", 0.125), ("CG", 0.155), ("ND1", -0.56), ("CE1", 0.155), ("NE2", -0.4), ("CD2", -0.125)]
+            light: [aromatic("CE1", "ND1", "NE2"), aromatic("CD2", "CG", "NE2"), Light { on: "NE2", place: .One, a: "CD2", b: "CE1", q: 0.4, bond: NH }]
+        },
+        "CYS" => Side { heavy: [("SG", -0.29)], light: [Light { on: "SG", place: .Turning, a: "CB", b: "CA", q: 0.29, bond: 1.34 }] },
+        "CSS" => Side { heavy: [("CB", 0.29), ("SG", -0.29)], light: [] },
+        "MET" => Side { heavy: [("CG", 0.265), ("SD", -0.53), ("CE", 0.265)], light: [] },
+        "MSE" => Side { heavy: [("CG", 0.265), ("SE", -0.53), ("CE", 0.265)], light: [] },
+        "SER" => Side { heavy: [("OG", -0.49)], light: [Light { on: "OG", place: .Turning, a: "CB", b: "CA", q: 0.49, bond: OH }] },
+        "THR" => Side { heavy: [("OG1", -0.49)], light: [Light { on: "OG1", place: .Turning, a: "CB", b: "CA", q: 0.49, bond: OH }] },
+        "PHE" => {
+            let s = ring()
+            s.heavy.push(("CZ", -0.125))
+            s.light.push(aromatic("CZ", "CE1", "CE2"))
+            s
+        }
+        "TYR" => {
+            let s = ring()
+            s.heavy.push(("CZ", 0.055))
+            s.heavy.push(("OH", -0.49))
+            s.light.push(Light { on: "OH", place: .Turning, a: "CZ", b: "CE1", q: 0.435, bond: OH })
+            s
+        }
+        "TRP" => Side {
+            heavy: [("CB", 0.125), ("CG", -0.125), ("CD1", -0.125), ("NE1", -0.4), ("CE3", -0.125), ("CZ3", -0.125), ("CH2", -0.125), ("CZ2", -0.125)]
+            light: [
+                aromatic("CD1", "CG", "NE1"), aromatic("CE3", "CD2", "CZ3"), aromatic("CZ3", "CE3", "CH2"), aromatic("CH2", "CZ3", "CZ2"), aromatic("CZ2", "CH2", "CE2")
+                Light { on: "NE1", place: .One, a: "CD1", b: "CE2", q: 0.4, bond: NH }
+            ]
+        },
+        _ => Side { heavy: [], light: [] },
+    }
+}
+
+/// The hydrogens of the atom at `at`.
+fn hydrogens(place: Place, at: pdbv.chem.V3, a: pdbv.chem.V3, b: pdbv.chem.V3, bond: f32) -> Vec<pdbv.chem.V3> {
+    let along = at.sub(a).unit()
+    if place == .One { return [at.add(along.add(at.sub(b).unit()).unit().times(bond))] }
+    // Sideways, on the side of `b`.
+    let y = b.sub(a)
+    let across = y.sub(along.times(y.dot(along))).unit()
+    let up = along.cross(across)
+    let angles: Vec<f32> = match place {
+        .Two => [0.0, 180.0],
+        .Three => [60.0, 180.0, 300.0],
+        _ => [180.0],
+    }
+    // The bonds are at 120° for -NH2, and at 109.5° for the others.
+    let (forward, out) = if place == .Two { (0.5f32, 0.866f32) } else { (0.333f32, 0.943f32) }
+    let list: Vec<pdbv.chem.V3> = []
+    for angle in angles {
+        let (s, c) = std.f32.sin_cos(angle * std.f32.PI / 180.0)
+        list.push(at.add(along.times(forward * bond)).add(across.times(c * out * bond)).add(up.times(s * out * bond)))
+    }
+    list
+}
+
+priv fn place_of(m: pdbv.chem.Model, r: u64, name: str) -> Option<pdbv.chem.V3> {
+    let (from, to) = m.span(r)
+    for i in from..to { if m.atoms[i].name == name { return .Some(m.atoms[i].at) } }
+    .None
+}
+
+/// Whether the sulphur at `at` is bonded to one of another residue.
+priv fn bridged(sulphurs: [(u64, pdbv.chem.V3)], r: u64, at: pdbv.chem.V3) -> bool {
+    for s in sulphurs { if s.0 != r && s.1.dist(at) < 2.5 { return true } }
+    false
+}
+
+/// Adds the charges of a side chain, or nothing if a part of it is missing: half a group would
+/// have a charge that the whole one doesn't.
+priv fn add_side(mut out: Vec<Charge>, m: pdbv.chem.Model, r: u64, name: str) {
+    let s = side(name)
+    let start = out.len()
+    for h in s.heavy {
+        let .Some(at) = place_of(m, r, h.0) else {
+            out.truncate(start)
+            return
+        }
+        out.push(Charge { at, q: h.1 })
+    }
+    for l in s.light {
+        if place_of(m, r, l.on) is .Some(at) && place_of(m, r, l.a) is .Some(a) && place_of(m, r, l.b) is .Some(b) {
+            for h in hydrogens(l.place, at, a, b, l.bond) { out.push(Charge { at: h, q: l.q }) }
+        } else {
+            out.truncate(start)
+            return
+        }
+    }
+}
+
+/// Adds the charges of the main chain. `before` is the carbonyl carbon of the residue before.
+priv fn add_main(mut out: Vec<Charge>, m: pdbv.chem.Model, r: u64, name: str, before: Option<pdbv.chem.V3>) {
+    let .Some(n) = place_of(m, r, "N") else { return }
+    let .Some(ca) = place_of(m, r, "CA") else { return }
+    let .Some(c) = place_of(m, r, "C") else { return }
+    let .Some(o) = place_of(m, r, "O") else { return }
+    if place_of(m, r, "OXT") is .Some(oxt) {
+        for x in [(c, 0.1f32), (o, -0.55), (oxt, -0.55)] { out.push(Charge { at: x.0, q: x.1 }) }
+    } else {
+        out.push(Charge { at: c, q: 0.55 })
+        out.push(Charge { at: o, q: -0.55 })
+    }
+    let cd: Option<pdbv.chem.V3> = if name == "PRO" { place_of(m, r, "CD") } else { .None }
+    if before is .Some(b) {
+        if name != "PRO" {
+            out.push(Charge { at: n, q: -0.4 })
+            for h in hydrogens(.One, n, b, ca, NH) { out.push(Charge { at: h, q: 0.4 }) }
+        } else if cd is .Some(d) {
+            for x in [(n, -0.56f32), (ca, 0.28), (d, 0.28)] { out.push(Charge { at: x.0, q: x.1 }) }
+        }
+    } else if number(m.atoms[m.span(r).0]) <= 1 {
+        // The start of the chain is charged. After a gap, which has only lost its atoms, it isn't.
+        out.push(Charge { at: n, q: -0.32 })
+        out.push(Charge { at: ca, q: 0.33 })
+        let list = hydrogens(.Three, n, ca, c, NH)
+        for i in if cd is .Some(_) { 1u64..3 } else { 0u64..3 } { out.push(Charge { at: list[i], q: 0.33 }) }
+        if cd is .Some(d) { out.push(Charge { at: d, q: 0.33 }) }
+    }
+}
+
+/// The number of a residue, without its chain.
+priv fn number(a: pdbv.chem.Atom) -> i64 {
+    let end = a.resid.len() - std.num.min(a.chain.len(), a.resid.len())
+    let last: u64 = 0
+    while last < end && (a.resid.byte(last) == '-' || (a.resid.byte(last) >= '0' && a.resid.byte(last) <= '9')) { last += 1 }
+    std.num.parse_i64(a.resid[0..last]) ?? 2
+}
+
+/// The charges of each residue of the protein, up to residue `end`. Residues that were modified
+/// count with their main chain only.
+pub fn charges(m: pdbv.chem.Model, end: u64) -> Vec<Vec<Charge>> {
+    let sulphurs: Vec<(u64, pdbv.chem.V3)> = []
+    for r in 1..end { if m.sort(r) == .Protein && place_of(m, r, "SG") is .Some(at) { sulphurs.push((r, at)) } }
+    let out: Vec<Vec<Charge>> = []
+    for r in 1..end {
+        if m.sort(r) != .Protein { continue }
+        let name = m.atoms[m.span(r).0].resname.clone()
+        let before: Option<pdbv.chem.V3> = .None
+        if r > 1 && place_of(m, r - 1, "C") is .Some(c) && place_of(m, r, "N") is .Some(n) && c.dist(n) < 2.0 { before = .Some(c) }
+        let list: Vec<Charge> = []
+        add_main(mut list, m, r, name, before)
+        let kind = if name == "CYS" && place_of(m, r, "SG") is .Some(s) && bridged(sulphurs, r, s) { "CSS" } else { name }
+        add_side(mut list, m, r, kind)
+        if list.len() > 0 { out.push(move list) }
+    }
+    out
+}

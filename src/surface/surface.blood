@@ -1,0 +1,245 @@
+/// The surface that a ball the size of water can touch as it rolls over atoms. It is found on a
+/// grid, from two fields of distances: first the surface that the centre of the ball reaches, and
+/// then everything that is further inside of that than the ball's radius. This can't fail on odd
+/// geometry, as the exact methods can, and comes closer to them as the grid gets finer.
+namespace pdbv.surface
+
+/// The radius of the ball in Å.
+pub const PROBE: f32 = 1.4
+/// The spacing of the grid in Å, and the most points it may have. Large structures get a wider one.
+const FINEST: f32 = 0.5
+const MOST: f32 = 40_000_000.0
+
+@derive(Copy, Eq)
+pub struct Ball { pub at: pdbv.chem.V3, pub r: f32 }
+
+pub struct Surface {
+    pub points: Vec<pdbv.chem.V3>
+    /// These point away from the atoms.
+    pub normals: Vec<pdbv.chem.V3>
+    /// Three points for each triangle.
+    pub corners: Vec<u32>
+    /// The ball that each point is on.
+    pub nearest: Vec<u32>
+    /// The electrostatic potential next to each point in kcal/(mol·e), if there were charges.
+    pub potential: Vec<f32>
+}
+
+pub fn Surface.new() -> Surface { Surface { points: [], normals: [], corners: [], nearest: [], potential: [] } }
+
+/// Points `h` apart, from `at` on.
+@derive(Copy)
+struct Grid { at: pdbv.chem.V3, h: f32, nx: u64, ny: u64, nz: u64 }
+
+/// The box around the balls, with room for `margin` on every side.
+priv fn box(balls: [Ball], margin: f32) -> (pdbv.chem.V3, pdbv.chem.V3) {
+    let low = balls[0].at
+    let high = low
+    for b in balls {
+        low = pdbv.chem.v3(std.f32.min(low.x, b.at.x - b.r), std.f32.min(low.y, b.at.y - b.r), std.f32.min(low.z, b.at.z - b.r))
+        high = pdbv.chem.v3(std.f32.max(high.x, b.at.x + b.r), std.f32.max(high.y, b.at.y + b.r), std.f32.max(high.z, b.at.z + b.r))
+    }
+    let m = pdbv.chem.v3(margin, margin, margin)
+    (low.sub(m), high.add(m))
+}
+
+fn Grid.over(low: pdbv.chem.V3, high: pdbv.chem.V3, h: f32) -> Grid {
+    let d = high.sub(low)
+    Grid { at: low, h, nx: (d.x / h).to_u64() + 2, ny: (d.y / h).to_u64() + 2, nz: (d.z / h).to_u64() + 2 }
+}
+
+/// The grid points from `from` to `to`, not including `end`, that are in reach of `x`.
+priv fn reached(x: f32, reach: f32, h: f32, from: u64, end: u64) -> (u64, u64) {
+    let first = std.f32.max(((x - reach) / h).ceil(), 0.0).to_u64()
+    let last = std.f32.max(((x + reach) / h).floor() + 1.0, 0.0).to_u64()
+    (std.num.max(first, from), std.num.min(last, end))
+}
+
+/// Lowers `field` to the distance from the nearest ball's surface, up to `reach` away from it.
+priv fn spread(mut field: Vec<f32>, g: Grid, balls: [Ball], reach: f32) needs { std.tasks.Tasks } {
+    let layer = g.nx * g.ny
+    let layers = std.num.max(g.nz / (4 * std.tasks.Tasks.width()), 4)
+    std.tasks.par_for_chunks_mut(mut field, layer * layers) { k, mut part =>
+        let first = k * layers
+        let end = first + part.len() / layer
+        for b in balls {
+            let most = b.r + reach
+            let p = b.at.sub(g.at)
+            let (z0, z1) = reached(p.z, most, g.h, first, end)
+            if z0 >= z1 { continue }
+            let (y0, y1) = reached(p.y, most, g.h, 0, g.ny)
+            let (x0, x1) = reached(p.x, most, g.h, 0, g.nx)
+            for z in z0..z1 {
+                let dz = z.to_f32() * g.h - p.z
+                for y in y0..y1 {
+                    let dy = y.to_f32() * g.h - p.y
+                    let side = dy * dy + dz * dz
+                    if side > most * most { continue }
+                    let row = ((z - first) * g.ny + y) * g.nx
+                    for x in x0..x1 {
+                        let dx = x.to_f32() * g.h - p.x
+                        let d = std.f32.sqrt(dx * dx + side) - b.r
+                        if d < part[row + x] { part[row + x] = d }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const NOWHERE: u32 = 0xffffffff
+
+/// The surface where `field` is 0, with a point in every cell that it passes through (a "surface
+/// net"). Its triangles are more even than those of marching cubes. The field is negative inside.
+priv fn net(field: [f32], g: Grid) -> Surface {
+    let out = Surface.new()
+    let layer = g.nx * g.ny
+    let below: Vec<u32> = Vec.filled(layer, NOWHERE)
+    let here: Vec<u32> = Vec.filled(layer, NOWHERE)
+    for z in 0..g.nz - 1 {
+        for y in 0..g.ny - 1 {
+            for x in 0..g.nx - 1 {
+                let i = y * g.nx + x
+                let at = z * layer + i
+                let f: [f32; 8] = [
+                    field[at], field[at + 1], field[at + g.nx], field[at + g.nx + 1]
+                    field[at + layer], field[at + layer + 1], field[at + layer + g.nx], field[at + layer + g.nx + 1]
+                ]
+                let inside: u64 = 0
+                for v in f { if v < 0.0 { inside += 1 } }
+                here[i] = NOWHERE
+                if inside == 0 || inside == 8 { continue }
+                let sum = pdbv.chem.v3(0.0, 0.0, 0.0)
+                let n: f32 = 0.0
+                for a in 0..8u64 {
+                    for axis in 0..3u64 {
+                        let b = a | (1u64 << axis)
+                        if b == a || (f[a] < 0.0) == (f[b] < 0.0) { continue }
+                        let t = f[a] / (f[a] - f[b])
+                        let p = pdbv.chem.v3((a & 1).to_f32(), ((a >> 1) & 1).to_f32(), (a >> 2).to_f32())
+                        if axis == 0 { p.x = t } else if axis == 1 { p.y = t } else { p.z = t }
+                        sum = sum.add(p)
+                        n += 1.0
+                    }
+                }
+                here[i] = out.points.len().to_u32()
+                out.points.push(g.at.add(pdbv.chem.v3(x.to_f32(), y.to_f32(), z.to_f32()).add(sum.times(1.0 / n)).times(g.h)))
+                // Four cells meet at each edge of the grid that starts here.
+                if x == 0 || y == 0 || z == 0 { continue }
+                let solid = f[0] < 0.0
+                if solid != (f[1] < 0.0) { out.square([below[i - g.nx], below[i], here[i], here[i - g.nx]], solid) }
+                if solid != (f[2] < 0.0) { out.square([below[i - 1], below[i], here[i], here[i - 1]], !solid) }
+                if solid != (f[4] < 0.0) { out.square([here[i - g.nx - 1], here[i - g.nx], here[i], here[i - 1]], solid) }
+            }
+        }
+        let old = std.mem.take(mut below)
+        below = std.mem.take(mut here)
+        here = old
+    }
+    out
+}
+
+/// Adds two triangles, which turn left as seen from the outside if `left`.
+priv fn Surface.square(mut s: Surface, c: [u32; 4], left: bool) {
+    for i in if left { [0u64, 1, 2, 0, 2, 3] } else { [0u64, 2, 1, 0, 3, 2] } { s.corners.push(c[i]) }
+}
+
+/// Points the normals out of the triangles around each point; larger ones count more.
+priv fn Surface.find_normals(mut s: Surface) {
+    s.normals = Vec.filled(s.points.len(), pdbv.chem.v3(0.0, 0.0, 0.0))
+    for t in 0..s.corners.len() / 3 {
+        let a = s.corners[3 * t].to_u64()
+        let b = s.corners[3 * t + 1].to_u64()
+        let c = s.corners[3 * t + 2].to_u64()
+        let n = s.points[b].sub(s.points[a]).cross(s.points[c].sub(s.points[a]))
+        for i in [a, b, c] { s.normals[i] = s.normals[i].add(n) }
+    }
+    for i in 0..s.normals.len() { s.normals[i] = s.normals[i].unit() }
+}
+
+/// The balls sorted into cubes, to find those around a point.
+struct Cubes { grid: Grid, first: Vec<u32>, list: Vec<u32> }
+
+/// The size of a cube. Every point of the surface is closer to its ball's centre than this, unless
+/// the ball is a large ion's, for which the next cubes do.
+const CUBE: f32 = 3.6
+
+priv fn Cubes.at(c: Cubes, p: pdbv.chem.V3) -> (u64, u64, u64) {
+    let d = p.sub(c.grid.at).times(1.0 / CUBE)
+    (d.x.to_u64(), d.y.to_u64(), d.z.to_u64())
+}
+
+priv fn Cubes.new(balls: [Ball]) -> Cubes {
+    // A cube more on each side, so that all points have neighbours.
+    let (low, high) = box(balls, 2.0 * CUBE)
+    let grid = Grid.over(low, high, CUBE)
+    let c = Cubes { grid, first: Vec.filled(grid.nx * grid.ny * grid.nz + 1, 0u32), list: Vec.filled(balls.len(), 0u32) }
+    let places: Vec<u64> = []
+    for b in balls {
+        let (x, y, z) = c.at(b.at)
+        places.push((z * grid.ny + y) * grid.nx + x)
+    }
+    for p in places { c.first[p + 1] += 1 }
+    for i in 1..c.first.len() { c.first[i] += c.first[i - 1] }
+    let next = c.first.clone()
+    for i in 0..places.len() {
+        c.list[next[places[i]].to_u64()] = i.to_u32()
+        next[places[i]] += 1
+    }
+    c
+}
+
+priv fn Cubes.nearest(c: Cubes, balls: [Ball], p: pdbv.chem.V3) -> u32 {
+    let (x, y, z) = c.at(p)
+    let best: u32 = 0
+    let least: f32 = std.f32.INFINITY
+    for k in z - 1..z + 2 {
+        for j in y - 1..y + 2 {
+            let row = (k * c.grid.ny + j) * c.grid.nx
+            for i in c.first[row + x - 1]..c.first[row + x + 2] {
+                let b = c.list[i.to_u64()]
+                let d = balls[b.to_u64()].at.dist(p) - balls[b.to_u64()].r
+                if d < least {
+                    least = d
+                    best = b
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The spacing for a molecule in a box of this size.
+fn spacing(low: pdbv.chem.V3, high: pdbv.chem.V3) -> f32 {
+    let d = high.sub(low)
+    std.f32.max(std.f32.cbrt(d.x * d.y * d.z / MOST), FINEST)
+}
+
+/// The surface of `balls` on the usual grid.
+pub fn wrap(balls: [Ball]) -> Surface needs { std.tasks.Tasks } {
+    if balls.len() == 0 { return Surface.new() }
+    let (low, high) = box(balls, PROBE)
+    wrap_with(balls, spacing(low, high))
+}
+
+fn wrap_with(balls: [Ball], h: f32) -> Surface needs { std.tasks.Tasks } {
+    let (low, high) = box(balls, PROBE + 3.0 * h)
+    let g = Grid.over(low, high, h)
+    let far = PROBE + 3.0 * h
+    let field: Vec<f32> = Vec.filled(g.nx * g.ny * g.nz, far)
+    spread(mut field, g, [Ball { at: b.at, r: b.r + PROBE } for b in balls], 2.0 * h)
+    // Where the centre of the ball can be, seen from the atoms.
+    let reached = net(field, g)
+    let depth: Vec<f32> = Vec.filled(field.len(), far)
+    spread(mut depth, g, [Ball { at: p, r: 0.0 } for p in reached.points], PROBE + 2.0 * h)
+    for i in 0..field.len() { field[i] = if field[i] < 0.0 { PROBE - depth[i] } else { PROBE } }
+    let out = net(field, g)
+    out.find_normals()
+    let cubes = Cubes.new(balls)
+    out.nearest = Vec.filled(out.points.len(), 0u32)
+    let points: view Vec<pdbv.chem.V3> = out.points
+    std.tasks.par_for_chunks_mut(mut out.nearest, 4096) { k, mut part =>
+        for i in 0..part.len() { part[i] = cubes.nearest(balls, points[k * 4096 + i]) }
+    }
+    out
+}

@@ -90,9 +90,17 @@ priv fn signed_byte(x: f32) -> u32 { ((x * 127.0).round().to_i32() + 256).to_u32
 /// Adds one corner of a lit triangle. `n` has length 1.
 pub fn Mesh.solid(mut m: Mesh, p: pdbv.chem.V3, n: pdbv.chem.V3, rgb: u32) {
     m.extend(false, 1)
-    let normal = signed_byte(n.x) | (signed_byte(n.y) << 8) | (signed_byte(n.z) << 16)
-    m.verts.push(Vert { normal, ..vert(p, rgb) })
+    m.verts.push(lit(p, n, rgb))
 }
+
+/// One corner of a lit triangle. `n` has length 1.
+pub fn lit(p: pdbv.chem.V3, n: pdbv.chem.V3, rgb: u32) -> Vert {
+    let normal = signed_byte(n.x) | (signed_byte(n.y) << 8) | (signed_byte(n.z) << 16)
+    Vert { normal, ..vert(p, rgb) }
+}
+
+/// Lit triangles that share their corners, which are numbers of `verts`.
+pub struct Sheet { pub verts: Vec<Vert>, pub corners: Vec<u32> }
 
 /// A convex polygon, filled or outlined.
 pub fn Mesh.polygon(mut m: Mesh, points: [pdbv.chem.V3], filled: bool, rgb: u32) {

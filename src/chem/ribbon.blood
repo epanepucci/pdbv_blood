@@ -32,6 +32,9 @@ pub fn bfact_color(b: f32, range: (f32, f32)) -> u32 {
     ramp([0xe07a3c, 0xe6e6e6, 0x3c3cdc], (b - range.0) / std.f32.max(range.1 - range.0, 0.01))
 }
 
+/// The colour of an electrostatic potential: red from `-most` on, white at 0, blue up to `most`.
+pub fn charge_color(x: f32, most: f32) -> u32 { ramp([0x3636d8, 0xf0f0f0, 0xd8502c], 0.5 + 0.5 * x / most) }
+
 /// One residue of a ribbon.
 @derive(Copy)
 struct Knot { at: V3, side: V3, fold: Fold, color: u32 }

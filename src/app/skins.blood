@@ -1,0 +1,187 @@
+/// The surfaces of the protein and of everything else: what they look like, and when they are
+/// calculated. The one of the protein is made as soon as a file is open, so that it is
+/// ready before it is asked for; the other one when it is first shown.
+namespace pdbv.app
+
+@derive(Copy, Eq)
+pub enum Paint { Plain, Bfactor, Charge }
+
+/// How surfaces can be coloured, and the names in files.
+pub const PAINTS: [(Paint, str, str); 3] = [(.Plain, "Color", "color"), (.Bfactor, "B-factor", "b-factor"), (.Charge, "Charge", "charge")]
+
+fn paint_name(paint: Paint) -> str {
+    for p in PAINTS { if p.0 == paint { return p.2.clone() } }
+    ""
+}
+
+/// The colours to choose from. A settings file can have any other.
+pub const PIGMENTS: [(u32, str); 8] = [
+    (0xdcc4a9, "Ice"), (0xa0c9dc, "Sand"), (0xb4d39f, "Mint"), (0xa8a3e0, "Rose"),
+    (0xe0aebf, "Lilac"), (0x58a0e8, "Orange"), (0xe08f5a, "Blue"), (0xe6e6e6, "White"),
+]
+
+/// How a surface looks. These are display settings.
+@derive(Copy, Eq)
+pub struct Coat {
+    pub paint: Paint = .Plain
+    pub color: u32
+    /// From 0, which hides what is behind, to 1.
+    pub clear: f32
+}
+
+pub const COATS: [Coat; 2] = [Coat { color: 0xdcc4a9, clear: 0.4 }, Coat { color: 0x58a0e8, clear: 0.4 }]
+
+/// The potential in kcal/(mol·e) that has the full colour.
+pub const VOLTS: f32 = 10.0
+
+/// The message until a surface is there.
+pub const CALCULATING: str = "Calculating the surface…"
+
+pub struct Skin {
+    pub coat: Coat
+    /// Whether it was asked for, and whether it is there.
+    asked: bool
+    pub ready: bool
+    atoms: Vec<u64>
+    pub surface: pdbv.surface.Surface
+}
+
+priv fn bare(coat: Coat) -> Skin { Skin { coat, asked: false, ready: false, atoms: [], surface: pdbv.surface.Surface.new() } }
+
+fn skins() -> Vec<Skin> { [bare(COATS[0]), bare(COATS[1])] }
+
+priv fn part(k: u64) -> pdbv.surface.Part { if k == 0 { .Protein } else { .Others } }
+
+/// The object of each surface.
+pub fn skin_object(k: u64) -> u32 { if k == 0 { OBJ_SURFACE } else { OBJ_OTHERS } }
+
+/// Whether there are atoms for a surface.
+pub fn View.has_part(v: View, k: u64) -> bool {
+    for r in 1..v.model.residues() + 1 {
+        let sort = v.model.sort(r)
+        if sort != .Water && (sort == .Protein) == (k == 0) { return true }
+    }
+    false
+}
+
+/// The next surface to calculate, if there is one that nobody is working on.
+pub fn View.next_order(mut v: View) -> Option<pdbv.surface.Order> {
+    for k in 0..2u64 {
+        if v.skins[k].asked || (k == 1 && !v.objects[OBJ_OTHERS.to_u64()].visible) { continue }
+        v.skins[k].asked = true
+        let end = pdbv.surface.first_model(v.model)
+        let atoms = pdbv.surface.atoms_of(v.model, part(k), end)
+        if atoms.len() == 0 { continue }
+        let balls = pdbv.surface.balls_of(v.model, atoms)
+        v.skins[k].atoms = atoms
+        return .Some(pdbv.surface.Order { view: v.id, part: part(k), balls, charges: if k == 0 { pdbv.surface.charges(v.model, end) } else { [] } })
+    }
+    .None
+}
+
+/// Uses a surface, unless it is for a file that was closed meanwhile. Returns whether the window has to change.
+pub fn View.take_surface(mut v: View, move done: pdbv.surface.Done) -> bool {
+    if done.view != v.id { return false }
+    let k: u64 = if done.part == .Protein { 0 } else { 1 }
+    v.skins[k].surface = move done.surface
+    v.skins[k].ready = true
+    v.objects[skin_object(k).to_u64()].stale = true
+    v.objects[skin_object(k).to_u64()].visible
+}
+
+/// A surface in its colours, for the graphics card.
+pub fn View.sheet(v: View, k: u64) -> pdbv.gfx.Sheet {
+    let skin: view Skin = v.skins[k]
+    let s: view pdbv.surface.Surface = skin.surface
+    let out = pdbv.gfx.Sheet { verts: [], corners: s.corners.clone() }
+    let range = v.model.bfact_range()
+    let paint: Paint = if skin.coat.paint == .Charge && s.potential.len() == 0 { .Plain } else { skin.coat.paint }
+    for i in 0..s.points.len() {
+        let color = match paint {
+            .Plain => skin.coat.color,
+            .Bfactor => pdbv.chem.bfact_color(v.model.atoms[skin.atoms[s.nearest[i].to_u64()]].bfact, range),
+            .Charge => pdbv.chem.charge_color(s.potential[i], v.volts),
+        }
+        out.verts.push(pdbv.gfx.lit(s.points[i], s.normals[i], color))
+    }
+    out
+}
+
+pub fn View.set_paint(mut v: View, k: u64, paint: Paint) {
+    // Only the atoms of proteins have charges here.
+    if k > 1 || (k == 1 && paint == .Charge) { return }
+    v.skins[k].coat.paint = paint
+    v.objects[skin_object(k).to_u64()].stale = true
+}
+
+/// Gives a surface one colour.
+pub fn View.set_pigment(mut v: View, k: u64, color: u32) {
+    if k > 1 { return }
+    v.skins[k].coat.color = color & 0xffffff
+    v.set_paint(k, .Plain)
+}
+
+/// The scale of a surface that is coloured by numbers: its title, and what is at its ends.
+@derive(Eq)
+pub struct Legend { pub title: str, pub low: str, pub high: str }
+
+pub fn View.legends(v: View) -> Vec<Legend> {
+    let out: Vec<Legend> = []
+    for k in 0..2u64 {
+        if !v.skins[k].ready || !v.objects[skin_object(k).to_u64()].visible { continue }
+        match v.skins[k].coat.paint {
+            .Plain => (),
+            .Bfactor => {
+                let range = v.model.bfact_range()
+                let l = Legend { title: "B-factor, Å²", low: pdbv.plots.fixed(range.0, 0, 0), high: pdbv.plots.fixed(range.1, 0, 0) }
+                if !out.contains(l) { out.push(l) }
+            }
+            .Charge => {
+                let most = pdbv.plots.fixed(v.volts, 0, 0)
+                out.push(Legend { title: "Potential by Coulomb's law, kcal/(mol·e)", low: "-$most", high: "+$most" })
+            }
+        }
+    }
+    out
+}
+
+/// The names of the surfaces in the settings file.
+const SKIN_NAMES: [str; 2] = ["protein-surface", "other-surface"]
+
+/// The settings of the surfaces that are not as at the start, as the file has them.
+fn View.coat_text(v: View) -> str {
+    let out = ""
+    for k in 0..2u64 {
+        let c = v.skins[k].coat
+        if c.color != COATS[k].color { out.push("${SKIN_NAMES[k]}-color ${hex(c.color)}\n") }
+        if c.paint != .Plain { out.push("${SKIN_NAMES[k]}-by ${paint_name(c.paint)}\n") }
+    }
+    out
+}
+
+/// Uses a line of the settings file, if it is about a surface.
+fn View.use_coat(mut v: View, name: str, value: str) {
+    for k in 0..2u64 {
+        if name == "${SKIN_NAMES[k]}-color" && unhex(value) is .Some(c) { v.skins[k].coat.color = c }
+        if name == "${SKIN_NAMES[k]}-by" { for p in PAINTS { if p.2 == value { v.set_paint(k, p.0) } } }
+    }
+}
+
+/// A colour as `#rrggbb`.
+priv fn hex(color: u32) -> str {
+    let out = "#"
+    for shift in [4u32, 0, 12, 8, 20, 16] { out.push("${"0123456789abcdef"[((color >> shift) & 15).to_u64()..((color >> shift) & 15).to_u64() + 1]}") }
+    out
+}
+
+priv fn unhex(text: str) -> Option<u32> {
+    if text.len() != 7 || text.byte(0) != '#' { return .None }
+    let out: u32 = 0
+    let shifts = [4u32, 0, 12, 8, 20, 16]
+    for i in 0..6u64 {
+        let c = text.byte(i + 1)
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        out = out | (d.to_u32() << shifts[i])
+    }
+    .Some(out)
+}

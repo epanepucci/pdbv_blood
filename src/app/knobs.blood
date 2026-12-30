@@ -2,9 +2,9 @@
 namespace pdbv.app
 
 @derive(Copy, Eq)
-pub enum Knob { Ball, Stick, Joint, Line, Label, Tube, Helix, Strand, Arrow, Steps, Fade, Shine, Around, Near }
+pub enum Knob { Ball, Stick, Joint, Line, Label, Tube, Helix, Strand, Arrow, Steps, Fade, Shine, Around, Near, Clear, ClearOthers, Volts }
 
-pub const KNOBS: [Knob; 14] = [.Ball, .Stick, .Joint, .Line, .Label, .Tube, .Helix, .Strand, .Arrow, .Steps, .Fade, .Shine, .Around, .Near]
+pub const KNOBS: [Knob; 17] = [.Ball, .Stick, .Joint, .Line, .Label, .Tube, .Helix, .Strand, .Arrow, .Steps, .Fade, .Shine, .Around, .Near, .Clear, .ClearOthers, .Volts]
 
 /// Which atoms can be spheres.
 pub const BALLS: [(pdbv.chem.Balls, str); 4] = [(.Crosses, "None"), (.Water, "Water"), (.Single, "Single"), (.All, "All")]
@@ -25,6 +25,9 @@ pub fn Knob.name(k: Knob) -> str {
         .Shine => "Highlights",
         .Around => "Selection sphere",
         .Near => "Neighbour distance",
+        .Clear => "Protein transparency",
+        .ClearOthers => "Others transparency",
+        .Volts => "Charge scale",
     }
 }
 
@@ -43,6 +46,8 @@ pub fn Knob.range(k: Knob) -> (f32, f32, f32) {
         .Fade | .Shine => (0.0, 1.0, 0.05),
         .Around => (5.0, 20.0, 1.0),
         .Near => (1.0, 5.0, 0.2),
+        .Clear | .ClearOthers => (0.0, 0.9, 0.05),
+        .Volts => (2.0, 30.0, 1.0),
     }
 }
 
@@ -64,6 +69,9 @@ pub fn Knob.start(k: Knob) -> f32 {
         .Shine => s.shine,
         .Around => 10.0,
         .Near => 4.0,
+        .Clear => COATS[0].clear,
+        .ClearOthers => COATS[1].clear,
+        .Volts => VOLTS,
     }
 }
 
@@ -84,6 +92,9 @@ pub fn View.knob(v: View, k: Knob) -> f32 {
         .Shine => v.style.shine,
         .Around => v.sphere_radius,
         .Near => v.near_radius,
+        .Clear => v.skins[0].coat.clear,
+        .ClearOthers => v.skins[1].coat.clear,
+        .Volts => v.volts,
     }
 }
 
@@ -91,11 +102,12 @@ pub fn View.knob_text(v: View, k: Knob) -> str {
     let x = v.knob(k)
     match k {
         .Ball | .Joint => "${pdbv.plots.fixed(x * 100.0, 0, 0)}% of the atom",
-        .Fade | .Shine => "${pdbv.plots.fixed(x * 100.0, 0, 0)}%",
+        .Fade | .Shine | .Clear | .ClearOthers => "${pdbv.plots.fixed(x * 100.0, 0, 0)}%",
         // Sticks and ribbons are twice these across.
         .Stick | .Tube | .Helix | .Strand | .Arrow => "${pdbv.plots.fixed(2.0 * x, 0, 1)} Å",
         .Around => "${pdbv.plots.fixed(x, 0, 0)} Å",
         .Near => "${pdbv.plots.fixed(x, 0, 1)} Å",
+        .Volts => "±${pdbv.plots.fixed(x, 0, 0)} kcal/(mol·e)",
         .Line | .Label | .Steps => pdbv.plots.fixed(x, 0, 0),
     }
 }
@@ -132,6 +144,12 @@ pub fn View.set_knob(mut v: View, k: Knob, value: f32) {
             v.move_sphere()
         }
         .Near => v.near_radius = x,
+        .Clear => v.skins[0].coat.clear = x,
+        .ClearOthers => v.skins[1].coat.clear = x,
+        .Volts => {
+            v.volts = x
+            v.objects[OBJ_SURFACE.to_u64()].stale = true
+        }
     }
     if k == .Tube || k == .Helix || k == .Strand || k == .Arrow || k == .Steps { v.ribbon_stale = true }
 }
@@ -147,7 +165,11 @@ pub fn View.plain_style(mut v: View) {
     v.spin = FIRST_SPIN
     v.undress()
     v.ribbon_stale = true
-    for k in [Knob.Line, .Near, .Around] { v.set_knob(k, k.start()) }
+    for k in 0..2u64 {
+        v.skins[k].coat = COATS[k]
+        v.objects[skin_object(k).to_u64()].stale = true
+    }
+    for k in [Knob.Line, .Near, .Around, .Volts] { v.set_knob(k, k.start()) }
 }
 
 /// Takes over the settings of another view, which this one replaces.
@@ -157,6 +179,8 @@ pub fn View.dress_like(mut v: View, other: View) {
     v.width = other.width
     v.sphere_radius = other.sphere_radius
     v.near_radius = other.near_radius
+    v.volts = other.volts
+    for k in 0..2u64 { v.skins[k].coat = other.skins[k].coat }
     v.undress()
     v.ribbon_stale = true
 }

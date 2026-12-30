@@ -98,6 +98,22 @@ G shows the protein as ribbons: flat bands for helices, arrows for strands and a
 
 The program finds helices and strands itself, from the hydrogen bonds of the main chain (Kabsch and Sander, 1983). It doesn't read `HELIX` and `SHEET` records, which often count one more residue at each end. 3-10 helices and strands of two residues are drawn as tubes, and so is a model with only C-alphas. Nucleic acids have no ribbons.
 
+## Surface
+
+K shows the surface of the protein: what a ball the size of water (1.4 Å) can touch. It is calculated in the background when a file opens, so it is usually there at once. Shift K shows the surface of everything else: ligands, sugars, ions, DNA and RNA, but not water. That one is calculated when it is first shown.
+
+- The side panel colours a surface by one colour, by the B-factor of the nearest atom, or by charge. The colour and the transparency are under "Display".
+- Of a transparent surface only the nearest layer shows. Clicks go through it, to the atoms.
+- The surface is found on a grid of 0.5 Å, or a wider one for very large structures. With 14 processor cores, a protein of 2,400 atoms takes 0.1 s and one of 32,500 atoms 1.4 s.
+- Of files with several models, such as those of NMR structures, the first one counts.
+
+"Charge" shows the electrostatic potential next to the surface, from red (negative) to blue (positive). It is an approximation, to look at and not to quote:
+
+- It follows Coulomb's law with a dielectric that is 4 times the distance, 1.4 Å outside of the surface, as [ChimeraX](https://www.cgl.ucsf.edu/chimerax/docs/user/commands/coulombic.html) does. It takes no account of salt or of the shape of the protein. For that, the Poisson-Boltzmann equation has to be solved, for example with [APBS](https://apbs.readthedocs.io/).
+- The charges are the PARSE set (Sitkoff, Sharp and Honig, 1994). The program places the hydrogens itself.
+- Histidines count as neutral. Modified residues count with their main chain only, and incomplete side chains not at all. The end of a chain is charged where the file has its last oxygen, and the start if its residue has number 1 or lower.
+- Ligands and ions are left out, also where they touch the protein.
+
 ## Display settings
 
 "Display" in the toolbar opens a panel with sliders.
@@ -107,6 +123,7 @@ The program finds helices and strands itself, from the hydrogen bonds of the mai
   - "Axes + roll": the same, and a drag that starts near the edge of the view rolls the model, like turning a steering wheel.
   - "Arcball" (at the start): the mouse holds a ball around the model (Shoemake, 1992). Dragging back to where it began brings the old view back, and outside of the ball it rolls. The model turns by twice the angle on the ball.
   - X, Y and Z choose a single axis for all three, and B goes back to both.
+- The colour and the transparency of the surfaces, and the potential that has the full red or blue.
 - Spheres: for no atoms, for water (at the start), for all single atoms such as ions, or for every atom. Single atoms that are not spheres are crosses, as in the original.
 - How thick sticks are, and how large the balls between them.
 - The size of the spheres is a part of each atom's van der Waals radius (Bondi, 1964). 20% makes balls and sticks, 100% fills the space. Elements that have no such radius get 2 Å.
@@ -227,6 +244,7 @@ On Linux, the molecule is drawn with OpenGL through X, so a Wayland desktop need
 ## Source
 
 - `src/chem`: reading PDB and mmCIF files, atom types, geometry, bonds, helices and strands, ribbons
+- `src/surface`: molecular surfaces, charges and the electrostatic potential
 - `src/density`: crystal symmetry, Fourier transform, contours
 - `src/net`: downloads from the Protein Data Bank and PubMed Central
 - `src/plots`: Ramachandran, chi and B-factor data

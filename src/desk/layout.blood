@@ -189,6 +189,16 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         }
         toggle(mut v, "o7", OBJECTS[6], v0.objects[7].visible, t, .Do(.Toggle(7)))
         for i in 0..6u64 { toggle(mut v, "o${i + 1}", OBJECTS[i], v0.objects[i + 1].visible, t, .Do(.Toggle(i.to_u32() + 1))) }
+        v.spacer("s3", .Fill, .Fixed(8.0))
+        heading(mut v, "surface", "  SURFACE", t)
+        for k in 0..2u64 {
+            let on = v0.objects[pdbv.app.skin_object(k).to_u64()].visible
+            toggle(mut v, "skin$k", if k == 0 { "Protein" } else { "Everything else" }, on, t, .Do(.Toggle(pdbv.app.skin_object(k))))
+            if !on { continue }
+            v.row("paint$k", ui.Box { pad: ui.Insets { left: 2.0, bottom: 4.0 } }) { mut v =>
+                for p in pdbv.app.PAINTS { if k == 0 || p.0 != .Charge { choice(mut v, p.1, v0.skins[k].coat.paint == p.0, t, .Do(.Paint(k, p.0))) } }
+            }
+        }
         v.spacer("s0", .Fill, .Fixed(8.0))
         heading(mut v, "density", "  ELECTRON DENSITY", t)
         let map = v0.objects[pdbv.app.OBJ_MAP.to_u64()].visible
@@ -238,6 +248,12 @@ priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         v.row("spins", ui.Box { pad: ui.Insets { left: 2.0 } }) { mut v =>
             for x in pdbv.app.SPINS { choice(mut v, x.1, v0.spin == x.0, t, .Do(.Spin(x.0))) }
         }
+        heading(mut v, "protein-surface", "  SURFACE OF THE PROTEIN", t)
+        pigments(v0, mut v, 0, t)
+        knobs(v0, mut v, [.Clear, .Volts], t, dim)
+        heading(mut v, "other-surface", "  SURFACE OF EVERYTHING ELSE", t)
+        pigments(v0, mut v, 1, t)
+        knobs(v0, mut v, [.ClearOthers], t, dim)
         heading(mut v, "atoms", "  SPHERES FOR", t)
         v.row("balls", ui.Box { pad: ui.Insets { left: 2.0 } }) { mut v =>
             for b in pdbv.app.BALLS { choice(mut v, b.1, v0.style.balls == b.0, t, .Do(.Balls(b.0))) }
@@ -350,6 +366,22 @@ priv fn knobs(v0: pdbv.app.View, mut v: ui.View<Msg>, list: [pdbv.app.Knob], t: 
     for k in list {
         let (least, most, _) = k.range()
         dial(mut v, k.name(), k.name(), v0.knob_text(k), .Knob(k), (v0.knob(k) - least) / (most - least), t, dim)
+    }
+}
+
+/// The colours for a surface, with a ring around the one it has.
+priv fn pigments(v0: pdbv.app.View, mut v: ui.View<Msg>, k: u64, t: ui.Theme) {
+    let coat = v0.skins[k].coat
+    v.row("pigments$k", ui.Box { gap: 5.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+        for p in pdbv.app.PIGMENTS {
+            let on = coat.paint == .Plain && coat.color == p.0
+            let edge = v.style(ui.Style { radius: 11.0, pad: ui.Insets.all(3.0), border_w: 1.5, border: .Some(if on { t.accent } else { ui.Color.clear() }), hover_bg: .Some(t.text.with_alpha(0.12)) })
+            v.row(p.1, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: edge }) { mut v =>
+                v.on_click(.Do(.Pigment(k, p.0)))
+                let rgb = (p.0 & 255) << 16 | (p.0 & 0xff00) | p.0 >> 16
+                v.rect("dot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.from_rgb(rgb, 1.0)) }) })
+            }
+        }
     }
 }
 
@@ -683,7 +715,7 @@ priv fn form(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
 fn escape(mut v: ui.View<Msg>) { v.key(.Escape, ui.Mods {}, .Dismiss) }
 
 /// The keys that are characters.
-const PLAIN_KEYS: str = "abcdefghilmnoprstuvwxyz123-=+,.[]"
+const PLAIN_KEYS: str = "abcdefghiklmnoprstuvwxyz123-=+,.[]"
 
 /// The keys of `pdbv.app.key_action`, with Ctrl, Shift or neither.
 priv fn keys(mut v: ui.View<Msg>) {

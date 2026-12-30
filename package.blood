@@ -10,8 +10,8 @@ Package {
     version: "2.0.0"
     src: "src"
     entry: "pdbv.main"
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
-    test_caps: [.Clock, .Env, .Fs, .Stdio, .Random, .Process]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Stdio, .Random, .Process, .Scheduler]
     ffi: Ffi {
         symbols: ["X*", "gl*", "FT_*", "Fc*", "curl_*", "calloc", "free", "open_memstream", "fclose", "memcpy", "chdir", "CGL*", "CF*", "CT*", "CG*"]
         linux: Link { libs: ["X11", "GL", "freetype", "fontconfig", "curl"] }

@@ -34,6 +34,8 @@ pub struct Show {
     pub looks: Vec<str> = []
     pub sides: Vec<str> = []
     pub sphere: Option<Ball> = .None
+    /// How the surfaces of the protein and of everything else are coloured.
+    pub paints: Vec<str> = []
     pub map_level: f32 = 1.5
     pub difference_level: f32 = 3.0
     pub map_radius: f32 = 12.0
@@ -63,10 +65,11 @@ pub struct Measures {
 @derive(std.Json)
 pub struct Line { pub from: str, pub to: str, pub color: u32 = 7, pub style: u32 = 0, pub width: u32 = 2 }
 
-const OBJECT_NAMES: [(u32, str); 10] = [
+const OBJECT_NAMES: [(u32, str); 12] = [
     (OBJ_CALPHA, "c-alphas"), (OBJ_BACKBONE, "backbone"), (OBJ_ZONE, "all atoms"), (OBJ_SPHERE, "sphere"),
     (OBJ_RESIDUES, "residues"), (OBJ_SIDES, "side chains"), (OBJ_SUPPORT, "trace"), (OBJ_RIBBON, "ribbons"),
     (OBJ_MAP, "2fo-fc"), (OBJ_DIFFERENCE, "fo-fc"),
+    (OBJ_SURFACE, "protein surface"), (OBJ_OTHERS, "other surface"),
 ]
 const COLORING_NAMES: [(pdbv.chem.Coloring, str); 4] = [(.Fold, "structure"), (.Chain, "chain"), (.Rainbow, "rainbow"), (.Bfactor, "b-factor")]
 const CONTENTS_NAMES: [(Contents, str); 3] = [(.Atoms, "atoms"), (.Residues, "residues"), (.Sides, "side chains")]
@@ -203,6 +206,7 @@ pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
         zones: [n.stretch(m, r) for r in v.zones]
         residues: [n.residue(m, x.r) for x in v.residues]
         sides: [n.residue(m, r) for r in v.sides]
+        paints: [paint_name(s.coat.paint) for s in v.skins]
         looks: [look_name(x.look) for x in v.residues]
         map_level: v.map_level, difference_level: v.difference_level, map_radius: v.map_radius
     }
@@ -342,11 +346,12 @@ pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
             v.ribbon_stale = true
         }
     }
+    for k in 0..std.num.min(b.show.paints.len(), 2) { for p in PAINTS { if p.2 == b.show.paints[k] { v.set_paint(k, p.0) } } }
     v.set_level(false, b.show.map_level)
     v.set_level(true, b.show.difference_level)
     v.set_map_radius(b.show.map_radius)
     for o in OBJECT_NAMES {
-        let on = b.show.objects.contains(o.1)
+        let on = b.show.objects.contains(o.1) && !(o.0 == OBJ_SURFACE && !v.has_part(0)) && !(o.0 == OBJ_OTHERS && !v.has_part(1))
         if on && v.lacks_map(o.0) { wanted.push(o.0) } else { v.objects[o.0.to_u64()].visible = on }
     }
     v.contoured = .None

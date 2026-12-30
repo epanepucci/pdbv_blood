@@ -1,0 +1,146 @@
+namespace pdbv.surface
+
+priv fn near(a: f32, b: f32, tolerance: f32) -> bool { (a - b).abs() < tolerance }
+
+priv fn ball(x: f32, r: f32) -> Ball { Ball { at: pdbv.chem.v3(x, 0.0, 0.0), r } }
+
+/// The area in Å².
+priv fn area(s: Surface) -> f32 {
+    let sum: f64 = 0.0
+    for t in 0..s.corners.len() / 3 {
+        let a = s.points[s.corners[3 * t].to_u64()]
+        let n = s.points[s.corners[3 * t + 1].to_u64()].sub(a).cross(s.points[s.corners[3 * t + 2].to_u64()].sub(a))
+        sum += 0.5 * std.f32.sqrt(n.dot(n)).to_f64()
+    }
+    sum.to_f32()
+}
+
+/// Whether every edge has a triangle on both of its sides, in opposite directions.
+priv fn closed(s: Surface) -> bool {
+    let edges: std.Map<u64, u32> = std.Map.new()
+    for t in 0..s.corners.len() / 3 {
+        for k in 0..3u64 {
+            let a = s.corners[3 * t + k].to_u64()
+            let b = s.corners[3 * t + (k + 1) % 3].to_u64()
+            edges.insert(a << 32 | b, (edges.get(a << 32 | b) ?? 0) + 1)
+        }
+    }
+    for t in 0..s.corners.len() / 3 {
+        for k in 0..3u64 {
+            let a = s.corners[3 * t + k].to_u64()
+            let b = s.corners[3 * t + (k + 1) % 3].to_u64()
+            if (edges.get(a << 32 | b) ?? 0) != (edges.get(b << 32 | a) ?? 0) { return false }
+        }
+    }
+    true
+}
+
+test "the surface of one atom is a sphere of its radius" {
+    provide { std.tasks.PoolTasks } {
+        let s = wrap_with([ball(5.0, 1.7)], 0.25)
+        let least: f32 = 9.0
+        let most: f32 = 0.0
+        for i in 0..s.points.len() {
+            let out = s.points[i].sub(pdbv.chem.v3(5.0, 0.0, 0.0))
+            least = std.f32.min(least, out.dot(out).sqrt())
+            most = std.f32.max(most, out.dot(out).sqrt())
+            assert out.unit().dot(s.normals[i]) > 0.95
+            assert s.nearest[i] == 0
+        }
+        assert least > 1.6 && most < 1.75
+        assert near(area(s), 4.0 * std.f32.PI * 1.7 * 1.7, 1.5)
+        assert closed(s)
+    }
+}
+
+test "water can't reach between atoms that are close, but does between others" {
+    provide { std.tasks.PoolTasks } {
+        // Halfway between atoms 4 Å apart, the probe leaves a neck; from 6.2 Å on it goes through.
+        let joined = wrap_with([ball(0.0, 1.7), ball(4.0, 1.7)], 0.25)
+        let neck: u64 = 0
+        for p in joined.points { if near(p.x, 2.0, 0.2) { neck += 1 } }
+        assert neck > 0 && closed(joined)
+        let apart = wrap_with([ball(0.0, 1.7), ball(7.0, 1.7)], 0.25)
+        for p in apart.points { assert !near(p.x, 3.5, 1.0) }
+        for i in 0..apart.points.len() { assert (apart.nearest[i] == 1) == (apart.points[i].x > 3.5) }
+    }
+}
+
+test "large structures get a wider grid" {
+    let zero = pdbv.chem.v3(0.0, 0.0, 0.0)
+    assert spacing(zero, pdbv.chem.v3(60.0, 60.0, 60.0)) == 0.5
+    assert near(spacing(zero, pdbv.chem.v3(342.0, 342.0, 342.0)), 1.0, 0.01)
+}
+
+test "hydrogens are where the bonds leave room" {
+    let zero = pdbv.chem.v3(0.0, 0.0, 0.0)
+    let a = pdbv.chem.v3(-1.4, 0.0, 0.0)
+    let b = pdbv.chem.v3(-2.1, 1.2, 0.0)
+    let two = hydrogens(.Two, zero, a, b, 1.0)
+    assert two.len() == 2 && near(pdbv.chem.angle_at(a, zero, two[0]), 120.0, 0.5) && near(two[0].z, 0.0, 0.001)
+    let three = hydrogens(.Three, zero, a, b, 1.0)
+    assert three.len() == 3
+    for h in three { assert near(pdbv.chem.angle_at(a, zero, h), 109.5, 0.5) && near(h.dist(zero), 1.0, 0.01) }
+    let one = hydrogens(.One, zero, a, pdbv.chem.v3(0.7, 1.2124, 0.0), 1.0)
+    assert one.len() == 1 && near(pdbv.chem.angle_at(a, zero, one[0]), 120.0, 0.5) && one[0].y < 0.0
+}
+
+/// Two residues, of which the second ends the chain.
+const ENDS: str = """
+    ATOM      1  N   ASP A   5       0.000   0.000   0.000  1.00 10.00           N
+    ATOM      2  CA  ASP A   5       1.458   0.000   0.000  1.00 10.00           C
+    ATOM      3  C   ASP A   5       2.009   1.420   0.000  1.00 10.00           C
+    ATOM      4  O   ASP A   5       1.251   2.390   0.000  1.00 10.00           O
+    ATOM      5  CB  ASP A   5       1.988  -0.773  -1.199  1.00 10.00           C
+    ATOM      6  CG  ASP A   5       3.500  -0.800  -1.200  1.00 10.00           C
+    ATOM      7  OD1 ASP A   5       4.100   0.200  -1.600  1.00 10.00           O
+    ATOM      8  OD2 ASP A   5       4.100  -1.800  -0.800  1.00 10.00           O
+    ATOM      9  N   LYS A   6       3.332   1.540   0.000  1.00 10.00           N
+    ATOM     10  CA  LYS A   6       3.970   2.850   0.000  1.00 10.00           C
+    ATOM     11  C   LYS A   6       5.480   2.720   0.000  1.00 10.00           C
+    ATOM     12  O   LYS A   6       6.000   1.600   0.000  1.00 10.00           O
+    ATOM     13  OXT LYS A   6       6.100   3.800   0.000  1.00 10.00           O
+    ATOM     14  CB  LYS A   6       3.500   3.650   1.200  1.00 10.00           C
+    """
+
+test "charges add up, and incomplete side chains have none" {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(ENDS))
+    let list = charges(m, first_model(m))
+    assert list.len() == 2
+    let sums = [0.0f32, 0.0]
+    for r in 0..2u64 { for c in list[r] { sums[r] += c.q } }
+    // The lysine lacks its charged end, which leaves that of the chain.
+    assert near(sums[0], -1.0, 0.001) && near(sums[1], -1.0, 0.001)
+}
+
+test "every side chain is neutral or has a whole charge" {
+    for x in [("ARG", 1.0f32), ("LYS", 1.0), ("ASP", -1.0), ("GLU", -1.0), ("ASN", 0.0), ("GLN", 0.0), ("HIS", 0.0), ("CYS", 0.0), ("CSS", 0.0), ("MET", 0.0), ("MSE", 0.0), ("SER", 0.0), ("THR", 0.0), ("PHE", 0.0), ("TYR", 0.0), ("TRP", 0.0)] {
+        let s = side(x.0)
+        let sum: f32 = 0.0
+        for h in s.heavy { sum += h.1 }
+        for l in s.light { sum += l.q * (if l.place == .Two { 2.0 } else if l.place == .Three { 3.0 } else { 1.0 }) }
+        assert near(sum, x.1, 0.001)
+    }
+}
+
+test "the potential has the sign of the nearest charge and follows Coulomb's law" {
+    provide { std.tasks.PoolTasks } {
+        let s = wrap_with([ball(0.0, 1.7), ball(12.0, 1.7)], 0.25)
+        s.charge([[Charge { at: pdbv.chem.v3(0.0, 0.0, 0.0), q: 1.0 }], [Charge { at: pdbv.chem.v3(12.0, 0.0, 0.0), q: -1.0 }]])
+        assert s.potential.len() == s.points.len()
+        for i in 0..s.points.len() { assert (s.potential[i] > 0.0) == (s.points[i].x < 6.0) }
+        // 3.1 Å from the charge: 332 / (4 · 3.1²), a little less for the other charge.
+        assert near(s.potential[0], 8.6, 0.8)
+    }
+}
+
+test "the charges of far residues count together" {
+    let list = [Charge { at: pdbv.chem.v3(0.0, 0.0, 0.0), q: 0.6 }, Charge { at: pdbv.chem.v3(2.0, 1.0, 0.0), q: -0.4 }]
+    let p = pdbv.chem.v3(14.0, 3.0, 2.0)
+    let exact: f32 = 0.0
+    for c in list { exact += c.q / p.sub(c.at).dot(p.sub(c.at)) * COULOMB / DIELECTRIC }
+    let far: Vec<Cluster> = []
+    far.push(Cluster.of(list))
+    assert near(potential_at(far, p), exact, exact.abs() * 0.05)
+}

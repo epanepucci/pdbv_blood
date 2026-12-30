@@ -65,6 +65,30 @@ priv fn Stage.once(mut s: Stage, mesh: pdbv.gfx.Mesh, pass: pdbv.win.Pass, light
     if light { s.canvas.draw_once(on_light(mesh), pass) } else { s.canvas.draw_once(mesh, pass) }
 }
 
+/// The colour scales of the surfaces, at the bottom left.
+priv fn Stage.legends(mut s: Stage, v: pdbv.app.View, flat: pdbv.win.Pass, paper: Paper) needs { pdbv.win.C, std.Unsafe } {
+    let list = v.legends()
+    if list.len() == 0 { return }
+    let target = s.plate.target
+    let ink: u32 = if paper.light { 0x404040 } else { 0xd0d0d0 }
+    let font = s.canvas.font("sans-serif", 11.0 * paper.scale)
+    let bars = pdbv.gfx.Mesh.new()
+    let y: f32 = 16.0
+    for l in list {
+        let at = 18.0 + s.canvas.fonts[font].width(l.low) / paper.scale + 7.0
+        for i in 0..64 {
+            let t = i.to_f32() / 63.0
+            let color = if l.low.starts_with("-") { pdbv.chem.charge_color(2.0 * t - 1.0, 1.0) } else { pdbv.chem.bfact_color(t, (0.0, 1.0)) }
+            bars.rect(at + i.to_f32() * 2.0, y, at + i.to_f32() * 2.0 + 2.0, y + 8.0, true, color)
+        }
+        s.canvas.text(target, font, 18.0 * paper.scale, y * paper.scale, l.low, ink, flat.clip)
+        s.canvas.text(target, font, (at + 135.0) * paper.scale, y * paper.scale, l.high, ink, flat.clip)
+        s.canvas.text(target, font, 18.0 * paper.scale, (y + 15.0) * paper.scale, l.title, ink, flat.clip)
+        y += 40.0
+    }
+    s.canvas.draw_once(bars, flat)
+}
+
 /// Draws the view, `w` by `h` pixels.
 pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Paper, rings: [Ring]) needs { pdbv.win.C, std.Unsafe } {
     v.update()
@@ -75,7 +99,9 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
     let target = s.plate.target
     for k in 0..pdbv.app.OBJ_COUNT {
         if v.objects[k].visible && (v.objects[k].stale || s.light != paper.light) {
-            if paper.light { s.stored[k].put(on_light(v.objects[k].shape.mesh)) } else { s.stored[k].put(v.objects[k].shape.mesh) }
+            if k == pdbv.app.OBJ_SURFACE.to_u64() { s.stored[k].put_sheet(v.sheet(0)) }
+            else if k == pdbv.app.OBJ_OTHERS.to_u64() { s.stored[k].put_sheet(v.sheet(1)) }
+            else if paper.light { s.stored[k].put(on_light(v.objects[k].shape.mesh)) } else { s.stored[k].put(v.objects[k].shape.mesh) }
             v.objects[k].stale = false
         } else if s.light != paper.light {
             v.objects[k].stale = true
@@ -108,6 +134,11 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
         let pass = pdbv.win.Pass { area: full, clip, matrix, width, fade, depth: true, haze: v.style.fade, shine: v.style.shine }
         for k in 0..pdbv.app.OBJ_COUNT { if v.objects[k].visible { s.canvas.draw(s.stored[k], pass) } }
         s.once(lines, pass, paper.light)
+        // The protein comes last, so that the ligands in it can be seen through it.
+        for n in [1u64, 0] {
+            let k = pdbv.app.skin_object(n).to_u64()
+            if v.objects[k].visible { s.canvas.draw_sheet(s.stored[k], pdbv.win.Pass { alpha: 1.0 - v.skins[n].coat.clear, ..pass }) }
+        }
         let circles = pdbv.gfx.Mesh.new()
         circles.pen(width, 0)
         for r in rings {
@@ -132,6 +163,7 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
             s.canvas.text(target, f, n.x.to_f32() * scale, n.y.to_f32() * scale, n.text, if paper.light { darker(color) } else { color }, full)
         }
     }
+    s.legends(v, flat, paper)
     s.plate.target.resolve()
     s.plate.flipped.take(s.plate.target)
     s.behind = false

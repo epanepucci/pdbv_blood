@@ -15,7 +15,10 @@ pub const OBJ_RIBBON: u32 = 8
 /// The electron density: 2Fo-Fc, and the difference map Fo-Fc.
 pub const OBJ_MAP: u32 = 9
 pub const OBJ_DIFFERENCE: u32 = 10
-pub const OBJ_COUNT: u64 = 11
+/// The surfaces of the protein and of everything else, which are in `View.skins`.
+pub const OBJ_SURFACE: u32 = 11
+pub const OBJ_OTHERS: u32 = 12
+pub const OBJ_COUNT: u64 = 13
 
 /// The colours of the density; the difference map has one for what is missing in the model and one
 /// for what is too much.
@@ -112,6 +115,8 @@ pub struct BfactPlot {
 }
 
 pub struct View {
+    /// A number that no other view has.
+    pub id: u64
     pub model: pdbv.chem.Model
     pub file: str
     pub objects: Vec<Object>
@@ -120,6 +125,9 @@ pub struct View {
     pub zones: Vec<Range>
     pub residues: Vec<pdbv.chem.Shown>
     pub sides: Vec<u64>
+    pub skins: Vec<Skin>
+    /// The potential in kcal/(mol·e) that has the full colour.
+    pub volts: f32 = VOLTS
 
     pub coloring: pdbv.chem.Coloring = .Fold
     /// The fold of each residue, found when ribbons are first shown.
@@ -206,6 +214,8 @@ pub fn View.new(move model: pdbv.chem.Model, file: str) -> View {
     let bfact = pdbv.plots.all_bfact(model)
     let bfact_plot = BfactPlot { rows: bfact, mean: model.mean_bfact(), range: model.bfact_range() }
     View {
+        id: std.sync.next_unique_id()
+        skins: skins()
         rama: RamaPlot { rows: pdbv.plots.all_rama(model), grid: pdbv.plots.RamaGrid.new(.General) }
         chi: ChiPlot { rows: pdbv.plots.all_chi(model) }
         bfact: bfact_plot
@@ -701,10 +711,24 @@ pub fn View.act(mut v: View, action: Action) {
         .Toggle(i) => {
             let k = i.to_u64()
             if v.lacks_map(i) { return }
+            for s in 0..2u64 {
+                if i != skin_object(s) { continue }
+                if !v.has_part(s) {
+                    v.message = if s == 0 { "There is no protein" } else { "There is nothing but protein and water" }
+                    v.bell = true
+                    return
+                }
+                if !v.objects[k].visible && !v.skins[s].ready { v.message = CALCULATING.clone() }
+            }
             v.objects[k].visible = !v.objects[k].visible
             if i == OBJ_MAP || i == OBJ_DIFFERENCE { v.contoured = .None }
             if i == OBJ_RIBBON && v.objects[k].visible && (v.ribbon_stale || v.objects[k].shape.mesh.verts.len() == 0) { v.build_ribbons() }
         }
+        .Paint(k, paint) => {
+            v.set_paint(k, paint)
+            if !v.objects[skin_object(k).to_u64()].visible { v.act(.Toggle(skin_object(k))) }
+        }
+        .Pigment(k, color) => v.set_pigment(k, color),
         .Ribbons(by) => {
             v.coloring = by
             v.build_ribbons()

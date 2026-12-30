@@ -10,6 +10,8 @@ const TEXTURE_2D: u32 = 0x0DE1
 const DEPTH_TEST: u32 = 0x0B71
 const SCISSOR_TEST: u32 = 0x0C11
 const BLEND: u32 = 0x0BE2
+const ELEMENT_BUFFER: u32 = 0x8893
+const UNSIGNED_INT: u32 = 0x1405
 const FLOAT: u32 = 0x1406
 const UNSIGNED_BYTE: u32 = 0x1401
 const COLOR_BIT: u32 = 0x4000
@@ -75,10 +77,17 @@ pub fn Target.resolve(t: Target) needs { C } {
 }
 
 @derive(Copy)
-struct Program { id: u32, matrix: i32, size: i32, width: i32, style: i32, cue: i32, far: i32, haze: i32, shine: i32 }
+struct Program { id: u32, matrix: i32, size: i32, width: i32, style: i32, cue: i32, far: i32, haze: i32, shine: i32, alpha: i32 }
 
 /// Geometry that stays on the graphics card.
-pub struct Stored { array: u32, buffer: u32, runs: Vec<pdbv.gfx.Run> }
+pub struct Stored {
+    array: u32
+    buffer: u32
+    runs: Vec<pdbv.gfx.Run>
+    /// The corners of a sheet, and how many there are.
+    corners: u32
+    count: u64
+}
 
 pub struct Canvas {
     samples: i32
@@ -110,6 +119,8 @@ pub struct Pass {
     /// How much of the fading there is, and how strong highlights are, from 0 to 1.
     pub haze: f32 = 1.0
     pub shine: f32 = 0.5
+    /// 1 for what can't be seen through. Only sheets can be less.
+    pub alpha: f32 = 1.0
 }
 
 pub struct BadShader { log: str }
@@ -149,11 +160,12 @@ priv fn program(shaders: [u32]) -> Program needs { C } fails { BadShader } {
         far: C.uniform_location(id, c"u_far")
         haze: C.uniform_location(id, c"u_haze")
         shine: C.uniform_location(id, c"u_shine")
+        alpha: C.uniform_location(id, c"u_alpha")
     }
 }
 
 pub fn Stored.new() -> Stored needs { C } {
-    let s = Stored { array: 0, buffer: 0, runs: [] }
+    let s = Stored { array: 0, buffer: 0, runs: [], corners: 0, count: 0 }
     C.gen_vertex_arrays(1, mut s.array)
     C.gen_buffers(1, mut s.buffer)
     C.bind_vertex_array(s.array)
@@ -171,6 +183,19 @@ pub fn Stored.put(mut s: Stored, mesh: pdbv.gfx.Mesh) needs { C } {
     s.runs = mesh.runs.clone()
     C.bind_buffer(ARRAY_BUFFER, s.buffer)
     C.buffer_verts(ARRAY_BUFFER, mesh.verts.len().to_i64() * 20, mesh.verts, 0x88E4)
+}
+
+/// Stores triangles that share their corners.
+pub fn Stored.put_sheet(mut s: Stored, sheet: pdbv.gfx.Sheet) needs { C } {
+    s.count = sheet.corners.len()
+    if s.count == 0 { return }
+    C.bind_buffer(ARRAY_BUFFER, s.buffer)
+    C.buffer_verts(ARRAY_BUFFER, sheet.verts.len().to_i64() * 20, sheet.verts, 0x88E4)
+    // The array remembers which buffer has the corners.
+    C.bind_vertex_array(s.array)
+    if s.corners == 0 { C.gen_buffers(1, mut s.corners) }
+    C.bind_buffer(ELEMENT_BUFFER, s.corners)
+    C.buffer_numbers(ELEMENT_BUFFER, s.count.to_i64() * 4, sheet.corners, 0x88E4)
 }
 
 /// Sets up drawing. A context must be current. `samples` is the antialiasing, 0 for none.
@@ -221,6 +246,7 @@ priv fn set_program(p: Program, pass: Pass) needs { C } {
     C.uniform_2f(p.size, pass.area.w.to_f32(), pass.area.h.to_f32())
     C.uniform_1f(p.haze, pass.haze)
     C.uniform_1f(p.shine, pass.shine)
+    C.uniform_1f(p.alpha, pass.alpha)
     if pass.fade is .Some(far) {
         C.uniform_1i(p.cue, 1)
         C.uniform_3f(p.far, channel(far, 0), channel(far, 8), channel(far, 16))
@@ -243,6 +269,27 @@ pub fn Canvas.draw(c: Canvas, s: Stored, pass: Pass) needs { C } {
         C.uniform_1f(p.width, (if r.width > 0 { r.width } else { pass.width }).to_f32())
         C.draw_arrays(if r.lines { 1 } else { 4 }, r.first.to_i32(), r.count.to_i32())
     }
+}
+
+/// Draws a sheet, after everything that can be seen through it. Of a transparent one only the
+/// nearest layer shows: its depth comes first, and hides the layers behind. So the triangles need
+/// no order, and the far side of a molecule doesn't clutter the near one.
+pub fn Canvas.draw_sheet(c: Canvas, s: Stored, pass: Pass) needs { C } {
+    if s.count == 0 { return }
+    C.viewport(pass.area.x, pass.area.y, pass.area.w, pass.area.h)
+    C.enable(SCISSOR_TEST)
+    C.scissor(pass.clip.x, pass.clip.y, pass.clip.w, pass.clip.h)
+    C.enable(DEPTH_TEST)
+    C.bind_vertex_array(s.array)
+    set_program(c.triangles, pass)
+    if pass.alpha < 1.0 {
+        C.color_mask(0, 0, 0, 0)
+        C.draw_elements(4, s.count.to_i32(), UNSIGNED_INT, 0)
+        C.color_mask(1, 1, 1, 1)
+        C.enable(BLEND)
+    }
+    C.draw_elements(4, s.count.to_i32(), UNSIGNED_INT, 0)
+    C.disable(BLEND)
 }
 
 /// Draws a mesh that is only needed once.

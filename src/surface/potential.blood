@@ -1,0 +1,103 @@
+/// The electrostatic potential around a molecule from Coulomb's law. Water weakens it, which is
+/// taken into account by a dielectric that is 4 times the distance in Å. That is how ChimeraX does it.
+/// It leaves out salt and the shape of the molecule: for those, the Poisson-Boltzmann equation
+/// has to be solved.
+namespace pdbv.surface
+
+@derive(Copy, Eq)
+pub struct Charge { pub at: pdbv.chem.V3, pub q: f32 }
+
+/// The energy in kcal/mol of two charges of 1 e that are 1 Å apart in a vacuum.
+const COULOMB: f32 = 332.06
+const DIELECTRIC: f32 = 4.0
+/// How far from the surface the potential is taken: where the centre of an atom that touches it is.
+const OUT: f32 = 1.4
+/// The spacing of the points where it is calculated, and how close the charges of a residue count one by one.
+const STEP: f32 = 1.0
+const NEAR: f32 = 12.0
+
+/// The charges of one residue, and how they look from far away.
+struct Cluster { charges: Vec<Charge>, at: pdbv.chem.V3, q: f32, dipole: pdbv.chem.V3 }
+
+fn Cluster.of(charges: [Charge]) -> Cluster {
+    let at = pdbv.chem.v3(0.0, 0.0, 0.0)
+    for c in charges { at = at.add(c.at) }
+    at = at.times(1.0 / charges.len().to_f32())
+    let q: f32 = 0.0
+    let dipole = pdbv.chem.v3(0.0, 0.0, 0.0)
+    for c in charges {
+        q += c.q
+        dipole = dipole.add(c.at.sub(at).times(c.q))
+    }
+    Cluster { charges: charges.to_vec(), at, q, dipole }
+}
+
+/// The potential at a point in kcal/(mol·e).
+priv fn potential_at(clusters: [Cluster], p: pdbv.chem.V3) -> f32 {
+    let sum: f32 = 0.0
+    for g in clusters {
+        let d = p.sub(g.at)
+        let r2 = d.dot(d)
+        if r2 > NEAR * NEAR {
+            sum += (g.q + 2.0 * d.dot(g.dipole) / r2) / r2
+        } else {
+            for c in g.charges {
+                let e = p.sub(c.at)
+                sum += c.q / std.f32.max(e.dot(e), 1.0)
+            }
+        }
+    }
+    sum * COULOMB / DIELECTRIC
+}
+
+/// Finds the potential next to each point of the surface. `residues` has the charges of each.
+pub fn Surface.charge(mut s: Surface, residues: [Vec<Charge>]) needs { std.tasks.Tasks } {
+    s.potential = []
+    if s.points.len() == 0 { return }
+    let clusters = [Cluster.of(r) for r in residues if r.len() > 0]
+    if clusters.len() == 0 { return }
+    let low = s.points[0]
+    let high = low
+    for p in s.points {
+        low = pdbv.chem.v3(std.f32.min(low.x, p.x), std.f32.min(low.y, p.y), std.f32.min(low.z, p.z))
+        high = pdbv.chem.v3(std.f32.max(high.x, p.x), std.f32.max(high.y, p.y), std.f32.max(high.z, p.z))
+    }
+    let room = pdbv.chem.v3(OUT + STEP, OUT + STEP, OUT + STEP)
+    let g = Grid.over(low.sub(room), high.add(room), STEP)
+    let layer = g.nx * g.ny
+    // Only the grid points around the surface are needed.
+    let numbers: Vec<u32> = Vec.filled(layer * g.nz, NOWHERE)
+    let places: Vec<pdbv.chem.V3> = []
+    for i in 0..s.points.len() {
+        let (x, y, z, _) = g.cell(s.points[i].add(s.normals[i].times(OUT)))
+        for c in 0..8u64 {
+            let k = ((z + (c >> 2)) * g.ny + y + ((c >> 1) & 1)) * g.nx + x + (c & 1)
+            if numbers[k] != NOWHERE { continue }
+            numbers[k] = places.len().to_u32()
+            places.push(g.at.add(pdbv.chem.v3((x + (c & 1)).to_f32(), (y + ((c >> 1) & 1)).to_f32(), (z + (c >> 2)).to_f32()).times(STEP)))
+        }
+    }
+    let values: Vec<f32> = Vec.filled(places.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut values, 1024) { k, mut part =>
+        for i in 0..part.len() { part[i] = potential_at(clusters, places[k * 1024 + i]) }
+    }
+    for i in 0..s.points.len() {
+        let (x, y, z, t) = g.cell(s.points[i].add(s.normals[i].times(OUT)))
+        let sum: f32 = 0.0
+        for c in 0..8u64 {
+            let k = ((z + (c >> 2)) * g.ny + y + ((c >> 1) & 1)) * g.nx + x + (c & 1)
+            let w = (if c & 1 == 1 { t.x } else { 1.0 - t.x }) * (if c & 2 == 2 { t.y } else { 1.0 - t.y }) * (if c & 4 == 4 { t.z } else { 1.0 - t.z })
+            sum += w * values[numbers[k].to_u64()]
+        }
+        s.potential.push(sum)
+    }
+}
+
+/// The cell that a point is in, and where in the cell, from 0 to 1.
+priv fn Grid.cell(g: Grid, p: pdbv.chem.V3) -> (u64, u64, u64, pdbv.chem.V3) {
+    let d = p.sub(g.at).times(1.0 / g.h)
+    let x = d.x.to_u64()
+    let y = d.y.to_u64()
+    let z = d.z.to_u64()
+    (x, y, z, pdbv.chem.v3(d.x - x.to_f32(), d.y - y.to_f32(), d.z - z.to_f32()))
+}

@@ -1,0 +1,97 @@
+namespace pdbv.app
+
+const MIXED: str = """
+    ATOM      1  N   GLY A   5       0.000   0.000   0.000  1.00 10.00           N
+    ATOM      2  CA  GLY A   5       1.458   0.000   0.000  1.00 20.00           C
+    ATOM      3  C   GLY A   5       2.009   1.420   0.000  1.00 30.00           C
+    ATOM      4  O   GLY A   5       1.251   2.390   0.000  1.00 40.00           O
+    HETATM    5 ZN    ZN A 101      20.000   0.000   0.000  1.00 20.00          ZN
+    HETATM    6  O   HOH A 201      10.000   0.000   0.000  1.00 20.00           O
+    """
+
+priv fn mixed() -> View {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(MIXED))
+    m.find_sorts()
+    let v = View.new(move m, "mixed.pdb")
+    v.start(false, false, false)
+    v
+}
+
+test "only the protein's surface is calculated at the start, and none is shown" {
+    provide { std.tasks.PoolTasks } {
+        let v = mixed()
+        assert !v.objects[OBJ_SURFACE.to_u64()].visible && !v.objects[OBJ_OTHERS.to_u64()].visible
+        let .Some(o) = v.next_order() else { assert false; return }
+        assert o.part == .Protein && o.balls.len() == 4 && v.next_order() is .None
+        assert !v.take_surface(pdbv.surface.make(o)) && v.skins[0].ready
+        v.act(.Toggle(OBJ_SURFACE))
+        assert v.objects[OBJ_SURFACE.to_u64()].visible && v.message == ""
+        assert v.sheet(0).verts.len() > 100
+        // The other one is made when it is shown. Water has none.
+        v.act(.Toggle(OBJ_OTHERS))
+        assert v.message == CALCULATING
+        let .Some(z) = v.next_order() else { assert false; return }
+        assert z.part == .Others && z.balls.len() == 1
+        assert v.take_surface(pdbv.surface.make(z))
+    }
+}
+
+test "a surface for a file that was closed is not used" {
+    let v = mixed()
+    let old = v.id
+    let w = mixed()
+    assert w.id != old
+    assert !w.take_surface(pdbv.surface.Done { view: old, part: .Protein, surface: pdbv.surface.Surface.new() }) && !w.skins[0].ready
+}
+
+test "a surface is coloured by one colour, B-factor or charge" {
+    provide { std.tasks.PoolTasks } {
+        let v = mixed()
+        let .Some(o) = v.next_order() else { assert false; return }
+        let _ = v.take_surface(pdbv.surface.make(o))
+        v.act(.Pigment(0, 0x123456))
+        assert v.sheet(0).verts[0].color == 0xff123456 && v.legends().len() == 0
+        v.act(.Paint(0, .Bfactor))
+        assert v.objects[OBJ_SURFACE.to_u64()].visible && v.legends()[0].title.starts_with("B-factor")
+        v.act(.Paint(0, .Charge))
+        assert v.legends()[0].low == "-10"
+        // The oxygen is negative, which is red: more in the lowest byte than in the third.
+        let most: u32 = 0
+        for i in 0..v.sheet(0).verts.len() { if v.skins[0].surface.potential[i] < -1.0 { most = v.sheet(0).verts[i].color
+            break } }
+        assert (most & 255) > ((most >> 16) & 255)
+        v.act(.Paint(1, .Charge))
+        assert v.skins[1].coat.paint == .Plain
+    }
+}
+
+test "the looks of surfaces are kept" {
+    let v = mixed()
+    assert v.settings_text() == ""
+    v.set_pigment(0, 0x0a80ff)
+    v.set_paint(0, .Charge)
+    v.set_pigment(1, 0x00ff00)
+    v.set_knob(.Clear, 0.7)
+    let text = v.settings_text()
+    assert text.contains("protein-surface-color #ff800a\n") && text.contains("protein-surface-by charge\n")
+    let w = mixed()
+    w.use_settings(text)
+    assert w.skins[0].coat == v.skins[0].coat && w.skins[1].coat == v.skins[1].coat
+    w.use_settings("protein-surface-color red\nother-surface-by charge\n")
+    assert w.skins[0].coat == v.skins[0].coat && w.skins[1].coat == v.skins[1].coat
+    let b = v.bookmark("a", "", false)
+    assert b.show.paints == ["charge", "color"]
+    w.plain_style()
+    assert w.settings_text() == ""
+}
+
+test "a structure without protein says so" {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(b"HETATM    1  O   HOH A 201      10.000   0.000   0.000  1.00 20.00           O\n")
+    m.find_sorts()
+    let v = View.new(move m, "water.pdb")
+    v.start(false, false, false)
+    v.act(.Toggle(OBJ_SURFACE))
+    assert v.bell && !v.objects[OBJ_SURFACE.to_u64()].visible
+}
