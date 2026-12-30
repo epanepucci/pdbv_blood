@@ -30,7 +30,8 @@ pub fn key_help() -> Vec<HelpPart> {
     [
         HelpPart { title: "Program", lines: [
             says("Ctrl O  F", "Open a file, or fetch an entry"), says("Ctrl K", "Search commands and residues"), does("Go to a residue", [.PromptResidue])
-            does("Bookmark this view", [.Bookmark]), does("Help (also ?)", [.ToggleHelp]), does("Full screen", [.FullScreen])
+            does("Bookmark this view", [.Bookmark]), does("Previous or next bookmark", [.StepMark(-1), .StepMark(1)])
+            does("Help (also ?)", [.ToggleHelp]), does("Full screen", [.FullScreen])
             says("Escape", "Close a dialog or menu"), says("Ctrl Q", "Quit")
         ] }
         HelpPart { title: "View", lines: [
@@ -82,12 +83,12 @@ pub fn mouse_help() -> Vec<HelpPart> {
             says("Wheel", "Zoom"), says("Right click", "Options")
         ] }
         HelpPart { title: "Sequence", lines: [says("Click", "Go to a residue, or open a run of waters"), says("Wheel", "Move along the sequence")] }
-        HelpPart { title: "Panels", lines: [says("Rest the pointer", "See what a control does, and its key"), says("Drag a slider", "Change a setting")] }
+        HelpPart { title: "Panels", lines: [says("Rest the pointer", "See what a control does, and its key"), says("Drag a slider", "Change a setting"), says("Drag a bookmark", "Move it to another place in the list")] }
     ]
 }
 
 /// The usage: a title and what there is to know, for each thing one would like to do.
-pub const USAGE_HELP: [(str, str); 9] = [
+pub const USAGE_HELP: [(str, str); 10] = [
     ("Open a structure", "Open, in the toolbar, takes the path of a PDB or mmCIF file, or a PDB code such as 3POZ, which it fetches from the Protein Data Bank. It also lists the files opened recently. Click the name at the top left to see what the file says about the structure."),
     ("Look around", "Drag to rotate and use the wheel to zoom. Middle click an atom to center on it, or click a residue in the sequence at the bottom to go there. Space brings back the whole molecule. Shift and the wheel make the visible slab thinner, to look inside."),
     ("Choose what is shown", "The panel on the left turns the trace, ribbons, atoms, surfaces and density on and off. Ribbons and surfaces can be colored in several ways. The density of an entry is fetched when it is first shown. The colors, sizes and transparency are under Display."),
@@ -96,6 +97,7 @@ pub const USAGE_HELP: [(str, str); 9] = [
     ("See the electrostatic potential", "Choose Charge under Surface. Red is negative and blue is positive. This is an approximation by Coulomb's law, to look at and not to quote."),
     ("Check the model", "Rama, Chi and B-factors open plots on the right, with the outliers marked. Click a point to go to its residue."),
     ("Keep a view", "Bookmarks keep the orientation, zoom, what is shown, the measurements and a note. Papers, in the list of bookmarks, makes them from the article about the structure, or from a PDF."),
+    ("Show it to someone else", "Drag bookmarks into the order you like, and use Export in their list. This saves a JSON file. Whoever opens it with Open gets the bookmarks and their notes, and pdbv fetches the structure if it is an entry of the Protein Data Bank. The keys , and . go from one to the next."),
     ("Find anything else", "Search, or Ctrl K, finds every command and residue by a part of its name."),
 ]
 

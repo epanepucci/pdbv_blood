@@ -30,7 +30,7 @@ priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
     for folders in [true, false] {
         for e in found {
             let is_folder = e.kind == .Dir
-            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !(if s.modal == .PaperFiles { pdbv.app.is_paper(e.name) } else { is_model(e.name) })) { continue }
+            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !(if s.modal == .PaperFiles { pdbv.app.is_paper(e.name) } else { is_model(e.name) || pdbv.app.is_book(e.name) })) { continue }
             s.files.push((e.name.clone(), is_folder))
         }
     }
@@ -68,6 +68,9 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             s.view = move view
             s.shelf.open(s.view)
             s.papers = Papers {}
+            s.mark = .None
+            s.inset = false
+            s.carry = .None
             s.recents.add(path, s.view.model.title)
             s.hover = .None
             s.menu = .None
@@ -81,6 +84,50 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) } else { s.notify("Opened $path", false) }
         }
     }
+}
+
+/// Uses a file of bookmarks that someone sent. Its structure is opened or fetched if need be.
+priv fn State.open_sent(mut s: State, path: str, mut net: pdbv.net.Net) needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
+    s.sent = ""
+    let sent = match pdbv.app.read_sent(path) {
+        .Ok(sent) => sent,
+        .Err(why) => {
+            s.notify(why, true)
+            return
+        }
+    }
+    if s.view.fits(sent.structure) {
+        s.take_sent(sent)
+        return
+    }
+    let .Some(code) = pdbv.net.entry_code(sent.structure) else {
+        s.notify("Open ${pdbv.app.short_name(sent.structure)} first: these bookmarks belong to it", true)
+        return
+    }
+    let file = pdbv.app.model_name(code)
+    if !pdbv.app.exists(file) {
+        s.recents.load()
+        for r in s.recents.list { if r.here && is_entry(r.path, code) {
+            file = r.path.clone()
+            break
+        } }
+    }
+    if pdbv.app.exists(file) {
+        s.open(file)
+        if s.view.fits(sent.structure) { s.take_sent(sent) }
+        return
+    }
+    if net.get(code, .Model) { s.sent = path.clone() } else { s.notify("Can't use libcurl", true) }
+}
+
+/// Adds these bookmarks, and shows the first.
+priv fn State.take_sent(mut s: State, sent: pdbv.app.Sent) needs { std.sys.Fs } {
+    let first = s.shelf.take_in(mut s.view, sent)
+    s.tell()
+    let .Some(id) = first else { return }
+    s.settings = false
+    s.marks = true
+    let _ = on(mut s, .Do(.GoTo(id)), ui.Cmds.new<Msg>())
 }
 
 /// Moves the downloads on and uses what has arrived. Returns whether the window has to change.
@@ -102,13 +149,23 @@ priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.
                     s.papers.trouble = NO_PAPER.clone()
                 }
             }
-        } else if g.error != "" { s.notify(g.error, true) } else if g.want != .Model {
+        } else if g.error != "" {
+            if g.want == .Model { s.sent = "" }
+            s.notify(g.error, true)
+        } else if g.want != .Model {
             s.view.take_map(g, net)
             s.tell()
             s.stale = true
         } else {
             match pdbv.app.keep_model(g.code, g.data) {
-                .Ok(path) => s.open(path),
+                .Ok(path) => {
+                    s.open(path)
+                    // Bookmarks may have been waiting for this structure.
+                    if s.sent != "" && pdbv.app.read_sent(s.sent) is .Ok(sent) && s.view.fits(sent.structure) {
+                        s.sent = ""
+                        s.take_sent(sent)
+                    }
+                }
                 .Err(why) => s.notify(why, true),
             }
         }
@@ -159,7 +216,11 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 if id is .Some(k) { s.shelf.edit(mut s.view, k, name, note, keep) } else { s.shelf.add(mut s.view, name, note, keep) }
                 s.tell()
             }
-            .Open(path) => s.open(path),
+            .Open(path) => if pdbv.app.is_book(path) { s.open_sent(path, mut net) } else { s.open(path) },
+            .Order(id, before) => {
+                s.shelf.order(mut s.view, id, before)
+                s.tell()
+            }
             .Article => {
                 let term = pdbv.app.paper_term(s.view.model.about)
                 if term == "" { s.papers.trouble = "The file doesn't say which paper it belongs to" }
@@ -193,6 +254,7 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 match action {
                     .Toggle(object) => s.view.ask_map(object, mut net),
                     .RenewMark(_) | .RemoveMark(_) | .BringBackMark => { let _ = s.shelf.perform(mut s.view, action) }
+                    .SendMarks => s.shelf.send(mut s.view),
                     .Reopen(i) => if i < s.recents.list.len() { s.open(s.recents.list[i].path.clone()) },
                     .ForgetFiles => {
                         s.recents.clear()
@@ -243,6 +305,32 @@ priv fn show(mut s: State, mut sh: ui.Window, plate: Plate, scale: f32) needs { 
     }
 }
 
+/// Sees where the bookmarks of the list are, and scrolls it: to the one that was gone to, or along with
+/// one that is dragged to its edge. Returns whether it scrolled.
+priv fn State.look_at_list(mut s: State, mut w: ui.Scene<Msg>) -> bool {
+    let list = ui.key("window").child("main").child("body").child("marks")
+    let .Some(all) = w.rect_of(list) else { return false }
+    s.cards.clear()
+    for m in s.shelf.marks {
+        // One that was just added has no place yet.
+        let .Some(r) = w.rect_of(list.child("list").index(m.id)) else { return false }
+        s.cards.push(Card { y: r.y, h: r.h })
+    }
+    let n = s.cards.len()
+    if n == 0 { return false }
+    let end = all.y + all.h
+    let by: f32 = 0.0
+    if s.carry is .Some(c) && c.moved {
+        if c.y < all.y + 30.0 { by = -6.0 }
+        else if c.y > end - 30.0 { by = std.f32.clamp(s.cards[n - 1].y + s.cards[n - 1].h + 22.0 - end, 0.0, 6.0) }
+    } else if s.reveal && s.mark is .Some(id) && s.shelf.place(id) is .Some(i) {
+        let r = s.cards[i]
+        if r.y < all.y + 8.0 { by = r.y - all.y - 8.0 } else if r.y + r.h > end - 14.0 { by = std.f32.min(r.y + r.h - end + 14.0, r.y - all.y - 8.0) }
+        s.reveal = false
+    }
+    by != 0.0 && w.eph.scroll_by(list, by, 1000000.0, std.perf.now_ns())
+}
+
 priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
 
 /// What `start` returns when this build or this screen has no such window.
@@ -273,7 +361,10 @@ pub fn start(args: pdbv.app.Options) -> u8 needs { std.tasks.Tasks, ui.WindowHos
 }
 
 /// Opens the window and stays until it is closed. Surfaces are made elsewhere, from `orders`.
-priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>, surfaces: std.sync.Channel<pdbv.surface.Done>) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>, surfaces: std.sync.Channel<pdbv.surface.Done>) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    // Files of bookmarks come after the structure.
+    let args = asked.clone()
+    args.files.retain { f => !pdbv.app.is_book(f) }
     let home = std.sys.Env.var_non_empty("HOME") ?? "/"
     // macOS starts applications in the root folder, where fetched files can't be kept.
     if (std.sys.Fs.resolve(".") catch { _ => "/" }) == "/" { pdbv.net.go_to(home) }
@@ -319,7 +410,7 @@ priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>
         // Without a file, the recent ones are the first thing to choose from.
         s.folder = std.sys.Fs.resolve(".") catch { _ => "/" }
         s.recents.load()
-        s.modal = .Files
+        if args.files.len() == asked.files.len() { s.modal = .Files }
         s.todo.push(.List(s.folder.clone()))
         s.refresh()
     } else {
@@ -334,6 +425,7 @@ priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>
             s.refresh()
         }
     }
+    for f in asked.files { if pdbv.app.is_book(f) { s.todo.push(.Open(f.clone())) } }
     if args.plots && file != "" { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
     let plates: Vec<Plate> = [Plate.new(), Plate.new(), Plate.new()]
     let w = ui.Scene.open<Msg>(512, args.w, args.h)
@@ -380,6 +472,9 @@ priv fn run(args: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order>
             s.place_tip(w.rect_of(s.pointed))
             w.invalidate()
         }
+        if s.marks {
+            if s.look_at_list(mut w) { w.invalidate() }
+        } else { s.reveal = false }
         if w.rect_of(STAGE()) is .Some(r) && r.w >= 1.0 && r.h >= 1.0 {
             s.left = r.x
             s.top = r.y

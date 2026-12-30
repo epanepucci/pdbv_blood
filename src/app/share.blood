@@ -1,0 +1,120 @@
+/// The order of bookmarks, and files of bookmarks to send to someone else.
+namespace pdbv.app
+
+/// Whether a file can be one of bookmarks.
+pub fn is_book(name: str) -> bool { name.lower().ends_with(".json") }
+
+/// Puts a bookmark at a place in the list, in place of the one with its number if there is one.
+fn Book.put(mut b: Book, m: Bookmark, at: u64) {
+    for x in b.bookmarks {
+        if x.id == m.id {
+            b.apply(.Replace(m.clone()))
+            return
+        }
+    }
+    let new: Vec<Bookmark> = []
+    for i in 0..b.bookmarks.len() {
+        if i == at { new.push(m.clone()) }
+        new.push(b.bookmarks[i].clone())
+    }
+    if at >= b.bookmarks.len() { new.push(m.clone()) }
+    b.bookmarks = new
+}
+
+/// Moves a bookmark in front of another one, or to the end when that one isn't there.
+fn Book.order(mut b: Book, id: u64, before: u64) {
+    if id == before { return }
+    let moved: Vec<Bookmark> = [m.clone() for m in b.bookmarks if m.id == id]
+    if moved.len() == 0 { return }
+    b.bookmarks.retain { m => m.id != id }
+    let at = b.bookmarks.len()
+    for i in 0..b.bookmarks.len() { if b.bookmarks[i].id == before { at = i } }
+    b.put(moved[0], at)
+}
+
+/// Everything about a bookmark except its number, to see whether two are the same.
+priv fn contents(m: Bookmark) -> str {
+    let plain = m.clone()
+    plain.id = 0
+    std.json.encode(plain)
+}
+
+/// Adds the bookmarks of someone else, under new numbers. Those that are there already are left out.
+fn Book.take_in(mut b: Book, list: [Bookmark]) {
+    let have: Vec<str> = [contents(m) for m in b.bookmarks]
+    for m in list {
+        let text = contents(m)
+        if have.contains(text) { continue }
+        have.push(text)
+        b.apply(.Add(m.clone()))
+    }
+}
+
+/// The place of a bookmark in the list.
+pub fn Shelf.place(s: Shelf, id: u64) -> Option<u64> {
+    for i in 0..s.marks.len() { if s.marks[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The bookmark that comes `by` places after the one with the number `id`, round to the start.
+/// Without such a one it is the first, or the last.
+pub fn Shelf.step(s: Shelf, id: Option<u64>, by: i32) -> Option<u64> {
+    let n = s.marks.len()
+    if n == 0 { return .None }
+    let at: Option<u64> = if id is .Some(k) { s.place(k) } else { .None }
+    let next = if at is .Some(i) { if by > 0 { (i + 1) % n } else { (i + n - 1) % n } } else if by > 0 { 0 } else { n - 1 }
+    .Some(s.marks[next].id)
+}
+
+/// Moves a bookmark in front of the one with the number `before`, or to the end with 0.
+pub fn Shelf.order(mut s: Shelf, mut v: View, id: u64, before: u64) needs { std.sys.Fs } { let _ = s.tell(mut v, .Order(id, before), "") }
+
+/// The name of the structure without the folders it is in, which are nobody else's business.
+priv fn plain_name(structure: str) -> str { short_name(structure) }
+
+/// Saves all bookmarks in the current folder, in a new file.
+pub fn Shelf.send(mut s: Shelf, mut v: View) needs { std.sys.Fs, std.sys.Stdio } {
+    if s.marks.len() == 0 {
+        v.message = "There are no bookmarks to export"
+        v.bell = true
+        return
+    }
+    let name = "${stem(plain_name(s.structure))}_bookmarks"
+    let folder = std.sys.Fs.resolve(".") catch { _ => "." }
+    let path = "${if folder == "/" { "" } else { folder }}/$name"
+    let k: u64 = 1
+    while exists("$path${if k == 1 { "" } else { "_$k" }}.json") { k += 1 }
+    let book = Book { structure: plain_name(s.structure), next: s.marks.len() + 1, bookmarks: s.marks.clone() }
+    for i in 0..book.bookmarks.len() { book.bookmarks[i].id = i + 1 }
+    v.write("$path${if k == 1 { "" } else { "_$k" }}.json", std.bytes.of_str(std.json.encode_pretty(book)))
+}
+
+/// The bookmarks in a file from someone else.
+pub struct Sent { pub structure: str, pub marks: Vec<Bookmark> }
+
+pub fn read_sent(path: str) -> Result<Sent, str> needs { std.sys.Fs } {
+    let name = short_name(path)
+    let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't open $path") }
+    let book = std.json.decode_bytes<Book>(data) catch { _ => return .Err("$name is not a file of bookmarks") }
+    if book.version > 1 { return .Err("The bookmarks in $name are from a newer pdbv") }
+    if book.bookmarks.len() == 0 { return .Err("There are no bookmarks in $name") }
+    .Ok(Sent { structure: book.structure.clone(), marks: book.bookmarks.clone() })
+}
+
+/// Whether bookmarks belong to the open structure: by its PDB code, or else by the name of the file.
+pub fn View.fits(v: View, structure: str) -> bool {
+    if v.model.len() == 0 { return false }
+    if v.code() is .Some(code) { return pdbv.net.entry_code(structure) == .Some(code) }
+    short_name(v.file) == plain_name(structure)
+}
+
+/// Adds the bookmarks of someone else. Returns the first of them, to go there.
+pub fn Shelf.take_in(mut s: Shelf, mut v: View, sent: Sent) -> Option<u64> needs { std.sys.Fs } {
+    let before = s.marks.len()
+    if !s.tell(mut v, .TakeIn(sent.marks.clone()), "") { return .None }
+    let new = if s.marks.len() > before { s.marks.len() - before } else { 0 }
+    v.message = if new == 0 { "These bookmarks are there already" } else if new == 1 { "1 bookmark added" } else { "$new bookmarks added" }
+    let wanted = contents(sent.marks[0])
+    for m in s.marks { if contents(m) == wanted { return .Some(m.id) } }
+    .None
+}

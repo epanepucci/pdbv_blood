@@ -34,6 +34,9 @@ pub fn commands(s: State) -> Vec<Choice> {
         Choice { label: "Recent files…", keys: "", on: false, msg: .Recent }
         command("Bookmark this view…", "Ctrl B", .Bookmark)
         Choice { label: "Bookmarks", keys: "", on: s.marks, msg: .Marks }
+        command("Bookmarks: next", ".", .StepMark(1))
+        command("Bookmarks: previous", ",", .StepMark(-1))
+        command("Bookmarks: export to a file", "", .SendMarks)
         command("Center on the selected atom", "C", .Center)
         command("Show the whole molecule", "Space", .ResetCenter)
         command("Measure distance", "D", .Distance)
@@ -233,7 +236,7 @@ pub fn typed_path(typed: str, home: str) -> Option<(str, str)> {
 }
 
 /// Whether a file is the entry `code`, such as `3poz.pdb` or `pdb3poz.ent.gz`.
-priv fn is_entry(path: str, code: str) -> bool {
+fn is_entry(path: str, code: str) -> bool {
     let name = pdbv.app.short_name(path).lower()
     let stem = name[0..name.find(".") ?? name.len()].clone()
     stem == code.lower() || stem == "pdb${code.lower()}"

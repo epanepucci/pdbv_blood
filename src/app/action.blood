@@ -104,6 +104,10 @@ pub enum Action {
     RemoveMark(u64)
     /// Undoes the last `RemoveMark`.
     BringBackMark
+    /// Goes to the next bookmark, or to the one before.
+    StepMark(i32)
+    /// Saves the bookmarks in a file for someone else.
+    SendMarks
     /// Opens a file of the list of recent ones, or empties the list.
     Reopen(u64)
     ForgetFiles
@@ -174,6 +178,8 @@ pub fn key_action(key: u64, ctrl: bool, shift: bool) -> Option<Action> {
         'f' => .Fetch,
         'k' => if ctrl { return .None } else { .Toggle(if shift { OBJ_OTHERS } else { OBJ_SURFACE }) },
         'm' => .Toggle(if shift { OBJ_DIFFERENCE } else { OBJ_MAP }),
+        ',' => .StepMark(-1),
+        '.' => .StepMark(1),
         'c' => if ctrl { .PromptResidue } else { .Center },
         'v' => .Angle,
         'w' => .ClearMeasures,

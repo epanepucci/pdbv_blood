@@ -34,6 +34,7 @@ pub const USAGE: str = """
 
      The file is in PDB or mmCIF format, and can be packed with gzip.
      Without one, the recent files are listed.
+     A file of bookmarks (.json) that someone sent can be opened too, alone or with its structure.
 
      options : 
     --fetch CODE : get this entry from the Protein Data Bank, for example 3POZ

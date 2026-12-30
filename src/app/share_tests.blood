@@ -1,0 +1,88 @@
+namespace pdbv.app
+
+priv fn names(s: Shelf) -> str {
+    let out = ""
+    for m in s.marks { out.push(m.name) }
+    out
+}
+
+/// A shelf with the bookmarks a, b, c and d, which get the numbers 1 to 4.
+priv fn filled(mut v: View, folder: str) -> Shelf needs { std.sys.Fs } {
+    let s = Shelf { folder: folder.clone() }
+    s.open(v)
+    for n in ["a", "b", "c", "d"] { s.add(mut v, n, "about $n", false) }
+    s
+}
+
+test "bookmarks can change places, and the file keeps the order" {
+    provide { std.sys.MemFs } {
+        let v = sample(3)
+        let s = filled(mut v, "/b")
+        s.order(mut v, 4, 2)
+        assert names(s) == "adbc" && v.message == ""
+        s.order(mut v, 1, 0)
+        assert names(s) == "dbca"
+        s.order(mut v, 3, 3)
+        s.order(mut v, 9, 1)
+        assert names(s) == "dbca"
+        let again = Shelf { folder: "/b" }
+        again.open(v)
+        assert names(again) == "dbca" && again.marks[0].note == "about d"
+
+        // What was deleted comes back to its place.
+        s.remove(mut v, 2)
+        assert names(s) == "dca"
+        s.bring_back(mut v)
+        assert names(s) == "dbca"
+    }
+}
+
+test "previous and next go round" {
+    provide { std.sys.MemFs } {
+        let v = sample(3)
+        let s = filled(mut v, "/b")
+        s.order(mut v, 4, 1)
+        assert s.step(.None, 1) == .Some(4) && s.step(.None, -1) == .Some(3)
+        assert s.step(.Some(4), 1) == .Some(1) && s.step(.Some(3), 1) == .Some(4) && s.step(.Some(4), -1) == .Some(3)
+        // One that was deleted.
+        assert s.step(.Some(77), 1) == .Some(4)
+        assert Shelf { folder: "" }.step(.None, 1) is .None
+    }
+}
+
+test "bookmarks go to someone else" {
+    provide { std.sys.MemFs } {
+        let v = sample(3)
+        v.file = "/home/me/secret/test.pdb"
+        let s = filled(mut v, "/mine")
+        s.order(mut v, 4, 1)
+        let book = Book { structure: short_name(v.file), bookmarks: s.marks.clone() }
+        std.sys.Fs.write_atomic("/sent.json", std.bytes.of_str(std.json.encode_pretty(book)))?
+        let .Ok(sent) = read_sent("/sent.json") else { assert false }
+
+        let w = sample(3)
+        w.file = "/other/test.pdb"
+        assert w.fits(sent.structure) && !w.fits("3POZ")
+        let t = Shelf { folder: "/theirs" }
+        t.open(w)
+        t.add(mut w, "x", "", false)
+        assert t.take_in(mut w, sent) == .Some(2) && names(t) == "xdabc" && w.message == "4 bookmarks added"
+        assert t.marks[4].id == 5
+        // Once more adds nothing, and still finds the first.
+        assert t.take_in(mut w, sent) == .Some(2) && names(t) == "xdabc" && w.message == "These bookmarks are there already"
+
+        w.model.entry = "3POZ"
+        assert w.fits("3poz") && !w.fits("test.pdb")
+    }
+}
+
+test "files that are no bookmarks are refused" {
+    provide { std.sys.MemFs } {
+        for text in ["", "[1, 2]", "{}", "{\"version\": 9, \"bookmarks\": []}", "{\"bookmarks\": [{\"name\": 3}]}"] {
+            std.sys.Fs.write_atomic("/x.json", std.bytes.of_str(text))?
+            assert read_sent("/x.json") is .Err(_)
+        }
+        assert read_sent("/none.json") is .Err(_)
+        assert is_book("a.JSON") && !is_book("a.cif.gz")
+    }
+}

@@ -39,6 +39,6 @@ test "bookmarks of a paper come and go together" {
     let old: Vec<Bookmark> = [m.clone() for m in b.bookmarks if m.from == "p.pdf"]
     b.apply(.RemoveFrom("p.pdf"))
     assert b.bookmarks.len() == 2
-    b.apply(.PutBack(old))
+    b.apply(.PutBack(old, []))
     assert b.bookmarks.len() == 4
 }

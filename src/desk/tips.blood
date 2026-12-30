@@ -180,15 +180,26 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("new", "Keep the view you see", .Bookmark)
     g.add("papers", "Make bookmarks from the main paper or a PDF", "")
     g.add("close", "Close the bookmarks", "")
+    g.base = marks.child("steps")
+    g.act("previous", "Go to the bookmark before", .StepMark(-1))
+    g.act("next", "Go to the next bookmark", .StepMark(1))
+    g.add("send", "Save them in a file that someone else can open", "")
+    g.base = ui.key("window").child("inset").child("card").child("foot")
+    g.act("previous", "Go to the bookmark before", .StepMark(-1))
+    g.act("next", "Go to the next bookmark", .StepMark(1))
+    g.add("edit", "Change the name and the note", "")
+    g.base = ui.key("window").child("inset").child("card").child("head")
+    g.add("close", "Close the note", "Escape")
     g.base = marks.child("removed")
     g.add("back", "Bring the bookmark back", "")
+    let list = marks.child("list")
     for b in s.shelf.marks {
         if b.from != "" {
-            g.base = marks.child("from${b.id}")
+            g.base = list.child("from${b.id}")
             g.add("drop", "Delete all bookmarks from ${pdbv.app.shorten(b.from, 40, false)}", "")
         }
-        if marks.index(b.id) == id { g.found = .Some(Tip { text: "Go to this view", keys: "" }) }
-        g.base = marks.index(b.id).child("tools")
+        if list.index(b.id) == id { g.found = .Some(Tip { text: "Go to this view, or drag it to another place", keys: "" }) }
+        g.base = list.index(b.id).child("tools")
         g.add("edit", "Change the name and the note", "")
         g.add("renew", "Replace it by the view you see", "")
         g.add("remove", "Delete the bookmark", "")
@@ -245,7 +256,7 @@ pub fn State.place_tip(mut s: State, place: Option<ui.Rect>) {
 /// Draws the tooltip, below buttons, beside the rows of the panels, and above the sequence.
 priv fn tooltip(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
     let .Some(p) = s.shown else { return }
-    if s.menu is .Some(_) || s.modal != .None { return }
+    if s.menu is .Some(_) || s.modal != .None || s.carry is .Some(_) { return }
     let right = p.x > w / 2.0
     let strip = p.y > h - STRIP
     // Beside a button of the right panels it would cover the next one.

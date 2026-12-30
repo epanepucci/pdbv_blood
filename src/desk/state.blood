@@ -15,6 +15,13 @@ pub enum Msg {
     /// Opens the dialog for a new bookmark, or for changing one.
     NewMark
     EditMark(u64)
+    /// Closes the inset with the note.
+    CloseNote
+    /// Dragging a bookmark in the list: which one, and the height of the pointer in the window.
+    Carry(u64, f32)
+    CarryTo(f32)
+    Drop
+    LetGo
     KeepMeasures
     /// Typing in a line of the note, and the keys that go from line to line.
     Note(u64, ui.FieldChange)
@@ -120,6 +127,14 @@ struct Glide {
     start: u64
 }
 
+/// A bookmark that is dragged from one height of the window to another.
+@derive(Copy)
+pub struct Carry { pub id: u64, from: f32, pub y: f32, pub moved: bool }
+
+/// Where a bookmark is in the window.
+@derive(Copy)
+pub struct Card { pub y: f32, pub h: f32 }
+
 /// The left button held on an open plot.
 @derive(Copy)
 struct Grab { dock: u64, x: f32, y: f32, moved: bool }
@@ -131,6 +146,8 @@ pub enum Task {
     Article, Read(str), Keep, DropPaper(str)
     /// Saves a bookmark: a new one or the one with this number, its name, note, and whether to keep measurements.
     Mark(Option<u64>, str, str, bool)
+    /// Moves a bookmark in front of another one, or to the end.
+    Order(u64, u64)
 }
 
 const GLIDE_NS: u64 = 260_000_000
@@ -144,6 +161,15 @@ pub struct State {
     /// Whether the bookmarks are open. They take the place of the display settings.
     pub marks: bool = false
     pub shelf: pdbv.app.Shelf = pdbv.app.Shelf { folder: "" }
+    /// The bookmark that was gone to last, whether its note is shown, and whether the list has to scroll there.
+    pub mark: Option<u64> = .None
+    pub inset: bool = false
+    pub reveal: bool = false
+    pub carry: Option<Carry> = .None
+    /// Where the bookmarks of the list are, in its order.
+    pub cards: Vec<Card> = []
+    /// A file of bookmarks that waits for its structure.
+    pub sent: str = ""
     pub recents: pdbv.app.Recents = pdbv.app.Recents { folder: "" }
     pub form: Form = Form {}
     pub papers: Papers = Papers {}
@@ -337,9 +363,18 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
         .Bookmark => s.open_form(.None, mut cmds),
         .GoTo(id) => {
             s.settle()
-            if s.shelf.find(id) is .Some(b) { s.visit(b) }
+            if s.shelf.find(id) is .Some(b) {
+                s.visit(b)
+                s.mark = .Some(id)
+                s.inset = true
+                s.reveal = true
+                // The inset has the name.
+                if s.view.message == b.name { s.view.message = "" }
+            }
             s.tell()
         }
+        .StepMark(by) => if s.shelf.step(s.mark, by) is .Some(id) { s.act(.GoTo(id), mut cmds) } else { s.notify("There are no bookmarks yet", true) },
+        .SendMarks => s.todo.push(.Act(action)),
         .RenewMark(_) | .RemoveMark(_) | .BringBackMark | .Reopen(_) | .ForgetFiles => {
             s.finish()
             s.todo.push(.Act(action))
@@ -415,6 +450,17 @@ priv fn State.visit(mut s: State, b: pdbv.app.Bookmark) {
     if s.view.picked > 0 { s.follow() }
     s.stale = true
     s.plots_stale = true
+}
+
+/// Before which bookmark the one that is dragged would go, by its place in the list. Nothing if it
+/// would stay where it is.
+pub fn State.goal(s: State) -> Option<u64> {
+    let .Some(c) = s.carry else { return .None }
+    let .Some(now) = s.shelf.place(c.id) else { return .None }
+    if !c.moved || s.cards.len() != s.shelf.marks.len() { return .None }
+    let at: u64 = 0
+    for r in s.cards { if r.y + r.h / 2.0 < c.y { at += 1 } }
+    if at == now || at == now + 1 { .None } else { .Some(at) }
 }
 
 /// Ends all movement at its goal, so that what is seen can be kept.
@@ -708,6 +754,16 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .NewMark => s.act(.Bookmark, mut cmds)
         .EditMark(id) => s.open_form(.Some(id), mut cmds)
+        .CloseNote => s.inset = false
+        .Carry(id, y) => s.carry = .Some(Carry { id, from: y, y, moved: false })
+        .CarryTo(y) => if s.carry is .Some(c) { s.carry = .Some(Carry { y, moved: c.moved || (y - c.from).abs() > 5.0, ..c }) }
+        .Drop => if s.carry is .Some(c) {
+            let goal = s.goal()
+            s.carry = .None
+            if !c.moved { s.act(.GoTo(c.id), mut cmds) }
+            else if goal is .Some(i) { s.todo.push(.Order(c.id, if i < s.shelf.marks.len() { s.shelf.marks[i].id } else { 0 })) }
+        }
+        .LetGo => s.carry = .None
         .KeepMeasures => s.form.keep = !s.form.keep
         .Note(i, change) => if i < s.form.lines.len() { let _ = s.form.lines[i].apply_change(change) }
         .NoteKey(i, key) => s.note_key(i, key, mut cmds)
@@ -889,9 +945,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Dismiss => {
             // The innermost thing that is open closes.
-            if s.menu is .Some(_) { s.menu = .None }
+            if s.carry is .Some(_) { s.carry = .None }
+            else if s.menu is .Some(_) { s.menu = .None }
             else if s.modal == .PaperFiles { s.open_modal(.Papers, mut cmds) }
             else if s.modal != .None { s.modal = .None }
+            else if s.sketch is .None && !s.view.editing && s.inset { s.inset = false }
             else {
                 s.sketch = .None
                 s.view.editing = false

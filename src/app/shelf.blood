@@ -23,11 +23,20 @@ pub struct Shelf {
     pub removed: Option<Bookmark> = .None
     /// The same for all bookmarks of an article.
     pub gone: Vec<Bookmark> = []
+    /// Where in the list the deleted ones were.
+    spots: Vec<u64> = []
     /// Why the file can't be used, or nothing.
     pub trouble: str = ""
 }
 
-enum Change { Add(Bookmark), Replace(Bookmark), Remove(u64), AddAll(Vec<Bookmark>), RemoveFrom(str), PutBack(Vec<Bookmark>) }
+enum Change {
+    Add(Bookmark), Replace(Bookmark), Remove(u64), AddAll(Vec<Bookmark>), RemoveFrom(str)
+    /// Bookmarks that were deleted, and where they were.
+    PutBack(Vec<Bookmark>, Vec<u64>)
+    /// Moves the first one in front of the second.
+    Order(u64, u64)
+    TakeIn(Vec<Bookmark>)
+}
 
 priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("HOME") ?? "." }
 
@@ -143,7 +152,9 @@ fn Book.apply(mut b: Book, change: Change) {
             if !old { b.apply(.Add(m.clone())) }
         },
         .RemoveFrom(source) => b.bookmarks.retain { m => m.from != source },
-        .PutBack(list) => for m in list { b.apply(.Replace(m.clone())) },
+        .PutBack(list, spots) => for i in 0..list.len() { b.put(list[i], if i < spots.len() { spots[i] } else { b.bookmarks.len() }) },
+        .Order(id, before) => b.order(id, before),
+        .TakeIn(list) => b.take_in(list),
     }
 }
 
@@ -153,7 +164,7 @@ pub fn Shelf.find(s: Shelf, id: u64) -> Option<Bookmark> {
 }
 
 /// Makes a change and says how it went, in the view's message.
-priv fn Shelf.tell(mut s: Shelf, mut v: View, change: Change, done: str) -> bool needs { std.sys.Fs } {
+fn Shelf.tell(mut s: Shelf, mut v: View, change: Change, done: str) -> bool needs { std.sys.Fs } {
     if s.change(change) is .Some(why) {
         v.message = why
         v.bell = true
@@ -190,9 +201,11 @@ pub fn Shelf.renew(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
 
 pub fn Shelf.remove(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
     let .Some(old) = s.find(id) else { return }
+    let at = s.place(id) ?? 0
     if s.tell(mut v, .Remove(id), "Bookmark ${old.name} deleted") {
         s.removed = .Some(old)
         s.gone = []
+        s.spots = [at]
     }
 }
 
@@ -213,21 +226,25 @@ pub fn Shelf.add_all(mut s: Shelf, mut v: View, list: Vec<Bookmark>) -> bool nee
 pub fn Shelf.remove_from(mut s: Shelf, mut v: View, source: str) needs { std.sys.Fs } {
     if source == "" { return }
     let old: Vec<Bookmark> = [m.clone() for m in s.marks if m.from == source]
+    let spots: Vec<u64> = [i for i in 0..s.marks.len() if s.marks[i].from == source]
     if s.tell(mut v, .RemoveFrom(source.clone()), if old.len() == 1 { "1 bookmark deleted" } else { "${old.len()} bookmarks deleted" }) {
         s.removed = .None
         s.gone = old
+        s.spots = spots
     }
 }
 
 pub fn Shelf.bring_back(mut s: Shelf, mut v: View) needs { std.sys.Fs } {
     if s.gone.len() > 0 {
         let list = s.gone.clone()
-        if s.tell(mut v, .PutBack(list), "The bookmarks are back") { s.gone = [] }
+        let spots = s.spots.clone()
+        if s.tell(mut v, .PutBack(list, spots), "The bookmarks are back") { s.gone = [] }
         return
     }
     let old: Bookmark = if s.removed is .Some(b) { b.clone() } else { return }
     let done = "Bookmark ${old.name} is back"
-    if s.tell(mut v, .Replace(old), done) { s.removed = .None }
+    let spots = s.spots.clone()
+    if s.tell(mut v, .PutBack([old], spots), done) { s.removed = .None }
 }
 
 /// Does what an action says about bookmarks, except going to one. Returns whether it was one.

@@ -149,10 +149,18 @@ Ligands and sugars are sticks when a file opens, and ions are balls. What they a
 Ctrl B keeps the view you see: the selected atoms, center, orientation, zoom and slab, and which objects are shown. The dialog asks for a name, whether to keep the measurements as well (with labels, hydrogen bonds, drawings and texts), and for a note.
 
 - "Bookmarks" in the toolbar lists those of the open structure. A click goes there. "Edit" changes the name and the note, and "Update" replaces the view by the one you see. Ctrl K finds bookmarks by name or note.
+- Drag a bookmark up or down to change the order. "Previous" and "Next", or the keys `,` and `.`, go through them in this order.
+- The bookmark that you go to shows its whole note in an inset over the molecule. It grows with the text, and scrolls when the text is too long. Escape closes it.
 - A bookmark with measurements replaces those on the screen; U brings the old ones back. One without leaves them alone.
 - Electron density that a bookmark shows is fetched if it isn't there yet.
 
 They are JSON files in `~/.local/share/pdbv/bookmarks`, one for each structure. The PDB code decides, so `3poz.pdb` and `3POZ.cif.gz` have the same bookmarks. Files without a code go by their path, and lose their bookmarks when they are moved. Atoms go by name; measurements of atoms that a file doesn't have are left out, which the program says.
+
+### Sending them to someone else
+
+"Export" in the list saves all bookmarks of the structure, in their order, as `<name>_bookmarks.json` in the current folder. Only the name of the structure's file is written, not its folder.
+
+Whoever gets the file opens it with "Open", or with `pdbv 3POZ_bookmarks.json`. Its bookmarks are added to their own, and the first one is shown. If the structure isn't open, pdbv looks for it in the current folder and among the recent files, and otherwise fetches it from the Protein Data Bank. A structure without a PDB code has to be sent too, with the same file name, and opened first or along with the bookmarks: `pdbv model.pdb model_bookmarks.json`.
 
 ## Bookmarks from papers
 
@@ -238,7 +246,7 @@ On Linux, the molecule is drawn with OpenGL through X, so a Wayland desktop need
 
 - In your home folder: `~/.local/share/pdbv/bookmarks` (bookmarks), `~/.config/pdbv` (display settings and recent files) and `~/.cache/pdbv` (maps).
 - In the current directory: `pdbv_N.png` (image), `<name>_pdbvN.pdb` (range of residues; `.cif` when chain names are too long for a PDB file),
-  `<code>.cif.gz` (fetched entries),
+  `<code>.cif.gz` (fetched entries), `<name>_bookmarks.json` (exported bookmarks),
   `pdbv_chi12.dat` and `pdbv_bfactor.dat`.
 
 ## Source

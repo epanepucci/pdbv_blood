@@ -1,0 +1,51 @@
+namespace pdbv.desk
+
+priv fn three() -> State {
+    let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
+    for i in 1..4u64 {
+        let b = s.view.bookmark("m$i", "", false)
+        b.id = i
+        s.shelf.marks.push(b)
+        s.cards.push(Card { y: i.to_f32() * 100.0, h: 90.0 })
+    }
+    s
+}
+
+priv fn drag(mut s: State, id: u64, from: f32, to: f32) {
+    for m in [Msg.Carry(id, from), .CarryTo(to), .Drop] { let _ = on(mut s, m.clone(), ui.Cmds.new<Msg>()) }
+}
+
+test "dragging a bookmark puts it in front of another" {
+    let s = three()
+    drag(mut s, 1, 120.0, 270.0)
+    assert s.todo[0] is .Order(a, b) && a == 1 && b == 3 && s.carry is .None
+    s.todo.clear()
+    drag(mut s, 1, 120.0, 900.0)
+    assert s.todo[0] is .Order(_, b) && b == 0
+    s.todo.clear()
+    drag(mut s, 3, 320.0, 0.0)
+    assert s.todo[0] is .Order(_, b) && b == 1
+    s.todo.clear()
+    // Not far enough to change anything.
+    drag(mut s, 2, 220.0, 270.0)
+    assert s.todo.len() == 0 && s.mark is .None
+    let _ = on(mut s, .Carry(2, 220.0), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .CarryTo(0.0), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Drop, ui.Cmds.new<Msg>())
+    assert s.todo.len() == 0
+}
+
+test "the room for a note grows with its text up to a limit" {
+    let (w0, h0, l0) = note_room(" ", 900.0, 700.0)
+    assert h0 == 0.0 && l0.len() == 0
+    let (w1, h1, _) = note_room("Look at the hinge.", 900.0, 700.0)
+    assert w1 == w0 && h1 == 19.0
+    let text = "word"
+    for _ in 0..200u64 { text.push(" word") }
+    let (w2, h2, l2) = note_room(text, 900.0, 700.0)
+    assert w2 > w1 && h2 == l2.len().to_f32() * 19.0
+    for _ in 0..2000u64 { text.push(" word") }
+    let (w3, h3, l3) = note_room(text, 900.0, 700.0)
+    assert w3 <= 900.0 * 0.45 && h3 == 550.0 && l3.len().to_f32() * 19.0 > h3
+}
