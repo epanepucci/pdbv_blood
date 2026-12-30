@@ -40,6 +40,8 @@ pub enum Action {
     ClearNames
     EraseLabel
     Center
+    /// Centres on this atom, without selecting it.
+    CenterAtom(u64)
     /// Selects a residue and centres on it.
     Visit(u64)
     PromptResidue

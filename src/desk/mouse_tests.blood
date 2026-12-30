@@ -1,0 +1,61 @@
+namespace pdbv.desk
+
+const TWO: str = """
+    ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00 10.00           C
+    ATOM      2  CA  GLY A   2       3.800   0.000   0.000  1.00 10.00           C
+    """
+
+priv fn two() -> State {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(TWO))
+    let v = pdbv.app.View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    let s = State.new(move v)
+    s.w = 800.0
+    s.h = 800.0
+    s
+}
+
+/// The point of the window where an atom is.
+priv fn place(s: State, atom: u64) -> (f32, f32) {
+    let c = s.view.matrix(0.0).apply(s.view.at(atom))
+    ((c.x * 0.5 + 0.5) * 800.0, (0.5 - c.y * 0.5) * 800.0)
+}
+
+priv fn send(mut s: State, move msg: Msg) { let _ = on(mut s, move msg, ui.Cmds.new<Msg>()) }
+
+test "a middle click centers on an atom and selects nothing" {
+    let s = two()
+    s.view.pick(0)
+    let (x, y) = place(s, 1)
+    send(mut s, .Down(.Middle, x, y))
+    send(mut s, .Up)
+    s.settle()
+    assert s.view.center.dist(s.view.at(1)) < 0.001 && s.view.picked == 1 && s.view.picks[0] == 0
+    // Beside the atoms it does nothing.
+    send(mut s, .Down(.Middle, 5.0, 5.0))
+    send(mut s, .Up)
+    s.settle()
+    assert s.view.center.dist(s.view.at(1)) < 0.001
+}
+
+test "the left button rotates when it is dragged, and selects when it is not" {
+    let s = two()
+    let (x, y) = place(s, 1)
+    let turn = s.view.turn
+    send(mut s, .Down(.Left, x, y))
+    send(mut s, .Move(x + 2.0, y, false, false))
+    send(mut s, .Up)
+    assert s.view.picked == 1 && s.view.turn.m[0] == turn.m[0]
+    send(mut s, .Down(.Left, x, y))
+    send(mut s, .Move(x + 60.0, y, false, false))
+    send(mut s, .Up)
+    assert s.view.picked == 1 && (s.view.turn.m[0] - turn.m[0]).abs() > 0.01
+    // Drawing a figure comes first.
+    turn = s.view.turn
+    s.act(.Draw(.Line, false), mut ui.Cmds.new<Msg>())
+    send(mut s, .Down(.Left, 100.0, 100.0))
+    send(mut s, .Move(200.0, 160.0, false, false))
+    send(mut s, .Up)
+    assert s.view.drawings.len() == 1 && s.view.turn.m[0] == turn.m[0]
+}

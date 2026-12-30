@@ -378,12 +378,13 @@ priv fn View.build_sphere_of(mut v: View, side_chains: bool) {
 
 /// Makes the sphere again around At.1, with the same contents, if it is shown.
 pub fn View.move_sphere(mut v: View) {
-    if v.picked == 0 || !v.objects[OBJ_SPHERE.to_u64()].visible { return }
-    match v.contents {
-        .Atoms => v.build_sphere(),
-        .Residues => v.build_sphere_of(false),
-        .Sides => v.build_sphere_of(true),
-    }
+    if v.picked > 0 { v.move_sphere_to(v.at(v.picks[0])) }
+}
+
+priv fn View.move_sphere_to(mut v: View, at: pdbv.chem.V3) {
+    let contents = v.contents
+    let reach = v.sphere_radius
+    if v.objects[OBJ_SPHERE.to_u64()].visible { v.make_sphere(at, reach, contents) }
 }
 
 pub fn View.at(v: View, atom: u64) -> pdbv.chem.V3 { v.model.atoms[atom].at }
@@ -589,6 +590,13 @@ pub fn View.act(mut v: View, action: Action) {
             v.center = v.at(a1)
             v.shift = zero
             v.move_sphere()
+        }
+        .CenterAtom(atom) => {
+            let a = v.model.atoms.get_view(atom) ?? return
+            v.message = "Centered on ${a.name} ${a.resname} ${a.resid}"
+            v.center = a.at
+            v.shift = zero
+            v.move_sphere_to(a.at)
         }
         .Rotate(axis) => v.axis = axis,
 

@@ -45,10 +45,11 @@ build/pdbv --fetch 3POZ
 | Mouse | |
 | --- | --- |
 | Left click | pick an atom |
-| Left drag | draw a figure, after pressing 1, 2 or 3 |
+| Left drag | rotate, or draw a figure after pressing 1, 2 or 3 |
+| Middle click | center on an atom, without selecting it |
 | Right click | menu |
 | Right drag | rotate |
-| Shift + right drag | pan |
+| Shift + left or right drag | pan |
 | Wheel | zoom |
 | Shift + wheel | thickness of the visible slab |
 | Ctrl + wheel | contour level of the electron density |

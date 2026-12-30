@@ -453,7 +453,7 @@ priv fn App.press(mut a: App, window: u64, button: u32, at: pdbv.win.Pointer) ne
     let motion: Motion = match button {
         3 => if at.shift { .Pan } else { .Turn },
         2 => if at.ctrl { .Depth } else { .None },
-        1 if over is .Some(_) => .Plot,
+        1 => if over is .Some(_) { .Plot } else if at.shift { .Pan } else { .Turn },
         _ => .None,
     }
     a.drag = .Some(Drag { button, motion, window, x: at.x, y: at.y, moved: false })
@@ -476,6 +476,7 @@ priv fn App.release(mut a: App, button: u32) needs { pdbv.win.C, pdbv.net.Curl, 
     a.dirty(true)
     if d.moved { return }
     if button == 1 { a.pick(d.window) }
+    if button == 2 { a.center_there(d.window) }
     if button == 3 { a.right_click(d.window)? }
 }
 
@@ -540,6 +541,18 @@ priv fn App.pick(mut a: App, window: u64) needs { pdbv.win.C } {
             .Some(atom) => a.view.pick(atom),
             .None => a.screen.bell(),
         }
+    }
+}
+
+/// Centres on the atom under the pointer.
+priv fn App.center_there(mut a: App, window: u64) needs { pdbv.win.C } {
+    if a.plot_of(window) is .Some(_) { return }
+    let i = a.screen.find(window) ?? return
+    let area = a.area(i)
+    let (px, py) = a.screen.inside(i, a.mouse_x, a.mouse_y)
+    match a.view.atom_at(px.to_f32() + 0.5, py.to_f32() + 0.5, area) {
+        .Some(atom) => a.view.act(.CenterAtom(atom)),
+        .None => a.screen.bell(),
     }
 }
 

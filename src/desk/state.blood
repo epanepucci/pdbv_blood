@@ -556,12 +556,11 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
     s.held = .Some(Held { x, y, moved: true, ..d })
     s.hover = .None
     match d.button {
-        .Right => {
+        .Left | .Right => {
             s.settle()
             if shift { s.view.drag_shift(dx, dy) } else { s.view.drag_turn(dx, dy) }
         }
         .Middle => if ctrl { s.view.drag_depth(dx) },
-        .Left => (),
     }
     s.view.message = ""
     s.stale = true
@@ -590,7 +589,7 @@ priv fn State.press(mut s: State, button: ui.Button, x: f32, y: f32) {
     s.held = .Some(Held { button, x, y, moved: false })
 }
 
-priv fn State.release(mut s: State) {
+priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.drawing {
         s.drawing = false
         s.sketch = .None
@@ -610,7 +609,11 @@ priv fn State.release(mut s: State) {
             let items = stage_menu(s, hit is .Some(_))
             s.menu = .Some(Menu { x: s.left + d.x, y: s.top + d.y, title, items })
         }
-        .Middle => (),
+        .Middle => if hit is .Some(atom) {
+            // The atom moves away from the pointer.
+            s.hover = .None
+            s.act(.CenterAtom(atom), mut cmds)
+        },
     }
 }
 
@@ -683,7 +686,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Down(button, x, y) => s.press(button, x, y)
         .Move(x, y, shift, ctrl) => s.move_to(x, y, shift, ctrl)
-        .Up => s.release()
+        .Up => s.release(mut cmds)
         .Leave => if s.held is .None {
             if s.hover is .Some(_) { s.stale = true }
             s.hover = .None
