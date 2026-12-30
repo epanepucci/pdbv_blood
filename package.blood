@@ -13,7 +13,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Stdio, .Random, .Process]
     ffi: Ffi {
-        symbols: ["X*", "gl*", "FT_*", "Fc*", "curl_*", "calloc", "free", "open_memstream", "fclose", "memcpy", "CGL*", "CF*", "CT*", "CG*"]
+        symbols: ["X*", "gl*", "FT_*", "Fc*", "curl_*", "calloc", "free", "open_memstream", "fclose", "memcpy", "chdir", "CGL*", "CF*", "CT*", "CG*"]
         linux: Link { libs: ["X11", "GL", "freetype", "fontconfig", "curl"] }
         macos: Link { libs: ["curl"], frameworks: ["OpenGL", "CoreFoundation", "CoreGraphics", "CoreText"] }
     }

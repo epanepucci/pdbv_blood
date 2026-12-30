@@ -3,6 +3,8 @@ namespace pdbv.app
 
 /// The program that gets the text out of a PDF file, from the poppler tools.
 const READER: str = "pdftotext"
+/// Where Homebrew puts it on macOS. Applications that start from the Finder don't look there.
+const BREWED: str = "/opt/homebrew/bin/pdftotext"
 /// The largest file to read as an article.
 const LARGEST_PAPER: u64 = 100_000_000
 
@@ -17,12 +19,12 @@ pub fn read_paper(path: str) -> Result<Vec<pdbv.paper.Paragraph>, str> needs { s
     let file = std.sys.Fs.resolve(path) catch { _ => return .Err("Can't open $path") }
     let name = file.lower()
     let text: Vec<pdbv.paper.Paragraph> = if name.ends_with(".pdf") {
-        let c = std.sys.command(READER)
+        let c = std.sys.command(if std.os.target() is .MacOs && exists(BREWED) { BREWED } else { READER })
         // The path starts with a slash, so it can't be taken for an option.
         for a in ["-q", "-enc", "UTF-8", file.clone(), "-"] { std.sys.arg(mut c, a) }
         c.stderr = .Null
         std.sys.timeout(mut c, 30_000_000_000)
-        let got = std.sys.Process.run_status(c) catch { _ => return .Err("Reading PDF files needs the program $READER. It is in the package poppler-utils.") }
+        let got = std.sys.Process.run_status(c) catch { _ => return .Err("Reading PDF files needs the program $READER. ${if std.os.target() is .MacOs { "Homebrew has it: brew install poppler." } else { "It is in the package poppler-utils." }}") }
         if got.timed_out || got.status != .Code(0) { return .Err("Can't read ${short_name(file)}. It may be damaged or need a password.") }
         pdbv.paper.read_text(got.stdout)
     } else {

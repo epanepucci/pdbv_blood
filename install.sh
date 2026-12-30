@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copies pdbv to ~/.local/bin and adds it and its icon to the applications of the desktop, for
 # this user only. Run it again after building to install the new version.
-#   ./install.sh [PROGRAM]    PROGRAM is build/pdbv if not given
+#   ./install.sh [PROGRAM]    if not given, the one beside this script or in build
 #   ./install.sh --remove
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,7 +23,10 @@ if [ "${1:-}" = --remove ]; then
     exit
 fi
 
-program=${1:-$here/build/pdbv}
+built=$here/build/pdbv
+# A downloaded release has the program and no source.
+if [ ! -d "$here/src" ]; then built=$here/pdbv; fi
+program=${1:-$built}
 if [ ! -f "$program" ] || [ ! -x "$program" ]; then
     echo "There is no program at $program. Build it first, or name another one." >&2
     exit 1
@@ -36,7 +39,7 @@ if { [ -e "$bin" ] || [ -L "$bin" ]; } && ! ours; then
     echo "There is another program at $bin. Move it away first." >&2
     exit 1
 fi
-if [ $# -eq 0 ] && [ -n "$(find "$here/src" -name '*.blood' -newer "$program" | head -n 1)" ]; then
+if [ $# -eq 0 ] && [ -d "$here/src" ] && [ -n "$(find "$here/src" -name '*.blood' -newer "$program" | head -n 1)" ]; then
     echo "Note: some source files are newer than $program. If they were changed, build and install again." >&2
 fi
 

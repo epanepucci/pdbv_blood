@@ -25,5 +25,13 @@ pub extern service Curl {
     fn free(at: u64) = "free"
     fn open_memory(at: u64, size: u64) -> u64 = "open_memstream"
     fn close_file(file: u64) -> i32 = "fclose"
+    fn change_folder(@ptr path: [u8]) -> i32 = "chdir"
     fn copy(@ptr mut to: [u8], from: u64, n: u64) = "memcpy"
+}
+
+/// Makes this the current folder of the program, if it can.
+pub fn go_to(folder: str) needs { Curl } {
+    let path = std.bytes.of_str(folder)
+    path.push(0)
+    let _ = Curl.change_folder(path)
 }

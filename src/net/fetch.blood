@@ -132,8 +132,10 @@ pub fn Net.get(mut n: Net, code: str, want: Want) -> bool needs { Curl, std.Unsa
         let url: Option<std.ffi.CStr> = try { .Some(std.ffi.CStr.from_str(address(code, want))?) } catch { _ => .None }
         if url is .Some(u) { Curl.set_text(easy, 10002, u) == 0 } else { false }
     }
-    // Only https, also after a redirection. Without this, nothing is downloaded.
-    ready = ready && Curl.set_text(easy, 10318, c"https") == 0 && Curl.set_text(easy, 10319, c"https") == 0
+    // Only https, also after a redirection. Without this, nothing is downloaded. libcurl before 7.85
+    // has numbers for this instead of names.
+    ready = ready && (Curl.set_text(easy, 10318, c"https") == 0 || Curl.set_number(easy, 181, 2) == 0)
+        && (Curl.set_text(easy, 10319, c"https") == 0 || Curl.set_number(easy, 182, 2) == 0)
     // CURLOPT_WRITEDATA: libcurl writes to a FILE unless told otherwise.
     ready = ready && Curl.set_handle(easy, 10001, file) == 0
     if !ready || Curl.multi_add(n.multi, easy) != 0 {

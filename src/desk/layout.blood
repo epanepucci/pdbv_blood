@@ -95,7 +95,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
             pad: ui.Insets.xy(12.0, 6.0), radius: 7.0, border_w: 1.0, border: .Some(t.border), bg: .Some(t.bg)
             color: .Some(t.muted), font: ui.Font { size_pt: 13.0 }, hover_bg: .Some(t.text.with_alpha(0.09))
         })
-        v.button_styled("find", "Search  Ctrl K", find, .Commands)
+        v.button_styled("find", key_names("Search  Ctrl K"), find, .Commands)
     }
 }
 
@@ -280,7 +280,7 @@ priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         if s.shelf.trouble != "" {
             v.col("trouble", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, s.shelf.trouble, dim, 100) }
         } else if s.shelf.marks.len() == 0 {
-            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, "Ctrl B keeps the view you see, with its measurements and a note. Papers makes bookmarks from articles about this structure.", dim, 100) }
+            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v => paragraph(mut v, key_names("Ctrl B keeps the view you see, with its measurements and a note. Papers makes bookmarks from articles about this structure."), dim, 100) }
         }
         let card = v.style(ui.Style { bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(t.text.with_alpha(0.07)) })
         let source = ""
@@ -631,7 +631,7 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             let top = if s.choice >= LINES { s.choice - LINES + 1 } else { 0 }
             for i in top..std.num.min(top + LINES, s.found.len()) {
                 let c: view Choice = s.found[i]
-                let right = if c.on { "on   ${c.keys}" } else { c.keys.clone() }
+                let right = if c.on { "on   ${key_names(c.keys)}" } else { key_names(c.keys) }
                 line_with(mut v, i, c.label, c.more, right, c.faint, i == s.choice, t, .Choose(i))
             }
         }
@@ -662,7 +662,7 @@ priv fn form(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         }
     }
     v.row("buttons", ui.Box { align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, top: 4.0 } }) { mut v =>
-        v.text("hint", if end < s.form.lines.len() || s.form.top > 0 { "Lines ${s.form.top + 1} to $end of ${s.form.lines.len()}" } else { "Ctrl Enter saves from the note." }, small(mut v, t.subtle))
+        v.text("hint", if end < s.form.lines.len() || s.form.top > 0 { "Lines ${s.form.top + 1} to $end of ${s.form.lines.len()}" } else { key_names("Ctrl Enter saves from the note.") }, small(mut v, t.subtle))
         v.space()
         tool(mut v, "cancel", "Cancel", false, true, t, .Dismiss)
         tool(mut v, "save", "Save", true, true, t, .SaveMark)

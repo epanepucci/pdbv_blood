@@ -126,6 +126,12 @@ priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.
 /// on its own, so pdbv neither waits for it nor takes it along when it quits.
 priv fn browse(address: str) -> bool needs { std.sys.Process } {
     if !address.starts_with("https://") { return false }
+    if std.os.target() is .MacOs {
+        let c = std.sys.command("/usr/bin/open")
+        std.sys.arg(mut c, address)
+        let done = std.sys.Process.run_status(c) catch { _ => return false }
+        return done.status == .Code(0)
+    }
     let look = std.sys.command("xdg-open")
     std.sys.arg(mut look, "--version")
     look.stdout = .Null
@@ -243,6 +249,9 @@ priv fn ms(ns: u64) -> str { pdbv.plots.fixed(ns.to_f32() / 1000000.0, 0, 2) }
 pub const NO_WINDOW: u8 = 2
 
 pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pdbv.net.Curl, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/"
+    // macOS starts applications in the root folder, where fetched files can't be kept.
+    if (std.sys.Fs.resolve(".") catch { _ => "/" }) == "/" { pdbv.net.go_to(home) }
     let view = if args.files.len() == 0 { pdbv.app.View.new(pdbv.chem.Model.new(), "") } else { match pdbv.app.read_views(args) {
         .Ok(view) => move view,
         .Err(why) => {
@@ -279,7 +288,7 @@ pub fn start(args: pdbv.app.Options) -> u8 needs { ui.WindowHost, pdbv.win.C, pd
     s.dark = !args.light
     s.shelf = pdbv.app.Shelf { folder: pdbv.app.bookmark_folder() }
     s.recents = pdbv.app.Recents { folder: pdbv.app.settings_folder() }
-    s.home = std.sys.Env.var_non_empty("HOME") ?? "/"
+    s.home = home
     let file = if args.files.len() > 0 { args.files[0].clone() } else { "" }
     if file == "" {
         // Without a file, the recent ones are the first thing to choose from.

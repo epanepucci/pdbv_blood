@@ -11,6 +11,9 @@ pub struct Shown { pub tip: Tip, pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 
 const REST_NS: u64 = 500_000_000
 const SOON_NS: u64 = 300_000_000
 
+/// What the keys are called on this system. What is Ctrl elsewhere is the command key on macOS.
+pub fn key_names(text: str) -> str { if std.os.target() is .MacOs { text.replace("Ctrl ", "Cmd ") } else { text.clone() } }
+
 /// The keys that do an action, or nothing. They are looked up where the keys themselves are.
 pub fn shortcut(action: pdbv.app.Action) -> str {
     for mode in [("", false, false), ("Ctrl ", true, false), ("Shift ", false, true)] {
@@ -239,7 +242,7 @@ priv fn tooltip(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
             v.text("text", p.tip.text, small(mut v, t.text))
             if p.tip.keys != "" {
                 let cap = v.style(ui.Style { bg: .Some(t.text.with_alpha(0.1)), radius: 4.0, pad: ui.Insets.xy(6.0, 1.0) })
-                v.row("keys", ui.Box { w: .Hug, h: .Hug, style: cap }) { mut v => v.text("text", p.tip.keys, small(mut v, t.text)) }
+                v.row("keys", ui.Box { w: .Hug, h: .Hug, style: cap }) { mut v => v.text("text", key_names(p.tip.keys), small(mut v, t.text)) }
             }
         }
     }
