@@ -16,6 +16,17 @@ pub fn keep_model(code: str, data: [u8]) -> Result<str, str> needs { std.sys.Fs 
     if ok { .Ok(path) } else { .Err("Can't write $path") }
 }
 
+/// Keeps a fetched entry in the cache and returns its path.
+pub fn cache_model(cache: str, code: str, data: [u8]) -> Result<str, str> needs { std.sys.Fs } {
+    let path = "$cache/${model_name(code)}"
+    let ok = try {
+        std.sys.Fs.make_dir_all(cache)?
+        std.sys.Fs.write_atomic(path, data)?
+        true
+    } catch { _ => false }
+    if ok { .Ok(path) } else { .Err("Can't write $path") }
+}
+
 /// Fetches an entry and waits for it, before there is a window. Returns the name of its file.
 pub fn fetch_now(code: str) -> Result<str, str> needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs, std.sys.Stdio } {
     let path = model_name(code)

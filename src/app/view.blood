@@ -285,6 +285,20 @@ pub fn View.start(mut v: View, calpha: bool, backbone: bool, zone: bool) {
     v.fit()
 }
 
+/// Goes back to how the view was when its file was opened, with the plain settings. Only the way that the
+/// mouse turns it stays, and the surfaces, which take long to calculate. For a file without copies.
+pub fn View.again(mut v: View) {
+    let new = View.new(std.mem.replace(mut v.model, pdbv.chem.Model.new()), v.file)
+    new.id = v.id
+    new.skins = std.mem.replace(mut v.skins, [])
+    for k in 0..2u64 { new.skins[k].coat = COATS[k] }
+    new.spin = v.spin
+    new.show_text = v.show_text
+    new.start(true, true, true)
+    for o in mut new.objects { o.stale = true }
+    v = move new
+}
+
 /// The trace that shows where the chain is.
 fn View.build_support(mut v: View) {
     let s = pdbv.chem.Shape.new()

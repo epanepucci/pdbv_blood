@@ -585,7 +585,8 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
                 v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", under, small(mut v, t.text)) }
             }
         }
-        if s.toast != "" && s.modal != .Summary && s.modal != .Papers {
+        // The inset of the tour says what happens.
+        if s.toast != "" && (s.tour is .None || s.toast == pdbv.app.CALCULATING) && s.modal != .Summary && s.modal != .Papers {
             let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { bottom: 18.0 } })
             v.col("toast", ui.Box { h: .Fill, align: .Center, justify: .End, style: place }) { mut v =>
                 let pill = v.style(ui.Style {
@@ -906,9 +907,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let side = if s.settings || s.marks { PANEL } else { 0.0 }
     let stage_w = std.f32.max(w - PANEL - side - docked, 100.0)
     let stage_h = std.f32.max(h - TOOLBAR - STRIP, 100.0)
-    escape(mut v)
+    if s.tour is .None { escape(mut v) }
     v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods { cmd: true }, .Do(.Quit))
-    if s.modal == .None {
+    if s.tour is .Some(_) { tour_keys(mut v) } else if s.modal == .None {
         v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands)
         v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Files)
         keys(mut v)
@@ -932,5 +933,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         tooltip(s, mut v, t, w, h)
         menu(s, mut v, t, w, h)
         modal(s, mut v, t, h)
+        tour(s, mut v, t, w, h)
     }
 }

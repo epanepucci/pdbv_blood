@@ -80,6 +80,10 @@ pub enum Msg {
     Choose(u64)
     MenuInto(u64)
     Dismiss
+    /// Starts the tour, goes to its next stop or the one before, or ends it.
+    Tour
+    TourStep(i64)
+    TourEnd
 }
 
 /// What a slider sets.
@@ -154,6 +158,8 @@ pub enum Task {
     Mark(Option<u64>, str, str, bool)
     /// Moves a bookmark in front of another one, or to the end.
     Order(u64, u64)
+    /// Gets the entry of the tour and starts it, or reads the bookmarks of the structure that stays after it.
+    Tour, Shelf
 }
 
 const GLIDE_NS: u64 = 260_000_000
@@ -240,6 +246,13 @@ pub struct State {
     pub left: f32 = 0.0
     pub top: f32 = 0.0
     pub todo: Vec<Task> = []
+    pub tour: Option<Tour> = .None
+    /// What was open before the tour.
+    before: Option<Before> = .None
+    /// Whether the tour starts when its entry has arrived.
+    pub tour_waits: bool = false
+    /// Whether the side panel has to go back to its top, after the tour.
+    pub rewind: bool = false
 }
 
 pub fn State.new(move view: pdbv.app.View) -> State {
@@ -270,7 +283,7 @@ pub fn State.tell(mut s: State) {
 }
 
 /// Turns a jump of the centre and the zoom since these into a glide.
-priv fn State.glide_from(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3, scale: f32) {
+fn State.glide_from(mut s: State, center: pdbv.chem.V3, shift: pdbv.chem.V3, scale: f32) {
     let to = s.view.center
     let to_shift = s.view.shift
     let to_scale = s.view.scale()
@@ -310,6 +323,7 @@ priv fn between(a: pdbv.chem.V3, b: pdbv.chem.V3, t: f32) -> pdbv.chem.V3 {
 
 /// Moves what is moving by itself. Returns whether anything still is.
 pub fn State.tick(mut s: State, now: u64) -> bool {
+    s.tick_tour(now)
     if s.toast != "" && now >= s.toast_until {
         s.toast = ""
         s.stale = true
@@ -451,12 +465,17 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
     }
 }
 
-/// Makes what depends on the atoms again, after another copy of the molecule came in place of them.
-fn State.use_copy(mut s: State) {
+/// Forgets what the pointer is on or holds, because the molecule is another one.
+fn State.forget_pointer(mut s: State) {
     s.hover = .None
     s.axis = .None
     s.held = .None
     s.grab = .None
+}
+
+/// Makes what depends on the atoms again, after another copy of the molecule came in place of them.
+fn State.use_copy(mut s: State) {
+    s.forget_pointer()
     s.menu = .None
     s.opened = []
     s.first = 0
@@ -495,7 +514,7 @@ pub fn State.goal(s: State) -> Option<u64> {
 }
 
 /// Ends all movement at its goal, so that what is seen can be kept.
-priv fn State.finish(mut s: State) {
+fn State.finish(mut s: State) {
     s.settle()
     if s.zoom_left != 0.0 {
         s.view.turn = pdbv.gfx.Mat.scaling(std.f32.exp(s.zoom_left)).mul(s.view.turn)
@@ -738,7 +757,7 @@ priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
     let .Some(d) = s.held else { return }
     s.held = .None
-    if d.moved { return }
+    if d.moved || s.tour is .Some(_) { return }
     let hit = s.atom_at(d.x, d.y)
     match d.button {
         .Left => if hit is .Some(atom) { s.pick(atom) } else if s.element_at(d.x, d.y) is .Some(i) {
@@ -769,6 +788,7 @@ priv fn State.plot_at(s: State, i: u64) -> (pdbv.app.Plot, pdbv.app.Picture, pdb
 }
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.tour is .Some(_) && !tour_takes(msg) { return cmds }
     // Whoever uses a control knows it.
     s.shown = .None
     s.tip_wanted = false
@@ -986,9 +1006,13 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let next = Menu { x: m.x, y: m.y, title: m.items[i].label.clone(), items: m.items[i].sub.clone() }
             s.menu = .Some(next)
         }
+        .Tour => s.todo.push(.Tour)
+        .TourStep(by) => s.step_tour(by)
+        .TourEnd => s.leave_tour()
         .Dismiss => {
             // The innermost thing that is open closes.
-            if s.carry is .Some(_) { s.carry = .None }
+            if s.tour is .Some(_) { s.leave_tour() }
+            else if s.carry is .Some(_) { s.carry = .None }
             else if s.menu is .Some(_) { s.menu = .None }
             else if s.modal == .PaperFiles { s.open_modal(.Papers, mut cmds) }
             else if s.modal == .Help && s.welcome {

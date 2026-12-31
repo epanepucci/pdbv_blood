@@ -64,6 +64,7 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             s.notify(why, true)
         }
         .Ok(view) => {
+            s.leave_tour()
             view.dress_like(s.view)
             s.view = move view
             s.shelf.open(s.view)
@@ -154,12 +155,24 @@ priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.
                 }
             }
         } else if g.error != "" {
-            if g.want == .Model { s.sent = "" }
+            if g.want == .Model {
+                s.sent = ""
+                s.tour_waits = false
+            }
             s.notify(g.error, true)
         } else if g.want != .Model {
             s.view.take_map(g, net)
             s.tell()
             s.stale = true
+        } else if s.tour_waits && g.code == TOUR_CODE {
+            s.tour_waits = false
+            match pdbv.app.cache_model(net.cache, g.code, g.data) {
+                .Ok(path) => match read_view(path) {
+                    .Ok(view) => s.begin_tour(move view),
+                    .Err(why) => s.notify(why, true),
+                },
+                .Err(why) => s.notify(why, true),
+            }
         } else {
             match pdbv.app.keep_model(g.code, g.data) {
                 .Ok(path) => {
@@ -207,6 +220,29 @@ priv fn browse(address: str) -> bool needs { std.sys.Process } {
     done.status == .Code(0)
 }
 
+/// Starts the tour, once its entry is there.
+priv fn State.start_tour(mut s: State, mut net: pdbv.net.Net) needs { pdbv.net.Curl, std.Unsafe, std.sys.Fs } {
+    if s.tour is .Some(_) { return }
+    // What arrives later would come into the middle of it.
+    if net.busy() {
+        s.notify("Wait until the download is complete, then take the tour", true)
+        return
+    }
+    let path = "${net.cache}/${pdbv.app.model_name(TOUR_CODE)}"
+    if pdbv.app.exists(path) {
+        match read_view(path) {
+            .Ok(view) => {
+                s.begin_tour(move view)
+                return
+            }
+            // A damaged file is fetched again.
+            .Err(_) => (),
+        }
+    }
+    s.tour_waits = net.get(TOUR_CODE, .Model)
+    if !s.tour_waits { s.notify("Can't use libcurl", true) }
+}
+
 /// Does the work that needs files or other programs.
 priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper: Paper) needs { pdbv.net.Curl, pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let tasks = std.mem.take(mut s.todo)
@@ -249,6 +285,8 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 s.tell()
             }
             .Web(address) => if browse(address) { s.notify("Opening $address", false) } else { s.notify("No browser found for $address", true) },
+            .Tour => s.start_tour(mut net),
+            .Shelf => s.shelf.open(s.view),
             .Fetch(code) => {
                 let path = pdbv.app.model_name(code)
                 if pdbv.app.exists(path) { s.open(path) }
@@ -486,6 +524,7 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
             s.place_tip(w.rect_of(s.pointed))
             w.invalidate()
         }
+        if s.look_at_tour(mut w) { w.invalidate() }
         if s.marks {
             if s.look_at_list(mut w) { w.invalidate() }
         } else { s.reveal = false }
@@ -529,6 +568,8 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
         }
         if args.spin > 0 && frames.len() >= args.spin { open = false }
     }
+    // The settings are those of the view before the tour.
+    s.leave_tour()
     if args.sphere_radius == .Some(s.view.sphere_radius) { s.view.sphere_radius = around }
     if args.near_radius == .Some(s.view.near_radius) { s.view.near_radius = near }
     if s.view.keep_settings(before) is .Some(why) { std.sys.Stdio.eprintln("WARNING: $why") }

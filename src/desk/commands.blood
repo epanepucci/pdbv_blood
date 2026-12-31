@@ -32,6 +32,7 @@ pub fn commands(s: State) -> Vec<Choice> {
     let out: Vec<Choice> = [
         Choice { label: "Open a file, or fetch from the Protein Data Bank…", keys: "Ctrl O  F", on: false, msg: .Files }
         Choice { label: "Recent files…", keys: "", on: false, msg: .Recent }
+        Choice { label: "Take the tour", keys: "", on: false, msg: .Tour }
         command("Bookmark this view…", "Ctrl B", .Bookmark)
         Choice { label: "Bookmarks", keys: "", on: s.marks, msg: .Marks }
         command("Bookmarks: next", ".", .StepMark(1))

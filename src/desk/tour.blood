@@ -1,0 +1,409 @@
+/// The tour: the program shows what it can do with an entry of the Protein Data Bank. Each stop explains
+/// one part of the window, and does what it explains with the actions that the buttons and keys have.
+/// What was open is set aside whole and comes back at the end. Nothing of the tour is written to a file,
+/// except the entry itself in the cache.
+namespace pdbv.desk
+
+pub const TOUR_CODE: str = "3POZ"
+
+/// A stop: its title, and what it says.
+const STOPS: [(str, str); 13] = [
+    ("The molecule", "This is the kinase domain of EGFR, a drug target in cancer, from entry 3POZ of the Protein Data Bank. Drag to rotate it and use the wheel to zoom. Drag with the middle button to move it. This works during the whole tour."),
+    ("What is shown", "These switches turn the parts of the picture on and off. The tour has just turned on the ribbons: helices in red and strands in yellow. Backbone, all atoms and side chains are here too."),
+    ("Colors of the ribbons", "Ribbons can have other colors. Rainbow goes from blue to red along the chain. In a moment the tour changes to B-factor, which shows how sure the position of each part is."),
+    ("The sequence", "Every residue is here in order. Click one to go to it. Ligands lists the small molecules, such as the drug TAK-285, which the file calls 03P. The tour has just gone there and zoomed in."),
+    ("The selected residue", "What is selected can be shown as lines, sticks, or balls and sticks. Add neighbours shows the residues that touch it. Here they are the pocket that holds the drug."),
+    ("Ramachandran plot", "The backbone angles of each residue, over the regions that are usual. Outliers are marked, because they can be mistakes in the model. Click a point to go to its residue. Rama in the toolbar opens this plot."),
+    ("B-factor plot", "The B-factors along the sequence, with the average for structures at this resolution. Peaks are loops that move or are hard to see. B-factors in the toolbar opens this plot."),
+    ("The surface", "Protein, under Surface, shows the outside of the molecule. The drug sits in a deep pocket. The transparency can be changed under Display, in the toolbar."),
+    ("Surface by B-factor", "The buttons below the switch color the surface. By B-factor, blue parts are well defined and red ones move or are uncertain. The scale is in the corner of the picture."),
+    ("Surface by charge", "Charge colors it by the electrostatic potential: red is negative and blue is positive. This is an approximation by Coulomb's law, to look at and not to quote."),
+    ("Bookmarks", "A bookmark keeps a view: the orientation, the zoom, what is shown, and a note. The tour makes two of them. Ctrl B makes your own. Those of the tour are gone when it ends."),
+    ("Going through bookmarks", "Click a bookmark to go to it. Its note opens over the molecule, and the keys , and . go to the one before and the next. Export saves them for someone else, who can open them with pdbv."),
+    ("Finding the rest", "Search, or Ctrl K, finds every command by a part of its name, and this tour as well. Help, or F10, explains the use, the keys and the mouse. This is the end of the tour."),
+]
+
+/// The notes of the bookmarks that the tour makes.
+const CHARGE_NOTE: str = "The surface of the kinase by charge. The pocket of the drug opens in the cleft between the two lobes."
+const POCKET_NOTE: str = "TAK-285 in its pocket, with the residues that touch it."
+
+/// How long after the first part of a stop its second part comes.
+const PART_NS: u64 = 2_500_000_000
+
+/// What was open before the tour.
+pub struct Before {
+    view: pdbv.app.View
+    shelf: pdbv.app.Shelf
+    papers: Papers
+    plots: Vec<pdbv.app.Plot>
+    settings: bool
+    marks: bool
+    mark: Option<u64>
+    inset: bool
+    first: u64
+    opened: Vec<u64>
+}
+
+@derive(Copy)
+pub struct Tour {
+    pub stop: u64 = 0
+    /// Where the part that is explained is in the window.
+    pub spot: Option<ui.Rect> = .None
+    /// When the second part of the stop is due, or 0.
+    due: u64 = 0
+}
+
+/// Starts the tour with a view of its entry.
+pub fn State.begin_tour(mut s: State, move view: pdbv.app.View) {
+    s.finish()
+    view.spin = s.view.spin
+    view.show_text = true
+    s.before = .Some(Before {
+        view: std.mem.replace(mut s.view, move view)
+        shelf: std.mem.replace(mut s.shelf, pdbv.app.Shelf { folder: "" })
+        papers: std.mem.replace(mut s.papers, Papers {})
+        plots: [d.plot for d in s.docks]
+        settings: s.settings, marks: s.marks, mark: s.mark, inset: s.inset, first: s.first, opened: s.opened.clone()
+    })
+    s.tour = .Some(Tour {})
+    s.clear_desk()
+    s.perform(0, 0)
+}
+
+/// Closes everything that belongs to the view that was there.
+priv fn State.clear_desk(mut s: State) {
+    for d in s.docks { s.closed.push(d.image) }
+    s.docks.clear()
+    s.modal = .None
+    s.menu = .None
+    s.settings = false
+    s.marks = false
+    s.mark = .None
+    s.inset = false
+    s.carry = .None
+    s.sketch = .None
+    s.toast = ""
+    s.first = 0
+    s.opened = []
+    s.forget_pointer()
+    s.lay_strip()
+    s.stale = true
+    s.plots_stale = true
+}
+
+/// Ends the tour, and brings back what was open. If nothing was, its structure stays, as if it had just
+/// been opened; its bookmarks have to be read then.
+pub fn State.leave_tour(mut s: State) {
+    s.tour = .None
+    match move std.mem.replace(mut s.before, .None) {
+        .None => (),
+        .Some(b) => {
+            s.finish()
+            s.clear_desk()
+            s.rewind = true
+            s.shelf = move b.shelf
+            s.settings = b.settings
+            s.marks = b.marks
+            if b.view.model.len() == 0 {
+                s.view.again()
+                s.view.dress_like(b.view)
+                s.todo.push(.Shelf)
+            } else {
+                s.view = move b.view
+                s.papers = move b.papers
+                s.mark = b.mark
+                s.inset = b.inset
+                s.opened = b.opened
+                for o in mut s.view.objects { o.stale = true }
+                for plot in b.plots { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) }
+            }
+            s.lay_strip()
+            s.first = b.first
+        }
+    }
+}
+
+/// Goes to the next stop or the one before. After the last one the tour ends.
+pub fn State.step_tour(mut s: State, by: i64) {
+    let at: u64 = if s.tour is .Some(t) { t.stop } else { return }
+    if by > 0 {
+        s.complete()
+        if at + 1 >= STOPS.len() { s.leave_tour() } else { s.perform(at + 1, 0) }
+        return
+    }
+    if at == 0 { return }
+    // From the start, so that a stop looks the same from both sides.
+    s.finish()
+    s.view.again()
+    s.shelf = pdbv.app.Shelf { folder: "" }
+    s.clear_desk()
+    for i in 0..at - 1 {
+        s.perform(i, 0)
+        s.complete()
+    }
+    s.finish()
+    s.perform(at - 1, 0)
+}
+
+/// Does the second part of the stop now, if it is still to come.
+priv fn State.complete(mut s: State) {
+    let at: u64 = if s.tour is .Some(t) && t.due > 0 { t.stop } else { return }
+    s.perform(at, 1)
+}
+
+/// Does the second part of the stop when it is time.
+pub fn State.tick_tour(mut s: State, now: u64) { if s.tour is .Some(t) && t.due > 0 && now >= t.due { s.complete() } }
+
+/// The largest ligand of the entry. The small ones come from the solution that the crystal grew in.
+priv fn State.guest(s: State) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: u64 = 0
+    for r in 1..s.view.model.residues() + 1 {
+        let (from, to) = s.view.model.span(r)
+        if s.view.model.sort(r) != .Ligand || to - from <= most { continue }
+        most = to - from
+        best = .Some(r)
+    }
+    best
+}
+
+/// Goes to the ligand and zooms in on it.
+priv fn State.go_to_guest(mut s: State) {
+    let .Some(r) = s.guest() else { return }
+    s.finish()
+    let center = s.view.center
+    let shift = s.view.shift
+    let scale = s.view.scale()
+    s.view.act(.Visit(r))
+    s.view.set_scale(std.f32.max(scale, CLOSE))
+    s.glide_from(center, shift, scale)
+    s.follow()
+}
+
+/// How much the ligand is enlarged.
+const CLOSE: f32 = 2.6
+
+/// Does one of the two parts of a stop.
+priv fn State.perform(mut s: State, stop: u64, part: u64) {
+    let more = false
+    let todo: Vec<pdbv.app.Action> = []
+    match stop {
+        1 => todo.push(.Toggle(pdbv.app.OBJ_RIBBON)),
+        2 => if part == 0 {
+            todo.push(.Ribbons(.Rainbow))
+            more = true
+        } else { todo.push(.Ribbons(.Bfactor)) },
+        3 => s.go_to_guest(),
+        4 => if part == 0 {
+            todo.push(.ShowResidue(.Balls))
+            more = true
+        } else { todo.push(.AddNeighbours) },
+        5 => todo.push(.TogglePlot(.Rama)),
+        6 => todo.push(.TogglePlot(.Bfact)),
+        7 => for a in [pdbv.app.Action.TogglePlot(.Rama), .TogglePlot(.Bfact), .Ribbons(.Fold), .ResetCenter, .Toggle(pdbv.app.OBJ_SURFACE)] { todo.push(a) },
+        8 => todo.push(.Paint(0, .Bfactor)),
+        9 => todo.push(.Paint(0, .Charge)),
+        10 => if part == 0 {
+            s.marks = true
+            s.keep_mark("Charge of the surface", CHARGE_NOTE)
+            more = true
+        } else {
+            s.view.act(.Toggle(pdbv.app.OBJ_SURFACE))
+            s.go_to_guest()
+        },
+        11 => {
+            todo.push(.GoTo(part + 1))
+            more = part == 0
+        }
+        12 => s.inset = false,
+        _ => (),
+    }
+    for a in todo {
+        let cmds = ui.Cmds.new<Msg>()
+        s.act(a, mut cmds)
+    }
+    if stop == 10 && part == 1 { s.keep_mark("TAK-285 in its pocket", POCKET_NOTE) }
+    if s.tour is .Some(t) { s.tour = .Some(Tour { stop, spot: if t.stop == stop { t.spot } else { .None }, due: if more { std.perf.now_ns() + PART_NS } else { 0 } }) }
+    s.stale = true
+    s.plots_stale = true
+}
+
+/// Adds a bookmark that is only in memory. It is of where a glide goes, not of where it is.
+priv fn State.keep_mark(mut s: State, name: str, note: str) {
+    let center = s.view.center
+    let shift = s.view.shift
+    let scale = s.view.scale()
+    s.finish()
+    let b = s.view.bookmark(name, note, false)
+    b.id = s.shelf.marks.len() + 1
+    s.shelf.marks.push(b)
+    s.glide_from(center, shift, scale)
+}
+
+/// What can be done during the tour: go on, end it, and look at the molecule from all sides.
+fn tour_takes(msg: Msg) -> bool {
+    match msg {
+        .TourStep(_) | .TourEnd | .Dismiss | .Down(_, _, _) | .Move(_, _, _, _) | .Up | .Leave | .Wheel(_, _, _) => true,
+        .Do(a) => a == .Quit || a == .FullScreen,
+        _ => false,
+    }
+}
+
+priv fn BODY() -> ui.Id { ui.key("window").child("main").child("body") }
+
+/// The first and the last control that a stop is about.
+priv fn about(stop: u64) -> (ui.Id, ui.Id) {
+    let panel = BODY().child("panel")
+    let bar = ui.key("window").child("main").child("toolbar")
+    match stop {
+        1 => (panel.child("show"), panel.child("o6")),
+        2 => (panel.child("ribbons"), panel.child("coloring")),
+        3 => (ui.key("window").child("main").child("strip"), ui.key("window").child("main").child("strip")),
+        4 => (panel.child("selected"), panel.child("card")),
+        5 => (BODY().child("dock").index(0), BODY().child("dock").index(0)),
+        6 => (BODY().child("dock").index(1), BODY().child("dock").index(1)),
+        7 | 8 | 9 => (panel.child("surface"), panel.child("paint0")),
+        10 => (BODY().child("marks"), BODY().child("marks")),
+        11 => (ui.key("window").child("inset").child("card"), ui.key("window").child("inset").child("card")),
+        12 => (bar.child("help"), bar.child("find")),
+        _ => (STAGE(), STAGE()),
+    }
+}
+
+/// Finds the part of the window that is explained, and scrolls the side panel to it. Returns whether
+/// something changed.
+pub fn State.look_at_tour(mut s: State, mut w: ui.Scene<Msg>) -> bool {
+    if s.rewind {
+        s.rewind = false
+        return w.eph.scroll_by(BODY().child("panel"), -100000.0, 1000000.0, std.perf.now_ns())
+    }
+    let stop: u64 = if s.tour is .Some(t) { t.stop } else { return false }
+    let (a, b) = about(stop)
+    let spot: Option<ui.Rect> = .None
+    let scrolled = false
+    if w.rect_of(a) is .Some(p) && w.rect_of(b) is .Some(q) {
+        let x = std.f32.min(p.x, q.x)
+        let y = std.f32.min(p.y, q.y)
+        let r = ui.Rect { x, y, w: std.f32.max(p.x + p.w, q.x + q.w) - x, h: std.f32.max(p.y + p.h, q.y + q.h) - y }
+        let panel = BODY().child("panel")
+        if x < PANEL && stop != 3 && w.rect_of(panel) is .Some(all) {
+            let by: f32 = 0.0
+            if r.y < all.y + 4.0 { by = r.y - all.y - 4.0 }
+            else if r.y + r.h > all.y + all.h - 8.0 { by = std.f32.min(r.y + r.h - all.y - all.h + 8.0, r.y - all.y - 4.0) }
+            if by.abs() > 0.5 { scrolled = w.eph.scroll_by(panel, by, 1000000.0, std.perf.now_ns()) }
+            // What doesn't fit in the panel can't be seen.
+            let top = std.f32.max(r.y, all.y)
+            r = ui.Rect { y: top, h: std.f32.max(std.f32.min(r.y + r.h, all.y + all.h) - top, 0.0), ..r }
+        }
+        spot = .Some(r)
+    }
+    if s.tour is .Some(t) {
+        let same = if t.spot is .Some(o) && spot is .Some(n) { o.x == n.x && o.y == n.y && o.w == n.w && o.h == n.h } else { t.spot is .None && spot is .None }
+        s.tour = .Some(Tour { spot, ..t })
+        return scrolled || !same
+    }
+    false
+}
+
+/// What is left of some rectangles without the part in `hole`.
+fn without(list: [ui.Rect], hole: ui.Rect) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    for r in list {
+        let left = std.f32.max(r.x, hole.x)
+        let right = std.f32.min(r.x + r.w, hole.x + hole.w)
+        let top = std.f32.max(r.y, hole.y)
+        let bottom = std.f32.min(r.y + r.h, hole.y + hole.h)
+        if left >= right || top >= bottom {
+            out.push(r)
+            continue
+        }
+        if top > r.y { out.push(ui.Rect { x: r.x, y: r.y, w: r.w, h: top - r.y }) }
+        if bottom < r.y + r.h { out.push(ui.Rect { x: r.x, y: bottom, w: r.w, h: r.y + r.h - bottom }) }
+        if left > r.x { out.push(ui.Rect { x: r.x, y: top, w: left - r.x, h: bottom - top }) }
+        if right < r.x + r.w { out.push(ui.Rect { x: right, y: top, w: r.x + r.w - right, h: bottom - top }) }
+    }
+    out
+}
+
+/// A little more than a part of the window, but not beyond its edges.
+priv fn around(r: ui.Rect, w: f32, h: f32) -> ui.Rect {
+    let x = std.f32.max(r.x - 3.0, 1.0)
+    let y = std.f32.max(r.y - 3.0, 1.0)
+    ui.Rect { x, y, w: std.f32.min(r.x + r.w + 3.0, w - 1.0) - x, h: std.f32.min(r.y + r.h + 3.0, h - 1.0) - y }
+}
+
+const TOUR_W: f32 = 372.0
+
+/// Where the inset goes: over the molecule `stage`, beside the part it explains.
+fn tour_place(stage: ui.Rect, spot: Option<ui.Rect>, tall: f32) -> (f32, f32) {
+    let left = stage.x + 14.0
+    let right = std.f32.max(stage.x + stage.w - TOUR_W - 14.0, left)
+    let top = stage.y + 14.0
+    let bottom = std.f32.max(stage.y + stage.h - tall - 14.0, top)
+    let .Some(r) = spot else { return (left, bottom) }
+    let high = std.f32.clamp(r.y, top, bottom)
+    if r.x + r.w <= stage.x + 1.0 { return (left, high) }
+    if r.x >= stage.x + stage.w - 1.0 { return (right, high) }
+    if r.y >= stage.y + stage.h - 1.0 { return (left, bottom) }
+    if r.y + r.h <= stage.y + 1.0 { return (right, top) }
+    // Over the molecule: below what is there, or in the corner when it is about the molecule itself.
+    if r.h < stage.h - 1.0 { (left, std.f32.min(r.y + r.h + 14.0, bottom)) } else { (left, bottom) }
+}
+
+fn tour_keys(mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .TourEnd)
+    v.key(.Enter, ui.Mods {}, .TourStep(1))
+    v.key(.Right, ui.Mods {}, .TourStep(1))
+    v.key(.Left, ui.Mods {}, .TourStep(-1))
+}
+
+/// The dimmed window around the part that is explained, and the inset.
+fn tour(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
+    let .Some(now) = s.tour else { return }
+    let stage = ui.Rect { x: s.left, y: s.top, w: s.w, h: s.h }
+    let spot: Option<ui.Rect> = if now.spot is .Some(r) { .Some(if now.stop == 0 { r } else { around(r, w, h) }) } else { .None }
+    // The molecule stays bright, because it shows what a stop does.
+    let dim = without([ui.Rect { x: 0.0, y: 0.0, w, h }], stage)
+    if spot is .Some(r) { dim = without(dim, r) }
+    let shade = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, if s.dark { 0.6 } else { 0.42 })) })
+    for i in 0..dim.len() { block(mut v, "dim$i", dim[i], shade) }
+    if spot is .Some(r) {
+        let edge = v.style(ui.Style { overlay: true, blocks_input: now.stop != 0, radius: if now.stop == 0 { 0.0 } else { 8.0 }, border_w: 2.0, border: .Some(t.accent) })
+        block(mut v, "spot", r, edge)
+    }
+    let text = wrap(key_names(STOPS[now.stop].1), 50)
+    let tall = text.len().to_f32() * NOTE_LINE + 96.0
+    let (left, top) = tour_place(stage, now.spot, tall)
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left, top } })
+    v.col("tour", ui.Box { h: .Fill, style: place }) { mut v =>
+        let card = v.style(ui.Style {
+            overlay: true, bg: .Some(t.surface), radius: 10.0, border_w: 1.0, border: .Some(t.accent), pad: ui.Insets { left: 16.0, top: 10.0, right: 12.0, bottom: 8.0 }
+            shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4
+        })
+        v.col("card", ui.Box { w: .Fixed(TOUR_W), h: .Hug, gap: 4.0, style: card }) { mut v =>
+            tour_keys(mut v)
+            v.row("title", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+                v.text("name", STOPS[now.stop].0, ink(mut v, t, 15.0, true))
+                v.space()
+                v.text("count", "${now.stop + 1} of ${STOPS.len()}", small(mut v, t.muted))
+            }
+            v.col("text", ui.Box {}) { mut v =>
+                let look = ink(mut v, t, 13.0, false)
+                for i in 0..text.len() { v.row_ix(i, ui.Box { h: .Fixed(NOTE_LINE) }) { mut v => v.text("line", text[i], look) } }
+            }
+            v.row("buttons", ui.Box { h: .Fixed(38.0), align: .Center, gap: 4.0 }) { mut v =>
+                let last = now.stop + 1 == STOPS.len()
+                if !last { tool(mut v, "end", "End tour", false, true, t, .TourEnd) }
+                v.space()
+                tool(mut v, "back", "‹ Back", false, now.stop > 0, t, .TourStep(-1))
+                tool(mut v, "next", if last { "Done" } else { "Next ›" }, true, true, t, .TourStep(1))
+            }
+        }
+    }
+}
+
+/// An overlay at a place of the window.
+priv fn block(mut v: ui.View<Msg>, key: str, r: ui.Rect, style: ui.StyleId) {
+    let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: std.f32.max(r.x, 0.0), top: std.f32.max(r.y, 0.0) } })
+    v.col(key, ui.Box { h: .Fill, style: place }) { mut v => v.row("box", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style }) { _ => () } }
+}

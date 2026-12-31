@@ -48,6 +48,8 @@ build/pdbv --fetch 3POZ
 
 `build/pdbv --help` lists the options. "Help" in the toolbar, F10 or ? explains the use, the keys and the mouse, each on a tab. It opens by itself the first time that pdbv runs, which is when there is no `~/.config/pdbv` yet. Ctrl K searches the commands. On macOS, the command key takes the place of Ctrl.
 
+"Take the tour", in the search, shows what the program can do in 13 steps. It opens the entry 3POZ and goes through styles, ligands, plots, surfaces and bookmarks. Next and Back, or the arrow keys, go from step to step, and Escape ends it. The molecule can be turned meanwhile. What was open comes back at the end, and the bookmarks of the tour are not saved. The entry is fetched the first time and kept in `~/.cache/pdbv`.
+
 | Mouse | |
 | --- | --- |
 | Left click | pick an atom |
@@ -275,7 +277,7 @@ On Linux, the molecule is drawn with OpenGL through X, so a Wayland desktop need
 
 ## Files it writes
 
-- In your home folder: `~/.local/share/pdbv/bookmarks` (bookmarks), `~/.config/pdbv` (display settings and recent files) and `~/.cache/pdbv` (maps).
+- In your home folder: `~/.local/share/pdbv/bookmarks` (bookmarks), `~/.config/pdbv` (display settings and recent files) and `~/.cache/pdbv` (maps, and the structure of the tour).
 - In the current directory: `pdbv_N.png` (image), `<name>_pdbvN.pdb` (range of residues; `.cif` when chain names are too long for a PDB file),
   `<code>.cif.gz` (fetched entries), `<name>_bookmarks.json` (exported bookmarks),
   `pdbv_chi12.dat` and `pdbv_bfactor.dat`.

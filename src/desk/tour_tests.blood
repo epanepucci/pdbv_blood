@@ -1,0 +1,132 @@
+namespace pdbv.desk
+
+/// Two residues and a ligand.
+priv fn small_entry(file: str) -> pdbv.app.View {
+    let text = "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 10.00           N\nATOM      2  CA  ALA A   1       1.500   0.000   0.000  1.00 11.00           C\nATOM      3  C   ALA A   1       2.000   1.400   0.000  1.00 12.00           C\nATOM      4  N   GLY A   2       3.300   1.600   0.000  1.00 13.00           N\nATOM      5  CA  GLY A   2       3.900   2.900   0.000  1.00 14.00           C\nATOM      6  C   GLY A   2       5.400   2.900   0.000  1.00 15.00           C\nHETATM    7  C1  LIG A   9       4.000   5.500   0.000  1.00 20.00           C\nHETATM    8  C2  LIG A   9       5.400   5.700   0.000  1.00 21.00           C\n"
+    let m = pdbv.chem.Model.new()
+    m.add(std.bytes.of_str(text)) catch { _ => () }
+    let v = pdbv.app.View.new(move m, file)
+    v.start(true, true, true)
+    v
+}
+
+priv fn tell_tour(mut s: State, msg: Msg) { let _ = on(mut s, msg.clone(), ui.Cmds.new<Msg>()) }
+
+/// What a stop looks like, without what depends on the time.
+priv fn scene(s: State) -> str {
+    let b = s.view.bookmark("", "", true)
+    let marks = [m.name.clone() for m in s.shelf.marks]
+    "${std.json.encode(b)} ${std.json.encode(marks)} ${s.docks.len()} ${s.marks} ${s.inset} ${s.mark ?? 0} ${s.view.undo.len()} ${s.first}"
+}
+
+test "each stop does what it says, and looks the same on the way back" {
+    let s = State.new(small_entry("mine.pdb"))
+    s.begin_tour(small_entry("3POZ.cif.gz"))
+    assert s.tour is .Some(t) && t.stop == 0 && s.view.file == "3POZ.cif.gz"
+    let seen: Vec<str> = []
+    for i in 0..13u64 {
+        assert s.tour is .Some(t) && t.stop == i
+        s.settle()
+        seen.push(scene(s))
+        let v: view pdbv.app.View = s.view
+        match i {
+            1 => { assert v.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible }
+            2 => { assert v.coloring == .Rainbow }
+            3 => { assert v.picked == 1 && v.model.atoms[v.picks[0]].resname.trim() == "LIG" && v.coloring == .Bfactor }
+            4 => { assert v.look_of(3) == .Some(.Balls) }
+            5 => { assert s.has_plot(.Rama) && v.residues.len() == 2 }
+            6 => { assert s.has_plot(.Bfact) }
+            7 => { assert s.docks.len() == 0 && v.objects[pdbv.app.OBJ_SURFACE.to_u64()].visible }
+            8 => { assert v.skins[0].coat.paint == .Bfactor }
+            9 => { assert v.skins[0].coat.paint == .Charge }
+            10 => { assert s.marks && s.shelf.marks.len() == 1 }
+            11 => { assert s.shelf.marks.len() == 2 && s.mark == .Some(1) && s.inset }
+            _ => { assert !s.inset }
+        }
+        if i < 12 { tell_tour(mut s, .TourStep(1)) }
+    }
+    for i in 0..12u64 {
+        tell_tour(mut s, .TourStep(-1))
+        s.settle()
+        assert s.tour is .Some(t) && t.stop == 11 - i
+        assert scene(s) == seen[11 - i]
+    }
+    tell_tour(mut s, .TourStep(-1))
+    assert s.tour is .Some(t) && t.stop == 0
+}
+
+test "the second part of a stop comes by itself" {
+    let s = State.new(small_entry("mine.pdb"))
+    s.begin_tour(small_entry("3POZ.cif.gz"))
+    tell_tour(mut s, .TourStep(1))
+    tell_tour(mut s, .TourStep(1))
+    let _ = s.tick(std.perf.now_ns())
+    assert s.view.coloring == .Rainbow
+    let _ = s.tick(std.perf.now_ns() + 3_000_000_000)
+    assert s.view.coloring == .Bfactor
+    assert s.tour is .Some(t) && t.stop == 2
+}
+
+test "what was open comes back after the tour" {
+    let s = State.new(small_entry("mine.pdb"))
+    s.view.act(.Toggle(pdbv.app.OBJ_ZONE))
+    s.view.pick(1)
+    s.view.pick(4)
+    s.view.act(.Distance)
+    s.view.set_paint(0, .Charge)
+    s.shelf.marks.push(s.view.bookmark("own", "", true))
+    s.settings = true
+    s.docks.push(Dock { plot: .Chi, image: ui.ImageId.none(), w: 0.0, h: 0.0 })
+    let before = scene(s)
+    let kept = s.view.settings_text()
+    s.begin_tour(small_entry("3POZ.cif.gz"))
+    // The user's settings don't change what the tour shows.
+    assert s.shelf.marks.len() == 0 && s.view.skins[0].coat.paint == .Plain && !s.settings
+    for _ in 0..11u64 { tell_tour(mut s, .TourStep(1)) }
+    tell_tour(mut s, .Dismiss)
+    assert s.tour is .None && s.view.file == "mine.pdb" && s.settings && s.has_plot(.Chi)
+    assert scene(s) == before && s.view.settings_text() == kept && s.todo.len() == 0
+}
+
+test "without a structure, the one of the tour stays" {
+    let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
+    s.view.set_paint(0, .Charge)
+    let kept = s.view.settings_text()
+    s.modal = .Files
+    s.begin_tour(small_entry("3POZ.cif.gz"))
+    assert s.modal == .None
+    for _ in 0..13u64 { tell_tour(mut s, .TourStep(1)) }
+    assert s.tour is .None && s.view.file == "3POZ.cif.gz" && s.view.settings_text() == kept
+    assert s.shelf.marks.len() == 0 && !s.view.objects[pdbv.app.OBJ_SURFACE.to_u64()].visible
+    assert s.todo.len() == 1 && s.todo[0] is .Shelf
+}
+
+test "only looking around is possible during the tour" {
+    let s = State.new(small_entry("mine.pdb"))
+    s.begin_tour(small_entry("3POZ.cif.gz"))
+    s.w = 800.0
+    s.h = 600.0
+    for msg in [Msg.Do(.Toggle(pdbv.app.OBJ_ZONE)), .Files, .NewMark, .Settings, .Commands, .Do(.Bookmark)] { tell_tour(mut s, msg) }
+    assert s.modal == .None && !s.settings && !s.view.objects[pdbv.app.OBJ_ZONE.to_u64()].visible && s.todo.len() == 0
+    let turn = s.view.turn
+    for msg in [Msg.Down(.Left, 400.0, 300.0), .Move(450.0, 300.0, false, false), .Up] { tell_tour(mut s, msg) }
+    assert s.view.turn.m != turn.m && s.view.picked == 0
+    tell_tour(mut s, .TourEnd)
+    assert s.tour is .None
+}
+
+test "the window is dimmed around a part, and the inset stays over the molecule" {
+    let all = ui.Rect { x: 0.0, y: 0.0, w: 100.0, h: 50.0 }
+    let list = without([all], ui.Rect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 })
+    let sum: f32 = 0.0
+    for r in list { sum += r.w * r.h }
+    assert list.len() == 4 && sum == 4600.0
+    assert without([all], ui.Rect { x: 200.0, y: 0.0, w: 5.0, h: 5.0 }).len() == 1 && without([all], all).len() == 0
+    for stage in [ui.Rect { x: 252.0, y: 52.0, w: 1108.0, h: 750.0 }, ui.Rect { x: 252.0, y: 52.0, w: 578.0, h: 370.0 }] {
+        let end = stage.x + stage.w
+        for spot in [ui.Rect { x: 0.0, y: 400.0, w: 240.0, h: 60.0 }, ui.Rect { x: end, y: 60.0, w: 200.0, h: 300.0 }, ui.Rect { x: 500.0, y: 5.0, w: 90.0, h: 30.0 }, ui.Rect { x: 0.0, y: stage.y + stage.h, w: 900.0, h: 58.0 }, ui.Rect { x: 266.0, y: 66.0, w: 330.0, h: 100.0 }, stage] {
+            let (x, y) = tour_place(stage, .Some(spot), 210.0)
+            assert x >= stage.x && x + TOUR_W <= end && y >= stage.y && y + 210.0 <= stage.y + stage.h
+        }
+    }
+}
