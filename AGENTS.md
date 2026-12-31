@@ -23,7 +23,7 @@ Before a commit: `check`, `test`, `lint` and `build` pass, the macOS code compil
 ## Looking at the result
 
 - Tests don't show whether something looks right. Take a picture, open it and look at it.
-- `build/pdbv FILE --headless --shot picture.png` makes a picture without opening a window. On Linux it still needs an X display, which can be a virtual one (`xvfb-run -a`). `--atoms`, `--plots` and `--spin N` are for trying things out as well.
+- `build/pdbv FILE --headless --spin 4 --shot picture.png` makes a picture without opening a window; `--spin N` turns the molecule for N images and then quits, which is when the picture is saved. On Linux it still needs an X display, which can be a virtual one (`xvfb-run -a`). `--atoms` and `--plots` show more.
 - To try the mouse, keys and dialogs, use a virtual display such as Xvfb with `WAYLAND_DISPLAY` unset. Don't open windows on the user's screen or pages in their browser.
 - Set `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` to temporary folders, so that the user's settings, bookmarks and maps stay as they are. `ci/try.sh` does this.
 - A new config folder counts as a first run and opens the help.

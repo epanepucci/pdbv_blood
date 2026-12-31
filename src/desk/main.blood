@@ -409,8 +409,9 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
     s.shelf = pdbv.app.Shelf { folder: pdbv.app.bookmark_folder() }
     s.recents = pdbv.app.Recents { folder: pdbv.app.settings_folder() }
     s.home = home
-    // Runs that only make a picture or measure the speed don't count.
-    let first = !args.headless && args.shot == "" && args.spin == 0 && pdbv.app.first_run(pdbv.app.settings_folder())
+    // Runs that only make a picture or measure the speed don't count, and leave the recent files alone.
+    let trial = args.headless || args.shot != "" || args.spin > 0
+    let first = !trial && pdbv.app.first_run(pdbv.app.settings_folder())
     let file = if args.files.len() > 0 { args.files[0].clone() } else { "" }
     if file == "" {
         // Without a file, the recent ones are the first thing to choose from.
@@ -423,7 +424,7 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
         s.folder = parent(std.sys.Fs.resolve(file) catch { _ => "/" })
         s.shelf.open(s.view)
         if s.shelf.trouble != "" { s.notify(s.shelf.trouble.clone(), true) }
-        for f in args.files { s.recents.add(f, s.view.model.title) }
+        if !trial { for f in args.files { s.recents.add(f, s.view.model.title) } }
         if centered { s.follow() }
         if s.view.copy > 0 && s.toast == "" { s.notify(s.view.copy_note(), false) }
         if args.center != "" && !centered { s.notify("There is no residue ${args.center}", true) }
