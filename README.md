@@ -202,9 +202,20 @@ Ctrl B keeps the view you see: the selected atoms, center, orientation, zoom and
 
 They are JSON files in `~/.local/share/pdbv/bookmarks`, one for each structure. The PDB code decides, so `3poz.pdb` and `3POZ.cif.gz` have the same bookmarks. Files without a code go by their path, and lose their bookmarks when they are moved. Atoms go by name; measurements of atoms that a file doesn't have are left out, which the program says.
 
+### Recording a motion
+
+A new bookmark shows its note over the molecule, and there "Record motion" records how the molecule is turned, moved and zoomed from that view on, and how the slab changes. This is optional, and can also be done later.
+
+- Hold L while moving the mouse to show a laser pointer. It works with and without a mouse button, so one can point while turning the molecule.
+- "Stop" or Escape ends the recording and saves it. Two minutes is the longest. What is shown can't be changed in the meantime, and clicks select nothing.
+- "Play" goes to the bookmark and shows the motion. Using the mouse, a key or a button stops it.
+- "Record again" replaces the motion, and "Delete" takes it away. "Undo" in the list of bookmarks brings the last one back. "Update" also takes the motion away, because it started from the old view.
+- The laser pointer is saved in relation to the molecule, so it points at the same atoms in a window of another size.
+- On Linux the program can only tell that L is released when it stops repeating. The laser pointer stays on for a quarter of a second longer, or for 0.9 seconds after a short press, and needs the repeat of keys to be on in the settings of the desktop. On macOS the laser pointer has not been tried.
+
 ### Sending them to someone else
 
-"Export" in the list saves all bookmarks of the structure, in their order, as `<name>_bookmarks.json` in the current folder. Only the name of the structure's file is written, not its folder.
+"Export" in the list saves all bookmarks of the structure, with their motions and in their order, as `<name>_bookmarks.json` in the current folder. Only the name of the structure's file is written, not its folder.
 
 Whoever gets the file opens it with "Open", or with `pdbv 3POZ_bookmarks.json`. Its bookmarks are added to their own, and the first one is shown. If the structure isn't open, pdbv looks for it in the current folder and among the recent files, and otherwise fetches it from the Protein Data Bank. A structure without a PDB code has to be sent too, with the same file name, and opened first or along with the bookmarks: `pdbv model.pdb model_bookmarks.json`.
 

@@ -62,6 +62,7 @@ Tests are beside the code, in `*_tests.blood`.
 - Every function lists its `needs`, up to `main`.
 - Nested arrays of integers need a type: `[1i32, 0, 0]`.
 - Colors are `0xBBGGRR`. Matrices are column-major, and `a.mul(b)` applies `b` first.
+- The `ui` package reports the release of a key (`KeyUp`) only on macOS. On Linux, a key that is held can only be told by its repeats, and on Wayland these only come in a poll that finds nothing waiting (see `State.tick_laser` and the second poll in `src/desk/main.blood`).
 
 ## Style
 

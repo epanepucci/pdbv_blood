@@ -1,0 +1,107 @@
+namespace pdbv.app
+
+priv fn recorded() -> (View, Reel) {
+    let v = sample(4)
+    let r = Reel {}
+    for i in 0..50u64 {
+        r.add_pose(v.pose(i.to_f32() * 0.04))
+        if i >= 10 && i < 30 { v.drag_turn(4.0, 1.0) }
+        if i == 35 { v.zoom(true) }
+    }
+    r.add_spot(Spot { at: 0.1, x: 0.0, y: 0.0, on: false })
+    for i in 0..10u64 { r.add_spot(Spot { at: 0.5 + i.to_f32() * 0.03, x: i.to_f32() * 0.1, y: -0.25, on: true }) }
+    r.add_spot(Spot { at: 0.9, x: 0.0, y: 0.0, on: false })
+    (move v, r)
+}
+
+test "a motion is the same after saving" {
+    let (v, r) = recorded()
+    assert r.moves() && r.spots.len() == 11
+    let b = v.bookmark("m", "", false)
+    b.motion = .Some(r.motion())
+    let c = std.json.decode<Bookmark>(std.json.encode_pretty(b))?
+    c.check_motion()
+    let m = c.motion ?? Motion {}
+    let q = m.reel() ?? Reel {}
+    assert q.poses.len() == r.poses.len() && (q.seconds - r.seconds).abs() < 0.001
+    for k in 0..20u64 {
+        let t = k.to_f32() * 0.1
+        let .Some(x) = q.pose(t) else { continue }
+        let .Some(y) = r.pose(t) else { continue }
+        assert x.center.dist(y.center) < 0.01 && (x.near - y.near).abs() < 0.01
+        for i in 0..16 { assert (x.turn.m[i] - y.turn.m[i]).abs() < 0.0005 * size(y.turn) + 0.00001 }
+    }
+}
+
+test "pauses take two moments, however long" {
+    let v = sample(4)
+    let r = Reel {}
+    for i in 0..1000u64 { r.add_pose(v.pose(i.to_f32() * 0.05)) }
+    assert r.poses.len() == 2 && r.seconds > 49.0 && !r.moves()
+    v.drag_turn(9.0, 0.0)
+    r.add_pose(v.pose(51.0))
+    // The pause lasts until just before the move.
+    assert r.pose(49.0) is .Some(p) && p.same(r.poses[0]) && r.poses.len() == 3
+    assert r.moves()
+}
+
+test "the laser pointer is on only between its moments" {
+    let (_, r) = recorded()
+    assert r.spot(0.4) is .None && r.spot(1.0) is .None
+    assert r.spot(0.515) is .Some(p) && (p.0 - 0.05).abs() < 0.001 && p.1 == -0.25
+    // It stays where it was until it goes off.
+    assert r.spot(0.85) is .Some(q) && (q.0 - 0.9).abs() < 0.001
+}
+
+test "a damaged motion is left out" {
+    let (v, r) = recorded()
+    let good = r.motion()
+    let bad: Vec<Motion> = [Motion {}]
+    for line in ["", "x", "0.1 0 0 0 1", "0 0 0 0 0 1 0 0 0 0 0 0 -5 5", "0 0 0 0 1 0 0 0 0 0 0 0 -5 5", "0 0 0 0 1 1 0 0 0 0 0 0 5 -5", "500 0 0 0 1 1 0 0 0 0 0 0 -5 5", "nan 0 0 0 1 1 0 0 0 0 0 0 -5 5"] {
+        let m = good.clone()
+        m.path = [line.clone()]
+        bad.push(m)
+    }
+    for line in ["off", "1 2", "1 nan 0", "-3 off"] {
+        let m = good.clone()
+        m.laser = [line.clone()]
+        bad.push(m)
+    }
+    // Time that goes back.
+    let m = good.clone()
+    m.path.push(m.path[0].clone())
+    bad.push(m)
+    for m in bad {
+        let b = v.bookmark("m", "", false)
+        b.motion = .Some(m.clone())
+        b.check_motion()
+        assert b.motion is .None
+    }
+    assert clock(65.4) == "1:05" && Motion { seconds: 4.2 }.length() == "0:05"
+}
+
+test "a motion that is replaced or deleted can be brought back" {
+    provide { std.sys.MemFs } {
+        let (v, r) = recorded()
+        v.model.entry = "3POZ"
+        let s = Shelf { folder: "/b" }
+        s.open(v)
+        s.add(mut v, "one", "note", false)
+        let id = s.marks[0].id
+        s.set_motion(mut v, id, .Some(r.motion()))
+        assert v.message == "Motion saved, 0:02" && s.removed is .None
+        let t = Shelf { folder: "/b" }
+        t.open(v)
+        assert t.marks[0].motion is .Some(m) && m.path.len() == r.poses.len()
+        s.set_motion(mut v, id, .None)
+        assert s.marks[0].motion is .None && s.removed is .Some(_)
+        s.bring_back(mut v)
+        assert s.marks.len() == 1 && s.marks[0].motion is .Some(_) && s.removed is .None
+        // A new view of the bookmark is not where the motion starts.
+        s.renew(mut v, id)
+        assert s.marks[0].motion is .None && s.marks[0].note == "note" && s.removed is .Some(_)
+        // What is changed afterwards is not to be undone along with it.
+        s.edit(mut v, id, "two", "", false)
+        assert s.removed is .None
+    }
+}

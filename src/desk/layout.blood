@@ -333,7 +333,9 @@ priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             }
         } else if s.shelf.removed is .Some(b) {
             v.row("removed", ui.Box { align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
-                v.text("text", "Deleted ${pdbv.app.shorten(b.name, 16, false)}", dim)
+                // When the bookmark is still there, only its motion went.
+                let what = if s.shelf.place(b.id) is .Some(_) { "Motion of " } else { "Deleted " }
+                v.text("text", "$what${pdbv.app.shorten(b.name, 16, false)}", dim)
                 v.space()
                 tool(mut v, "back", "Undo", false, true, t, .Do(.BringBackMark))
             }
@@ -391,7 +393,9 @@ priv fn cards(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
 priv fn summary_of(mut v: ui.View<Msg>, b: pdbv.app.Bookmark, t: ui.Theme) {
     v.text("name", pdbv.app.shorten(b.name, 26, false), ink(mut v, t, 13.0, true))
     if b.note != "" { v.col("note", ui.Box { gap: 1.0 }) { mut v => paragraph(mut v, b.note, small(mut v, t.muted), 6) } }
-    if b.from == "" && b.measures is .Some(_) { v.text("kept", "with measurements", small(mut v, t.subtle)) }
+    let kept = b.from == "" && b.measures is .Some(_)
+    if b.motion is .Some(m) { v.text("kept", "with ${if kept { "measurements and " } else { "" }}motion, ${m.length()}", small(mut v, t.subtle)) }
+    else if kept { v.text("kept", "with measurements", small(mut v, t.subtle)) }
 }
 
 /// The bookmark that is dragged, under the pointer. Its place in the list stays, but faint.
@@ -461,14 +465,16 @@ priv fn inset(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
                 tool(mut v, "close", "×", false, true, t, .CloseNote)
             }
             v.row("title", ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => v.text("name", pdbv.app.shorten(b.name, (wide / 8.0).to_u64(), false), ink(mut v, t, 14.0, true)) }
-            if lines.len() > 0 {
+            film_tools(s, mut v, b, t)
+            // A recording needs the room, and the note can't be read then anyway.
+            if lines.len() > 0 && !s.recording() {
                 // Each note starts at its top.
                 v.scroll("note$id", ui.Box { h: .Fixed(tall) }) { mut v =>
                     let look = ink(mut v, t, 13.0, false)
                     for i in 0..lines.len() { v.row_ix(i, ui.Box { h: .Fixed(NOTE_LINE) }) { mut v => v.text("line", lines[i], look) } }
                 }
             }
-            if lines.len().to_f32() * NOTE_LINE > tall { v.text("more", "Scroll for more", small(mut v, t.muted)) }
+            if lines.len().to_f32() * NOTE_LINE > tall && !s.recording() { v.text("more", "Scroll for more", small(mut v, t.muted)) }
         }
     }
 }
@@ -585,6 +591,7 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
                 v.row("box", ui.Box { w: .Hug, style: tip }) { mut v => v.text("text", under, small(mut v, t.text)) }
             }
         }
+        beam(s, mut v)
         // The inset of the tour says what happens.
         if s.toast != "" && (s.tour is .None || s.toast == pdbv.app.CALCULATING) && s.modal != .Summary && s.modal != .Papers {
             let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { bottom: 18.0 } })
@@ -599,7 +606,12 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
             }
         }
     }
+    // The key keeps its other use until it has been released.
+    let lit = s.recording() || s.laser
     v.on_input { move e => match e.kind {
+        .Text { text } if lit && text.lower() == "l" => .Send(.Laser(true)),
+        .KeyUp { key: .Char { ch } } if lit && (ch == 'l' || ch == 'L') => .Send(.Laser(false)),
+        .Blur if lit => .Send(.Laser(false)),
         .Down { button: .Left, clicks } if clicks > 1 => .Send(.Again(e.x, e.y)),
         .Down { button, .. } => .Send(.Down(button, e.x, e.y)),
         .Move => .Send(.Move(e.x, e.y, e.mods.shift, e.mods.cmd)),

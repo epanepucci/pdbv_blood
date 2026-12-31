@@ -31,6 +31,7 @@ pub fn key_help() -> Vec<HelpPart> {
         HelpPart { title: "Program", lines: [
             says("Ctrl O  F", "Open a file, or fetch an entry"), says("Ctrl K", "Search commands and residues"), does("Go to a residue", [.PromptResidue])
             does("Bookmark this view", [.Bookmark]), does("Previous or next bookmark", [.StepMark(-1), .StepMark(1)])
+            says("Hold L", "Laser pointer, while a motion is recorded")
             does("Help (also ?)", [.ToggleHelp]), does("Full screen", [.FullScreen])
             says("Escape", "Close a dialog or menu"), says("Ctrl Q", "Quit")
         ] }
@@ -88,7 +89,7 @@ pub fn mouse_help() -> Vec<HelpPart> {
 }
 
 /// The usage: a title and what there is to know, for each thing one would like to do.
-pub const USAGE_HELP: [(str, str); 12] = [
+pub const USAGE_HELP: [(str, str); 13] = [
     ("Open a structure", "Open, in the toolbar, takes the path of a PDB or mmCIF file, or a PDB code such as 3POZ, which it fetches from the Protein Data Bank. It also lists the files opened recently. Click the name at the top left to see what the file says about the structure."),
     ("Look around", "Drag to rotate, and zoom with the wheel or with two fingers on a trackpad. Drag with Shift held to move the molecule. Double click an atom to center on it, or click a residue in the sequence at the bottom to go there. Space brings back the whole molecule. Shift and the wheel make the visible slab thinner, to look inside."),
     ("Choose what is shown", "The panel on the left turns the trace, ribbons, atoms, surfaces and density on and off. Ribbons and surfaces can be colored in several ways. The density of an entry is fetched when it is first shown. The colors, sizes and transparency are under Display."),
@@ -99,6 +100,7 @@ pub const USAGE_HELP: [(str, str); 12] = [
     ("See the crystal", "Structures from X-ray diffraction have Unit cell and Symmetry elements under Crystal, in the panel on the left. Solid lines are rotation axes and dashed lines are screw axes, with their usual symbols. Click one to copy the molecule with it; click again for the next copy around it. Space brings all of the cell into view."),
     ("Check the model", "Rama, Chi and B-factors open plots on the right, with the outliers marked. Click a point to go to its residue."),
     ("Keep a view", "Bookmarks keep the orientation, zoom, what is shown, the measurements and a note. Papers, in the list of bookmarks, makes them from the article about the structure, or from a PDF."),
+    ("Record a motion", "After adding a bookmark, Record motion in its note keeps how you turn, move and zoom from there, for up to two minutes. Hold L while moving the mouse to show a laser pointer. Escape ends the recording. Play, in the same place, shows it. A motion goes along when bookmarks are exported."),
     ("Show it to someone else", "Drag bookmarks into the order you like, and use Export in their list. This saves a JSON file. Whoever opens it with Open gets the bookmarks and their notes, and pdbv fetches the structure if it is an entry of the Protein Data Bank. The keys , and . go from one to the next."),
     ("Find anything else", "Search, or Ctrl K, finds every command and residue by a part of its name. Take the tour, in this search or at the top of the help, shows the program step by step with an example."),
 ]

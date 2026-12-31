@@ -119,6 +119,10 @@ pub fn commands(s: State) -> Vec<Choice> {
     out.push(command("Full screen", "F11", .FullScreen))
     if v.model.len() > 0 { out.push(Choice { label: "About this structure", keys: "", on: false, msg: .Summary }) }
     if v.model.len() > 0 { out.push(Choice { label: "Bookmarks from papers and PDFs…", keys: "", on: false, msg: .Papers }) }
+    if s.mark is .Some(id) && s.shelf.find(id) is .Some(b) {
+        out.push(Choice { label: "Record motion for the bookmark ${pdbv.app.shorten(b.name, 26, false)}", keys: "", on: false, msg: .Record(id) })
+        if b.motion is .Some(_) { out.push(Choice { label: "Play the motion of ${pdbv.app.shorten(b.name, 26, false)}", keys: "", on: false, msg: .PlayMotion(id) }) }
+    }
     out.push(command("Help: usage, keyboard and mouse", "F10", .ToggleHelp))
     out.push(Choice { label: "About pdbv", keys: "", on: false, msg: .About })
     out.push(Choice { label: if s.dark { "Light theme" } else { "Dark theme" }, keys: "", on: false, msg: .Theme })

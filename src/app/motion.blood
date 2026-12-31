@@ -1,0 +1,205 @@
+/// The motion of a bookmark: how the molecule was turned and moved, and where the laser pointer was.
+namespace pdbv.app
+
+/// A recording as it is saved: a line of numbers for each moment. This is much shorter than a list for each.
+@derive(std.Json)
+pub struct Motion {
+    pub seconds: f32 = 0.0
+    /// The time, the rotation as a quaternion, the zoom, the center, the shift and the slab.
+    pub path: Vec<str> = []
+    /// The time and the place of the laser pointer, or `off`. The view is a square from -1 to 1, so that
+    /// the pointer is at the same atoms in a window of another size.
+    pub laser: Vec<str> = []
+}
+
+/// The view at a moment.
+@derive(Copy)
+pub struct Pose { pub at: f32, pub turn: pdbv.gfx.Mat, pub center: pdbv.chem.V3, pub shift: pdbv.chem.V3, pub near: f32, pub far: f32 }
+
+/// The laser pointer at a moment, which may be off.
+@derive(Copy)
+pub struct Spot { pub at: f32, pub x: f32, pub y: f32, pub on: bool }
+
+/// A motion that is being recorded, or that can be played.
+pub struct Reel { pub poses: Vec<Pose> = [], pub spots: Vec<Spot> = [], pub seconds: f32 = 0.0 }
+
+/// The longest recording, in seconds, and the time between two moments of it.
+pub const LONGEST: f32 = 120.0
+const POSE_EVERY: f32 = 0.04
+const SPOT_EVERY: f32 = 0.025
+/// More lines than the longest recording can have.
+const MOST_LINES: u64 = 12000
+
+priv fn near(a: pdbv.chem.V3, b: pdbv.chem.V3) -> bool { a.dist(b) < 0.0005 }
+
+fn Pose.same(a: Pose, b: Pose) -> bool {
+    if !near(a.center, b.center) || !near(a.shift, b.shift) || a.near != b.near || a.far != b.far { return false }
+    for i in 0..16 { if a.turn.m[i] != b.turn.m[i] { return false } }
+    true
+}
+
+pub fn View.pose(v: View, at: f32) -> Pose { Pose { at, turn: v.turn, center: v.center, shift: v.shift, near: v.near_plane, far: v.far_plane } }
+
+pub fn View.take_pose(mut v: View, p: Pose) {
+    v.turn = p.turn
+    v.center = p.center
+    v.shift = p.shift
+    v.near_plane = p.near
+    v.far_plane = p.far
+}
+
+/// Adds the view at a moment. While nothing moves, only the end of the pause is kept.
+pub fn Reel.add_pose(mut r: Reel, p: Pose) {
+    let n = r.poses.len()
+    if n > 0 && p.at < r.poses[n - 1].at + POSE_EVERY { return }
+    r.seconds = std.f32.max(r.seconds, p.at)
+    if n > 1 && r.poses[n - 1].same(p) && r.poses[n - 2].same(p) { r.poses[n - 1] = p } else { r.poses.push(p) }
+}
+
+/// Adds a place of the laser pointer. Going on or off always counts.
+pub fn Reel.add_spot(mut r: Reel, p: Spot) {
+    let n = r.spots.len()
+    if n == 0 && !p.on { return }
+    if n > 0 {
+        let last = r.spots[n - 1]
+        if last.on == p.on && (!p.on || p.at < last.at + SPOT_EVERY) { return }
+        if n > 1 && p.on && last.on && r.spots[n - 2].on && last.x == p.x && last.y == p.y && r.spots[n - 2].x == p.x && r.spots[n - 2].y == p.y {
+            r.spots[n - 1] = p
+            return
+        }
+    }
+    r.seconds = std.f32.max(r.seconds, p.at)
+    r.spots.push(p)
+}
+
+/// Puts the laser pointer out at a time that has passed.
+pub fn Reel.dim(mut r: Reel, at: f32) {
+    r.spots.retain { p => p.at <= at }
+    let n = r.spots.len()
+    if n > 0 && r.spots[n - 1].on { r.spots.push(Spot { at, x: 0.0, y: 0.0, on: false }) }
+}
+
+/// Whether there is anything to see in it.
+pub fn Reel.moves(r: Reel) -> bool {
+    for p in r.poses { if !p.same(r.poses[0]) { return true } }
+    r.spots.len() > 0
+}
+
+priv fn mix(a: pdbv.chem.V3, b: pdbv.chem.V3, t: f32) -> pdbv.chem.V3 { a.add(b.sub(a).times(t)) }
+
+/// The view at a time, between the two moments around it.
+pub fn Reel.pose(r: Reel, at: f32) -> Option<Pose> {
+    let n = r.poses.len()
+    if n == 0 { return .None }
+    if at <= r.poses[0].at { return .Some(r.poses[0]) }
+    if at >= r.poses[n - 1].at { return .Some(r.poses[n - 1]) }
+    // The first one after this time.
+    let lo: u64 = 1
+    let hi = n - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if r.poses[mid].at > at { hi = mid } else { lo = mid + 1 }
+    }
+    let a = r.poses[lo - 1]
+    let b = r.poses[lo]
+    let t = (at - a.at) / std.f32.max(b.at - a.at, 0.000001)
+    let zoom = size(a.turn) * std.f32.pow(size(b.turn) / size(a.turn), t)
+    .Some(Pose {
+        at, turn: pdbv.gfx.Mat.scaling(zoom).mul(pdbv.gfx.Mat.between(a.turn, b.turn, t))
+        center: mix(a.center, b.center, t), shift: mix(a.shift, b.shift, t)
+        near: a.near + (b.near - a.near) * t, far: a.far + (b.far - a.far) * t
+    })
+}
+
+priv fn size(m: pdbv.gfx.Mat) -> f32 { std.f32.sqrt(m.m[0] * m.m[0] + m.m[1] * m.m[1] + m.m[2] * m.m[2]) }
+
+/// Where the laser pointer is at a time, if it is on.
+pub fn Reel.spot(r: Reel, at: f32) -> Option<(f32, f32)> {
+    let n = r.spots.len()
+    if n == 0 || at < r.spots[0].at { return .None }
+    // The last one that isn't after this time.
+    let lo: u64 = 0
+    let hi = n - 1
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if r.spots[mid].at > at { hi = mid - 1 } else { lo = mid }
+    }
+    let a = r.spots[lo]
+    if !a.on { return .None }
+    if lo + 1 >= n || !r.spots[lo + 1].on { return .Some((a.x, a.y)) }
+    let b = r.spots[lo + 1]
+    let t = std.f32.min((at - a.at) / std.f32.max(b.at - a.at, 0.000001), 1.0)
+    .Some((a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+}
+
+priv fn line_of(list: [f32], decimals: u64) -> str {
+    let out = ""
+    for x in list { out.push("${if out == "" { "" } else { " " }}${pdbv.plots.fixed(x, 0, decimals)}") }
+    out
+}
+
+/// The numbers of a line, or nothing if one is none or far too large.
+priv fn numbers(text: str) -> Option<Vec<f32>> {
+    let out: Vec<f32> = []
+    for word in text.split(" ") {
+        let x = std.num.parse_f32(word) ?? return .None
+        if !(x.abs() < 1000000.0) { return .None }
+        out.push(x)
+    }
+    .Some(out)
+}
+
+pub fn Reel.motion(r: Reel) -> Motion {
+    let m = Motion { seconds: r.seconds }
+    for p in r.poses {
+        let q = p.turn.quaternion()
+        let turn = line_of([q[0], q[1], q[2], q[3], size(p.turn)], 6)
+        m.path.push("${line_of([p.at], 3)} $turn ${line_of([p.center.x, p.center.y, p.center.z, p.shift.x, p.shift.y, p.shift.z, p.near, p.far], 3)}")
+    }
+    for p in r.spots { m.laser.push(if p.on { "${line_of([p.at], 3)} ${line_of([p.x, p.y], 4)}" } else { "${line_of([p.at], 3)} off" }) }
+    m
+}
+
+/// The motion to play, or nothing if what the file says makes no sense.
+pub fn Motion.reel(m: Motion) -> Option<Reel> {
+    if m.path.len() == 0 || m.path.len() + m.laser.len() > MOST_LINES { return .None }
+    let r = Reel {}
+    let last: f32 = 0.0
+    for text in m.path {
+        let n = numbers(text)?
+        if n.len() != 14 || n[0] < last || n[0] > LONGEST + 1.0 { return .None }
+        last = n[0]
+        let turn = pdbv.gfx.Mat.from_quaternion([n[1], n[2], n[3], n[4]])?
+        if !(n[5] > 0.0001 && n[5] < 10000.0) || !(n[12] > -20000.0 && n[12] < n[13] && n[13] < 20000.0) { return .None }
+        r.poses.push(Pose {
+            at: n[0], turn: pdbv.gfx.Mat.scaling(n[5]).mul(turn), center: pdbv.chem.v3(n[6], n[7], n[8]), shift: pdbv.chem.v3(n[9], n[10], n[11])
+            near: n[12], far: n[13]
+        })
+    }
+    r.seconds = last
+    last = 0.0
+    for text in m.laser {
+        let off = text.ends_with(" off")
+        let n = numbers(if off { text[0..text.len() - 4].clone() } else { text.clone() })?
+        if n.len() != (if off { 1 } else { 3 }) || n[0] < last || n[0] > LONGEST + 1.0 { return .None }
+        last = n[0]
+        r.spots.push(if off { Spot { at: last, x: 0.0, y: 0.0, on: false } } else { Spot { at: last, x: n[1], y: n[2], on: true } })
+    }
+    r.seconds = std.f32.max(r.seconds, last)
+    .Some(r)
+}
+
+/// Leaves out a motion that can't be played.
+fn Bookmark.check_motion(mut b: Bookmark) {
+    let bad = if b.motion is .Some(m) { m.reel() is .None } else { false }
+    if bad { b.motion = .None }
+}
+
+/// Minutes and seconds, such as 1:05.
+pub fn clock(seconds: f32) -> str {
+    let s = std.f32.max(seconds, 0.0).to_u64()
+    "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
+}
+
+/// How long it takes, of which the last second counts when it has begun.
+pub fn Motion.length(m: Motion) -> str { clock(std.f32.clamp(m.seconds, 0.0, LONGEST).ceil()) }

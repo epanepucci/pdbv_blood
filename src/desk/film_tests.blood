@@ -1,0 +1,136 @@
+namespace pdbv.desk
+
+const PAIR: str = """
+    ATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00 10.00           C
+    ATOM      2  CA  GLY A   2       3.800   0.000   0.000  1.00 10.00           C
+    """
+
+priv fn marked() -> State {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(PAIR))
+    let v = pdbv.app.View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    let s = State.new(move v)
+    s.w = 1000.0
+    s.h = 800.0
+    let b = s.view.bookmark("m", "", false)
+    b.id = 1
+    s.shelf.marks.push(b)
+    s
+}
+
+priv fn tell_it(mut s: State, move msg: Msg) { let _ = on(mut s, move msg, ui.Cmds.new<Msg>()) }
+
+/// The time when the film runs for `seconds`.
+priv fn moment(s: State, seconds: f32) -> u64 {
+    let start: u64 = match s.film {
+        .Record(_, t) => t,
+        .Play(_, t) => t,
+        .None => 0,
+    }
+    start + (seconds * 1000000000.0).to_u64()
+}
+
+/// Records a drag, with the laser pointer in the middle of it.
+priv fn film_drag(mut s: State) {
+    tell_it(mut s, .Record(1))
+    let _ = s.tick(moment(s, 0.0))
+    tell_it(mut s, .Down(.Left, 500.0, 400.0))
+    for i in 1..21u64 {
+        // A key that is held repeats.
+        if i >= 5 && i < 15 { tell_it(mut s, .Laser(true)) }
+        if i == 15 { tell_it(mut s, .Laser(false)) }
+        tell_it(mut s, .Move(500.0 + i.to_f32() * 10.0, 400.0, false, false))
+        let _ = s.tick(moment(s, i.to_f32() * 0.1))
+    }
+    tell_it(mut s, .Up)
+}
+
+test "a recording plays as it was, also in another window" {
+    let s = marked()
+    let from = s.view.turn
+    film_drag(mut s)
+    let to = s.view.turn
+    tell_it(mut s, .Dismiss)
+    assert !s.recording() && s.inset && s.todo.len() == 1
+    let saved: Option<pdbv.app.Motion> = .None
+    if s.todo[0] is .Motion(id, m) && id == 1 { saved = m.clone() }
+    assert saved is .Some(_)
+    s.shelf.marks[0].motion = saved
+    s.w = 500.0
+    s.h = 400.0
+    tell_it(mut s, .PlayMotion(1))
+    let _ = s.tick(moment(s, 0.0))
+    for i in 0..16 { assert (s.view.turn.m[i] - from.m[i]).abs() < 0.001 }
+    assert s.beam.len() == 0
+    let _ = s.tick(moment(s, 1.0))
+    // The pointer was 100 points right of the middle, in a window twice as large.
+    let d = s.beam[s.beam.len() - 1]
+    assert (d.x - 300.0).abs() < 0.5 && (d.y - 200.0).abs() < 0.5 && s.beam.len() > 5
+    assert !s.tick(moment(s, 2.1))
+    assert s.film == .None && s.beam.len() == 0
+    for i in 0..16 { assert (s.view.turn.m[i] - to.m[i]).abs() < 0.001 }
+}
+
+test "only the view changes while a motion is recorded" {
+    let s = marked()
+    tell_it(mut s, .Record(1))
+    let _ = s.tick(moment(s, 0.0))
+    let ribbons = s.view.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible
+    tell_it(mut s, .Do(.Toggle(pdbv.app.OBJ_RIBBON)))
+    tell_it(mut s, .Marks)
+    assert s.view.objects[pdbv.app.OBJ_RIBBON.to_u64()].visible == ribbons && !s.marks && s.recording()
+    // A click selects nothing.
+    let c = s.view.matrix(0.0).apply(s.view.at(1))
+    tell_it(mut s, .Down(.Left, 500.0 + c.x * 400.0, 400.0 - c.y * 400.0))
+    tell_it(mut s, .Up)
+    assert s.view.picked == 0
+    // Nothing moved.
+    tell_it(mut s, .Cut)
+    assert !s.recording() && s.todo.len() == 0
+}
+
+test "a recording ends by itself after the longest time" {
+    let s = marked()
+    tell_it(mut s, .Record(1))
+    let _ = s.tick(moment(s, 0.0))
+    tell_it(mut s, .Wheel(48.0, false, false))
+    for i in 1..20u64 { let _ = s.tick(moment(s, i.to_f32() * 0.1)) }
+    assert s.recording()
+    let _ = s.tick(moment(s, 120.0))
+    assert !s.recording() && s.todo.len() == 1
+}
+
+test "using the mouse or a command stops playing" {
+    for msg in [Msg.Down(.Left, 10.0, 10.0), .Wheel(24.0, false, false), .Dismiss, .Do(.ToggleDepth)] {
+        let s = marked()
+        film_drag(mut s)
+        s.shelf.marks[0].motion = if s.cut() is .Some(c) { .Some(c.1) } else { .None }
+        tell_it(mut s, .PlayMotion(1))
+        let _ = s.tick(moment(s, 0.5))
+        // The pointer only moves over it.
+        tell_it(mut s, .Move(20.0, 20.0, false, false))
+        assert s.film is .Play(_, _)
+        tell_it(mut s, msg.clone())
+        assert s.film == .None && s.inset
+    }
+}
+
+test "the laser pointer goes off when its key stops repeating" {
+    if std.os.target() is .MacOs { return }
+    let s = marked()
+    tell_it(mut s, .Record(1))
+    let _ = s.tick(moment(s, 0.0))
+    tell_it(mut s, .Laser(true))
+    // The first repeat takes a while.
+    for i in 1..6u64 { let _ = s.tick(moment(s, i.to_f32() * 0.1)) }
+    assert s.laser
+    for i in 6..11u64 {
+        tell_it(mut s, .Laser(true))
+        let _ = s.tick(moment(s, i.to_f32() * 0.1))
+    }
+    assert s.laser && s.reel.spot(0.95) is .Some(_)
+    for i in 11..14u64 { let _ = s.tick(moment(s, i.to_f32() * 0.1)) }
+    // It was on until the last repeat.
+    assert !s.laser && s.reel.spot(0.95) is .Some(_) && s.reel.spot(1.05) is .None
+}

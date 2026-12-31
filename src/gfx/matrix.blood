@@ -55,7 +55,7 @@ pub fn Mat.turns(a: Mat) -> bool {
 }
 
 /// The rotation of a matrix that turns and scales, as a unit quaternion: x, y, z, w.
-priv fn Mat.quaternion(a: Mat) -> [f32; 4] {
+pub fn Mat.quaternion(a: Mat) -> [f32; 4] {
     let k = 1.0 / std.f32.sqrt(a.m[0] * a.m[0] + a.m[1] * a.m[1] + a.m[2] * a.m[2])
     let b = Mat.scaling(k).mul(a)
     let q: [f32; 4] = [
@@ -100,6 +100,13 @@ priv fn turning(q: [f32; 4]) -> Mat {
         2.0 * (x * z + y * s), 2.0 * (y * z - x * s), 1.0 - 2.0 * (x * x + y * y), 0.0,
         0.0, 0.0, 0.0, 1.0,
     ] }
+}
+
+/// The same for one that was read from somewhere, or nothing if its length isn't about 1.
+pub fn Mat.from_quaternion(q: [f32; 4]) -> Option<Mat> {
+    let n = std.f32.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if !(n > 0.9 && n < 1.1) { return .None }
+    .Some(turning([q[0] / n, q[1] / n, q[2] / n, q[3] / n]))
 }
 
 /// The rotation from `a` towards `b`, both of length 1, by twice the angle between them.

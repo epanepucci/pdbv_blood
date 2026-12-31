@@ -1,0 +1,235 @@
+/// Recording the motion of a bookmark, and playing it.
+namespace pdbv.desk
+
+/// What goes on: nothing, or the motion of a bookmark that is recorded or played since a time.
+@derive(Copy, Eq)
+pub enum Film { None, Record(u64, u64), Play(u64, u64) }
+
+/// A dot of the laser pointer, in points from the top left of the molecule's part of the window. Its
+/// age goes from 0 to 1, where it is gone.
+@derive(Copy, Eq)
+pub struct Dot { pub x: f32, pub y: f32, pub age: f32 }
+
+/// How long the trail of the laser pointer lasts, in seconds, and its most dots.
+const TRAIL: f32 = 0.35
+const DOTS: u64 = 40
+
+/// How long after a repeat of a key it counts as released, and how long after the first press, because
+/// the first repeat takes longer.
+const REPEAT_NS: u64 = 250_000_000
+const FIRST_NS: u64 = 900_000_000
+
+pub fn State.recording(s: State) -> bool { s.film is .Record(_, _) }
+
+/// The seconds since a time, which are negative before it.
+priv fn since(start: u64, now: u64) -> f32 {
+    if now >= start { (now - start).to_f32() / 1000000000.0 } else { -(start - now).to_f32() / 1000000000.0 }
+}
+
+/// What can be done while a motion is recorded: what the recording can show again.
+priv fn film_takes(msg: Msg) -> bool {
+    match msg {
+        .Cut | .Laser(_) | .Dismiss | .Down(_, _, _) | .Again(_, _) | .Move(_, _, _, _) | .Up | .Leave | .Wheel(_, _, _) | .Slider(.Slab, _) => true,
+        .Do(a) => a == .Quit || a == .FullScreen || a == .ResetCenter,
+        _ => false,
+    }
+}
+
+/// Whether playing goes on after this.
+priv fn film_ignores(msg: Msg) -> bool {
+    match msg {
+        .Move(_, _, _, _) | .Up | .Leave | .Laser(_) | .Theme => true,
+        .Do(a) => a == .FullScreen,
+        _ => false,
+    }
+}
+
+/// Looks at a message before anything else does. Returns whether that was all.
+fn State.film_first(mut s: State, msg: Msg) -> bool {
+    match s.film {
+        .None => false,
+        .Record(_, _) => {
+            if film_takes(msg) { return false }
+            s.notify("Only the view and the laser pointer are recorded. Escape stops recording.", false)
+            true
+        }
+        .Play(_, _) => {
+            if film_ignores(msg) { return false }
+            s.stop_film()
+            msg is .Dismiss || msg is .Cut
+        }
+    }
+}
+
+/// Goes to a bookmark and starts from there, when the glide is over.
+priv fn State.roll(mut s: State, b: pdbv.app.Bookmark) -> u64 {
+    s.finish()
+    s.visit(b)
+    s.view.message = ""
+    s.toast = ""
+    s.mark = .Some(b.id)
+    s.inset = true
+    s.modal = .None
+    s.menu = .None
+    s.sketch = .None
+    s.view.editing = false
+    s.forget_pointer()
+    s.beam = []
+    std.perf.now_ns() + GLIDE_NS
+}
+
+pub fn State.record(mut s: State, id: u64) {
+    let .Some(b) = s.shelf.find(id) else { return }
+    let start = s.roll(b)
+    s.reel = pdbv.app.Reel {}
+    s.film = .Record(id, start)
+}
+
+pub fn State.play(mut s: State, id: u64) {
+    let .Some(b) = s.shelf.find(id) else { return }
+    let .Some(m) = b.motion else { return }
+    let .Some(reel) = m.reel() else {
+        s.notify("The motion of this bookmark is damaged", true)
+        return
+    }
+    let start = s.roll(b)
+    s.reel = reel
+    s.film = .Play(id, start)
+}
+
+/// Ends playing where it is, or drops a recording.
+pub fn State.stop_film(mut s: State) {
+    s.film = .None
+    s.beam = []
+    s.stale = true
+}
+
+/// Ends a recording. Returns the bookmark that it is for and the motion, if anything moved.
+pub fn State.cut(mut s: State) -> Option<(u64, pdbv.app.Motion)> {
+    let .Record(id, _) = s.film else { return .None }
+    s.stop_film()
+    if s.reel.moves() { .Some((id, s.reel.motion())) } else { .None }
+}
+
+/// Ends a recording and saves it.
+fn State.end_recording(mut s: State) {
+    if !s.recording() { return }
+    if s.cut() is .Some(c) { s.todo.push(.Motion(c.0, .Some(c.1))) } else { s.notify("Nothing moved, so there is nothing to keep", false) }
+}
+
+/// Hears that the key of the laser pointer is down, for the first time or again, or that it was released.
+fn State.light(mut s: State, on: bool) {
+    s.repeats = on && s.laser
+    s.laser = on
+    s.heard = 0
+}
+
+/// On Linux the toolkit doesn't tell when a key is released. A key that is held repeats, so the laser
+/// pointer goes off when that ends. What was recorded in the meantime goes.
+fn State.tick_laser(mut s: State, now: u64) {
+    if !s.laser { return }
+    if s.heard == 0 { s.heard = now }
+    if std.os.target() is .MacOs { return }
+    if now < s.heard + (if s.repeats { REPEAT_NS } else { FIRST_NS }) { return }
+    s.laser = false
+    if s.repeats && s.film is .Record(_, start) { s.reel.dim(since(start, s.heard)) }
+}
+
+/// The place of the pointer in the square that the view is, as the laser pointer keeps it.
+priv fn State.aim(s: State) -> (f32, f32) {
+    let half = std.f32.max(std.f32.min(s.w, s.h), 1.0) / 2.0
+    ((s.x - s.w / 2.0) / half, (s.h / 2.0 - s.y) / half)
+}
+
+/// The laser pointer and its trail at a time of the reel. The newest dot is the last one.
+priv fn State.trail(s: State, at: f32) -> Vec<Dot> {
+    let half = std.f32.min(s.w, s.h) / 2.0
+    let out: Vec<Dot> = []
+    for k in 0..DOTS + 1 {
+        let age = 1.0 - k.to_f32() / DOTS.to_f32()
+        let .Some(p) = s.reel.spot(at - age * TRAIL) else { continue }
+        let x = s.w / 2.0 + p.0 * half
+        let y = s.h / 2.0 - p.1 * half
+        if x < 0.0 || y < 0.0 || x > s.w || y > s.h { continue }
+        // Dots in the same place would add up.
+        if out.len() > 0 && (out[out.len() - 1].x - x).abs() < 1.0 && (out[out.len() - 1].y - y).abs() < 1.0 {
+            if k < DOTS { continue }
+            out.truncate(out.len() - 1)
+        }
+        out.push(Dot { x, y, age })
+    }
+    out
+}
+
+/// Records or plays the moment that it is now. Returns whether the molecule moves by itself.
+fn State.tick_film(mut s: State, now: u64) -> bool {
+    match s.film {
+        .None => false,
+        .Record(_, start) => {
+            let t = since(start, now)
+            if t < 0.0 { return true }
+            s.settle()
+            let before = s.reel.seconds
+            s.reel.add_pose(s.view.pose(t))
+            let (x, y) = s.aim()
+            s.reel.add_spot(pdbv.app.Spot { at: t, x, y, on: s.laser })
+            let beam = s.trail(t)
+            // The clock goes on, or the pointer moved.
+            if beam != s.beam || t.to_u64() != before.to_u64() { s.repaint = true }
+            s.beam = beam
+            if t >= pdbv.app.LONGEST { s.end_recording() }
+            false
+        }
+        .Play(_, start) => {
+            let t = since(start, now)
+            if t < 0.0 { return true }
+            s.settle()
+            if s.reel.pose(std.f32.min(t, s.reel.seconds)) is .Some(p) { s.view.take_pose(p) }
+            s.stale = true
+            if t >= s.reel.seconds {
+                s.stop_film()
+                return false
+            }
+            s.beam = s.trail(t)
+            true
+        }
+    }
+}
+
+/// The time that a recording has taken so far.
+pub fn State.film_time(s: State) -> str { pdbv.app.clock(s.reel.seconds) }
+
+/// The laser pointer over the molecule.
+fn beam(s: State, mut v: ui.View<Msg>) {
+    for i in 0..s.beam.len() {
+        let d = s.beam[i]
+        let last = i + 1 == s.beam.len() && d.age < 0.05
+        let rings: Vec<(f32, u32, f32)> = if last { [(22.0, 0xff2020, 0.18), (14.0, 0xff2020, 0.4), (8.0, 0xff3030, 1.0), (3.0, 0xffd0d0, 1.0)] }
+            else { [(3.0 + 5.0 * (1.0 - d.age), 0xff2020, 0.55 * (1.0 - d.age))] }
+        for k in 0..rings.len() {
+            let r = rings[k]
+            let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: std.f32.max(d.x - r.0 / 2.0, 0.0), top: std.f32.max(d.y - r.0 / 2.0, 0.0) } })
+            v.row("laser${i}_$k", ui.Box { h: .Fill, style: place }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed(r.0), h: .Fixed(r.0), style: v.style(ui.Style { overlay: true, blocks_input: false, radius: r.0 / 2.0, bg: .Some(ui.Color.from_rgb(r.1, r.2)) }) })
+            }
+        }
+    }
+}
+
+/// The buttons for the motion of a bookmark, in the inset with its note.
+fn film_tools(s: State, mut v: ui.View<Msg>, b: pdbv.app.Bookmark, t: ui.Theme) {
+    v.row("motion", ui.Box { h: .Fixed(30.0), align: .Center, gap: 2.0 }) { mut v =>
+        if s.recording() {
+            v.rect("light", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.from_rgb(0xe5484d, 1.0)) }) })
+            v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+            v.text("time", "Recording ${s.film_time()}", ink(mut v, t, 13.0, false))
+            v.space()
+            tool(mut v, "stop", "Stop", true, true, t, .Cut)
+        } else if b.motion is .Some(m) {
+            if s.film is .Play(_, _) { tool(mut v, "stop", "Stop", true, true, t, .Cut) } else { tool(mut v, "play", "Play ${m.length()}", true, true, t, .PlayMotion(b.id)) }
+            v.space()
+            tool(mut v, "again", "Record again", false, true, t, .Record(b.id))
+            tool(mut v, "drop", "Delete", false, true, t, .DropMotion(b.id))
+        } else { tool(mut v, "record", "Record motion", false, true, t, .Record(b.id)) }
+    }
+}

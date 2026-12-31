@@ -56,6 +56,11 @@ priv fn save_image(mut s: State, mut stage: Stage, paper: Paper) needs { pdbv.wi
     s.tell()
 }
 
+/// Saves a recording that something else brings to its end.
+priv fn State.save_recording(mut s: State) needs { std.sys.Fs } {
+    if s.cut() is .Some(c) { s.shelf.set_motion(mut s.view, c.0, .Some(c.1)) }
+}
+
 priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
     match read_view(path) {
         .Err(why) => {
@@ -64,6 +69,8 @@ priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
             s.notify(why, true)
         }
         .Ok(view) => {
+            s.save_recording()
+            s.stop_film()
             s.leave_tour()
             view.dress_like(s.view)
             s.view = move view
@@ -168,7 +175,10 @@ priv fn State.receive(mut s: State, mut net: pdbv.net.Net) -> bool needs { pdbv.
             s.tour_waits = false
             match pdbv.app.cache_model(net.cache, g.code, g.data) {
                 .Ok(path) => match read_view(path) {
-                    .Ok(view) => s.begin_tour(move view),
+                    .Ok(view) => {
+                        s.save_recording()
+                        s.begin_tour(move view)
+                    }
                     .Err(why) => s.notify(why, true),
                 },
                 .Err(why) => s.notify(why, true),
@@ -253,7 +263,20 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 s.list(folder)
             }
             .Mark(id, name, note, keep) => {
-                if id is .Some(k) { s.shelf.edit(mut s.view, k, name, note, keep) } else { s.shelf.add(mut s.view, name, note, keep) }
+                if id is .Some(k) { s.shelf.edit(mut s.view, k, name, note, keep) } else {
+                    let before = s.shelf.marks.len()
+                    s.shelf.add(mut s.view, name, note, keep)
+                    // Its inset offers to record a motion.
+                    if s.shelf.marks.len() > before {
+                        s.mark = .Some(s.shelf.marks[s.shelf.marks.len() - 1].id)
+                        s.inset = true
+                        s.reveal = true
+                    }
+                }
+                s.tell()
+            }
+            .Motion(id, motion) => {
+                s.shelf.set_motion(mut s.view, id, motion)
                 s.tell()
             }
             .Open(path) => if pdbv.app.is_book(path) { s.open_sent(path, mut net) } else { s.open(path) },
@@ -505,6 +528,15 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
             sh.poll_inputs_with(if args.spin > 0 || moving { 0 } else { 12 }, mut into, mut w, mut s, text, draw, on)
         }
         if !open { break }
+        // On Wayland, a key that is held only repeats in a poll that finds nothing waiting. While the
+        // mouse moves that is never the first one.
+        if s.laser {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0u64, 32u64)
+                sh.poll_inputs_with(0, mut into, mut w, mut s, text, draw, on)
+            }
+            if !open { break }
+        }
         let scale = if args.headless { 2.0 } else if sh.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 }
         let paper = Paper { scale, background: background(s.dark), light: !s.dark }
         if s.todo.len() > 0 {
@@ -522,6 +554,12 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
         moving = s.tick(std.perf.now_ns())
         if s.point_at(w.hovered(), std.perf.now_ns()) {
             s.place_tip(w.rect_of(s.pointed))
+            w.invalidate()
+        }
+        // The key of the laser pointer goes to the molecule, also before the first click there.
+        if s.recording() && w.focused() != STAGE() && w.eph.focus_to(STAGE()) { w.invalidate() }
+        if s.repaint {
+            s.repaint = false
             w.invalidate()
         }
         if s.look_at_tour(mut w) { w.invalidate() }
@@ -568,6 +606,7 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
         }
         if args.spin > 0 && frames.len() >= args.spin { open = false }
     }
+    s.save_recording()
     // The settings are those of the view before the tour.
     s.leave_tour()
     if args.sphere_radius == .Some(s.view.sphere_radius) { s.view.sphere_radius = around }

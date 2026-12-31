@@ -69,6 +69,7 @@ priv fn read_book(path: str) -> Result<Book, str> needs { std.sys.Fs } {
     let data = std.sys.Fs.read(path) catch { _ => return .Err("Can't read the bookmarks in $path") }
     let book = std.json.decode_bytes<Book>(data) catch { _ => return .Err("The bookmarks in $path are damaged. Repair or move the file to make new ones.") }
     if book.version > 1 { return .Err("The bookmarks in $path are from a newer pdbv") }
+    for b in mut book.bookmarks { b.check_motion() }
     .Ok(move book)
 }
 
@@ -185,18 +186,46 @@ pub fn Shelf.edit(mut s: Shelf, mut v: View, id: u64, name: str, note: str, keep
     let .Some(b) = s.find(id) else { return }
     if name.trim() != "" { b.name = name.trim() }
     b.note = note.clone()
+    s.forget_removed(id)
     if !keep { b.measures = .None }
     let done = "Bookmark ${b.name} saved"
     let _ = s.tell(mut v, .Replace(b), done)
 }
 
-/// Gives a bookmark the view of now, and the measurements of now if it has any.
+/// Forgets a bookmark that was put aside when its motion went, because it has changed since.
+priv fn Shelf.forget_removed(mut s: Shelf, id: u64) { if s.removed is .Some(old) && old.id == id { s.removed = .None } }
+
+/// Gives a bookmark another motion, or takes it away. The old one can be brought back.
+pub fn Shelf.set_motion(mut s: Shelf, mut v: View, id: u64, motion: Option<Motion>) needs { std.sys.Fs } {
+    let .Some(old) = s.find(id) else { return }
+    let b = old.clone()
+    b.motion = motion.clone()
+    let done = if motion is .Some(m) { "Motion saved, ${m.length()}" } else { "Motion deleted" }
+    if !s.tell(mut v, .Replace(b), done) { return }
+    s.forget_removed(id)
+    if old.motion is .Some(_) {
+        s.removed = .Some(old)
+        s.gone = []
+        s.spots = [s.place(id) ?? 0]
+    }
+}
+
+/// Gives a bookmark the view of now, and the measurements of now if it has any. A motion goes, because
+/// it started from the old view.
 pub fn Shelf.renew(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {
     let .Some(old) = s.find(id) else { return }
     let b = v.bookmark(old.name, old.note, old.measures is .Some(_))
     b.id = id
     b.from = old.from.clone()
-    let _ = s.tell(mut v, .Replace(b), "Bookmark ${old.name} has this view now")
+    let moved = old.motion is .Some(_)
+    let done = "Bookmark ${old.name} has this view now${if moved { ". Its motion belonged to the old one and is gone" } else { "" }}"
+    if !s.tell(mut v, .Replace(b), done) { return }
+    s.forget_removed(id)
+    if moved {
+        s.removed = .Some(old)
+        s.gone = []
+        s.spots = [s.place(id) ?? 0]
+    }
 }
 
 pub fn Shelf.remove(mut s: Shelf, mut v: View, id: u64) needs { std.sys.Fs } {

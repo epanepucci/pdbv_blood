@@ -17,6 +17,13 @@ pub enum Msg {
     EditMark(u64)
     /// Closes the inset with the note.
     CloseNote
+    /// Records the motion of a bookmark, ends recording or playing, plays it, or deletes it.
+    Record(u64)
+    Cut
+    PlayMotion(u64)
+    DropMotion(u64)
+    /// The key of the laser pointer goes down or up.
+    Laser(bool)
     /// Dragging a bookmark in the list: which one, the height of the pointer in the window, and
     /// where the bookmark is.
     Carry(u64, f32, ui.Rect)
@@ -170,6 +177,8 @@ pub enum Task {
     Article, Read(str), Keep, DropPaper(str)
     /// Saves a bookmark: a new one or the one with this number, its name, note, and whether to keep measurements.
     Mark(Option<u64>, str, str, bool)
+    /// Saves the motion of a bookmark, or deletes it.
+    Motion(u64, Option<pdbv.app.Motion>)
     /// Moves a bookmark in front of another one, or to the end.
     Order(u64, u64)
     /// Gets the entry of the tour and starts it, or reads the bookmarks of the structure that stays after it.
@@ -263,6 +272,17 @@ pub struct State {
     pub left: f32 = 0.0
     pub top: f32 = 0.0
     pub todo: Vec<Task> = []
+    /// Whether a motion is recorded or played, and that motion.
+    pub film: Film = .None
+    pub reel: pdbv.app.Reel = pdbv.app.Reel {}
+    /// Whether the key of the laser pointer is down, and what there is to see of the pointer.
+    pub laser: bool = false
+    /// When that key was heard last, or 0 if that was since the last tick, and whether it has repeated.
+    heard: u64 = 0
+    repeats: bool = false
+    pub beam: Vec<Dot> = []
+    /// Whether the window has to be drawn again, with the same image of the molecule.
+    pub repaint: bool = false
     pub tour: Option<Tour> = .None
     /// What was open before the tour.
     before: Option<Before> = .None
@@ -362,7 +382,9 @@ pub fn State.tick(mut s: State, now: u64) -> bool {
         s.view.turn = pdbv.gfx.Mat.scaling(std.f32.exp(part)).mul(s.view.turn)
         s.stale = true
     }
-    s.glide is .Some(_) || s.zoom_left != 0.0
+    s.tick_laser(now)
+    let filmed = s.tick_film(now)
+    filmed || s.glide is .Some(_) || s.zoom_left != 0.0
 }
 
 priv fn State.pick(mut s: State, atom: u64) {
@@ -503,7 +525,7 @@ fn State.use_copy(mut s: State) {
 }
 
 /// Glides to a bookmark. Maps that it shows and that are missing get fetched.
-priv fn State.visit(mut s: State, b: pdbv.app.Bookmark) {
+fn State.visit(mut s: State, b: pdbv.app.Bookmark) {
     s.zoom_left = 0.0
     let center = s.view.center
     let shift = s.view.shift
@@ -696,6 +718,8 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
         return
     }
     let .Some(d) = s.held else {
+        // A click does nothing then.
+        if s.recording() { return }
         let atom = s.atom_at(x, y)
         let axis: Option<u64> = if atom is .None && s.sketch is .None { s.element_at(x, y) } else { .None }
         if atom != s.hover || axis != s.axis { s.stale = true }
@@ -786,7 +810,7 @@ priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {
     }
     let .Some(d) = s.held else { return }
     s.held = .None
-    if d.moved || s.tour is .Some(_) { return }
+    if d.moved || s.tour is .Some(_) || s.recording() { return }
     let hit = s.atom_at(d.x, d.y)
     match d.button {
         .Left => if hit is .Some(atom) && d.again {
@@ -822,6 +846,7 @@ priv fn State.plot_at(s: State, i: u64) -> (pdbv.app.Plot, pdbv.app.Picture, pdb
 
 pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.tour is .Some(_) && !tour_takes(msg) { return cmds }
+    if s.film_first(msg) { return cmds }
     // Whoever uses a control knows it.
     s.shown = .None
     s.tip_wanted = false
@@ -849,6 +874,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .NewMark => s.act(.Bookmark, mut cmds)
         .EditMark(id) => s.open_form(.Some(id), mut cmds)
         .CloseNote => s.inset = false
+        .Record(id) => s.record(id)
+        .Cut => s.end_recording()
+        .PlayMotion(id) => s.play(id)
+        .DropMotion(id) => s.todo.push(.Motion(id, .None))
+        .Laser(on) => s.light(on)
         .Carry(id, y, rect) => s.carry = .Some(Carry { id, from: y, y, moved: false, rect })
         .CarryTo(y) => if s.carry is .Some(c) { s.carry = .Some(Carry { y, moved: c.moved || (y - c.from).abs() > 5.0, ..c }) }
         .Drop => if s.carry is .Some(c) {
@@ -906,7 +936,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 let n = s.steps(.Slab, dy, NOTCH)
                 for _ in 0..n.abs() { s.view.slab(n < 0) }
                 s.tell()
-            } else if ctrl && s.view.shows_map() {
+            } else if ctrl && s.view.shows_map() && !s.recording() {
                 let n = s.steps(.Level, dy, NOTCH)
                 for _ in 0..n.abs() { let _ = s.view.wheel_level(n < 0) }
                 s.tell()
@@ -1060,6 +1090,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Dismiss => {
             // The innermost thing that is open closes.
             if s.tour is .Some(_) { s.leave_tour() }
+            else if s.recording() { s.end_recording() }
             else if s.carry is .Some(_) { s.carry = .None }
             else if s.menu is .Some(_) { s.menu = .None }
             else if s.modal == .PaperFiles { s.open_modal(.Papers, mut cmds) }

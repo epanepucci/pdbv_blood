@@ -18,6 +18,8 @@ pub struct Bookmark {
     pub measures: Option<Measures> = .None
     /// The article that it was made from, or nothing.
     pub from: str = ""
+    /// How the molecule moves from here on, if that was recorded.
+    pub motion: Option<Motion> = .None
 }
 
 @derive(std.Json)

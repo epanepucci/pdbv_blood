@@ -98,6 +98,7 @@ pub fn read_sent(path: str) -> Result<Sent, str> needs { std.sys.Fs } {
     let book = std.json.decode_bytes<Book>(data) catch { _ => return .Err("$name is not a file of bookmarks") }
     if book.version > 1 { return .Err("The bookmarks in $name are from a newer pdbv") }
     if book.bookmarks.len() == 0 { return .Err("There are no bookmarks in $name") }
+    for b in mut book.bookmarks { b.check_motion() }
     .Ok(Sent { structure: book.structure.clone(), marks: book.bookmarks.clone() })
 }
 
