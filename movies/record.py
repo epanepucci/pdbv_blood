@@ -30,6 +30,11 @@ RATE = 25
 # Those below Ribbons are where they go once it is on.
 RIBBONS, TRACE = (216, 171), (216, 234)
 SURFACE, CHARGE = (216, 482), (140, 511)
+# Those of the panel without ribbons, and of the panel scrolled to its end.
+DENSITY = (216, 604)
+CELL, SYMMETRY = (216, 554), (216, 585)
+LIGANDS, DRUG = (1172, 721), (1054, 666)
+BOOKMARKS, NEW, NOTE, SAVE = (879, 26), (1147, 72), (606, 238), (853, 341)
 
 
 def overview(m):
@@ -52,7 +57,108 @@ def overview(m):
     m.pause(0.8)
 
 
-MOVIES = {"overview": overview}
+def ligand(m):
+    """The drug of 3POZ, close up, its neighbours and its electron density."""
+    m.open("3POZ")
+    # Once before the movie, so that the map is here already, and only near the drug.
+    m.click(*DENSITY)
+    m.pause(7)
+    m.wheel(120, 500, -4)
+    m.click(84, 649)
+    m.click(216, 509)
+    m.wheel(120, 500, 8)
+    m.move(700, 560, 0)
+    m.roll()
+    m.click(*LIGANDS)
+    m.pause(0.4)
+    m.click(*DRUG)
+    m.pause(0.7)
+    m.move(730, 370)
+    m.wheel(730, 370, 19, 0.05)
+    m.pause(0.5)
+    m.click(730, 370, 3)
+    m.pause(0.4)
+    m.click(799, 551)
+    m.pause(0.5)
+    m.move(620, 440)
+    m.drag(740, 425, 1.5)
+    m.click(*DENSITY)
+    m.pause(0.5)
+    m.move(620, 420)
+    m.drag(750, 405, 1.8)
+    m.pause(0.8)
+
+
+def plot(m):
+    """From the outlier of the Ramachandran plot to its residue."""
+    m.open("3POZ")
+    m.wheel(700, 380, 4)
+    m.move(640, 300, 0)
+    m.roll()
+    m.click(686, 26)
+    m.pause(0.8)
+    m.click(1100, 393)
+    m.pause(1.6)
+    m.move(480, 420)
+    m.drag(680, 390, 1.8)
+    m.pause(0.3)
+    m.click(917, 492)
+    m.pause(1.8)
+
+
+def crystal(m):
+    """The unit cell and symmetry elements of 1HEL, and copies around a fourfold screw axis."""
+    m.open("1HEL")
+    m.click(*RIBBONS)
+    m.click(*TRACE)
+    m.wheel(120, 600, -8)
+    m.move(500, 600, 0)
+    m.pause(1)
+    m.roll()
+    m.click(*CELL)
+    m.pause(0.8)
+    m.click(*SYMMETRY)
+    m.pause(0.8)
+    m.click(921, 371)
+    for _ in range(2):
+        m.pause(0.7)
+        m.click(921, 371)
+    m.pause(0.6)
+    m.move(620, 600)
+    m.drag(740, 440, 2.4)
+    m.pause(0.8)
+
+
+def bookmarks(m):
+    """Keeping a view with a note, and going through the bookmarks."""
+    m.open("3POZ")
+    m.click(*BOOKMARKS)
+    m.click(*RIBBONS)
+    m.click(*TRACE)
+    m.wheel(600, 380, 4)
+    m.bookmark("The whole domain", "Two lobes, with the drug between them.")
+    m.click(*SURFACE)
+    m.click(*CHARGE)
+    m.pause(6)
+    m.bookmark("Charges", "Red is negative and blue is positive.")
+    m.click(*SURFACE)
+    m.click(*LIGANDS)
+    m.pause(0.4)
+    m.click(*DRUG)
+    m.wheel(600, 380, 14)
+    m.move(700, 560, 0)
+    m.pause(1.5)
+    m.roll()
+    m.bookmark("The drug", "It sits where ATP would bind.", 0.045)
+    m.pause(0.6)
+    for seconds in 1.2, 2, 2:
+        m.key("comma")
+        m.pause(seconds)
+
+
+MOVIES = {"overview": overview, "ligand": ligand, "plot": plot, "bookmarks": bookmarks, "crystal": crystal}
+# Pictures a second and quality. The mesh of the density takes much room.
+SAVED = {"ligand": (15, 60)}
 
 
 class Display:
@@ -110,6 +216,9 @@ class Pointer:
         self.x11.XFlush.argtypes = [C.c_void_p]
         self.test.XTestFakeMotionEvent.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_ulong]
         self.test.XTestFakeButtonEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
+        self.test.XTestFakeKeyEvent.argtypes = [C.c_void_p, C.c_uint, C.c_int, C.c_ulong]
+        self.x11.XStringToKeysym.restype = C.c_ulong
+        self.x11.XKeysymToKeycode.argtypes = [C.c_void_p, C.c_ulong]
         self.display = self.x11.XOpenDisplay(name.encode())
         if not self.display:
             sys.exit("The hidden display can't be reached")
@@ -124,6 +233,12 @@ class Pointer:
 
     def move(self, x, y):
         self.test.XTestFakeMotionEvent(self.display, -1, round(x), round(y), 0)
+        self.x11.XFlush(self.display)
+
+    def key(self, name, shift=False):
+        for k, down in ((b"Shift_L", 1),) * shift + ((name.encode(), 1), (name.encode(), 0)) + ((b"Shift_L", 0),) * shift:
+            code = self.x11.XKeysymToKeycode(self.display, self.x11.XStringToKeysym(k))
+            self.test.XTestFakeKeyEvent(self.display, code, down, 0)
         self.x11.XFlush(self.display)
 
     def button(self, number, down):
@@ -147,12 +262,12 @@ class Movie:
         env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
         env["DISPLAY"] = self.display.name
         home = os.path.join(WORK, "home")
-        shutil.rmtree(os.path.join(home, "config"), ignore_errors=True)
-        shutil.rmtree(os.path.join(home, "data"), ignore_errors=True)
-        for kind in ("config", "data", "cache"):
-            env[f"XDG_{kind.upper()}_HOME"] = os.path.join(home, kind)
+        shutil.rmtree(os.path.join(home, self.name), ignore_errors=True)
+        # The maps stay for the next time.
+        for kind, folder in ("config", self.name + "/config"), ("data", self.name + "/data"), ("cache", "cache"):
+            env[f"XDG_{kind.upper()}_HOME"] = os.path.join(home, folder)
             # Without this folder it would be a first run, which opens the help.
-            os.makedirs(os.path.join(home, kind, "pdbv"), exist_ok=True)
+            os.makedirs(os.path.join(home, folder, "pdbv"), exist_ok=True)
         with open(os.path.join(WORK, self.name + ".log"), "w") as log:
             self.program = subprocess.Popen(
                 [os.path.join(ROOT, "build", "pdbv"), "--width", str(WIDTH), "--height", str(HEIGHT), *args],
@@ -184,12 +299,12 @@ class Movie:
             time.sleep(1 / 60)
         self.at = (x, y)
 
-    def click(self, x, y):
+    def click(self, x, y, button=1):
         self.move(x, y)
         self.pause(0.1)
-        self.pointer.button(1, True)
+        self.pointer.button(button, True)
         self.pause(0.06)
-        self.pointer.button(1, False)
+        self.pointer.button(button, False)
         self.pause(0.3)
 
     def drag(self, x, y, seconds):
@@ -198,13 +313,34 @@ class Movie:
         self.pointer.button(1, False)
         self.pause(0.15)
 
-    def wheel(self, x, y, notches):
+    def key(self, name):
+        self.pointer.key(name)
+
+    def write(self, text, seconds):
+        for c in text:
+            self.pointer.key({" ": "space", ",": "comma", ".": "period"}.get(c, c.lower()), c.isupper())
+            self.pause(seconds)
+
+    def bookmark(self, name, note, seconds=0.01):
+        """Keeps the view. The list of bookmarks has to be open."""
+        self.click(*NEW)
+        self.pause(0.3)
+        # In place of the name that it proposes.
+        for _ in range(24):
+            self.pointer.key("BackSpace")
+        self.write(name, seconds)
+        self.click(*NOTE)
+        self.write(note, seconds)
+        self.click(*SAVE)
+        self.pause(0.3)
+
+    def wheel(self, x, y, notches, seconds=0.05):
         """Zooms in, or out when it is negative."""
         self.move(x, y, 0)
         for _ in range(abs(notches)):
             self.pointer.button(4 if notches > 0 else 5, True)
             self.pointer.button(4 if notches > 0 else 5, False)
-            self.pause(0.05)
+            self.pause(seconds)
 
     def close(self):
         if self.camera:
@@ -218,11 +354,13 @@ class Movie:
     def save(self):
         if self.only_try:
             out = os.path.join(WORK, self.name + ".png")
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", self.raw, "-vf", "fps=1,scale=800:-1,tile=3x5",
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", self.raw, "-vf", "fps=1.5,scale=600:-1,tile=4x6",
                             "-frames:v", "1", out], check=True)
         else:
             out = os.path.join(ROOT, "movies", self.name + ".webp")
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", self.raw, "-c:v", "libwebp_anim", "-quality", "70",
+            rate, quality = SAVED.get(self.name, (RATE, 70))
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", self.raw, "-vf", f"fps={rate}",
+                            "-c:v", "libwebp_anim", "-quality", str(quality),
                             "-compression_level", "6", "-loop", "0", "-pix_fmt", "yuv420p", out], check=True)
         print(f"{out}: {os.path.getsize(out) / 1e6:.1f} MB")
 

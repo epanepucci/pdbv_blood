@@ -72,7 +72,7 @@ To install pdbv for yourself, build it and run `./install.sh`. It copies `build/
 
 Blood warns that Clang 23.1.6 can miscompile loops. `BLOOD_CC` names another Clang.
 
-`movies/record.py` records the movie above again, on a hidden display, for when the interface has changed. It runs on Linux and takes ffmpeg, and Xvfb or mutter with Xwayland.
+`movies/record.py` records the movies of this page again, on a hidden display, for when the interface has changed. It runs on Linux and takes ffmpeg, and Xvfb or mutter with Xwayland.
 
 GitHub Actions checks, tests and builds each push on both systems, and draws a structure to a picture. Pushing a tag such as `v2.0.0`, with the same version in `package.blood`, makes a release.
 
@@ -106,6 +106,8 @@ Only atoms in the file are shown. Copies that symmetry would add are not made.
 
 ## Electron density
 
+![Choosing the drug of 3POZ in the list of ligands, zooming in on it, adding its neighbours, and turning on the 2Fo-Fc electron density](movies/ligand.webp)
+
 M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map Fo-Fc: green (+3 sigma) where the model lacks something, red (-3 sigma) where it has too much. The side panel changes the levels, and how far the contours reach.
 
 - The contours follow the middle of the window. Center on an atom and zoom in to see them well.
@@ -115,6 +117,8 @@ M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map F
 - A map takes about 0.1 s to make. For the largest crystals it can take some seconds, during which the window waits.
 
 ## Unit cell and symmetry
+
+![The unit cell and symmetry elements of 1HEL, and three copies of the molecule made by clicking a fourfold screw axis](movies/crystal.webp)
 
 Structures from X-ray diffraction have "Crystal" in the side panel, with the name of the space group.
 
@@ -186,6 +190,8 @@ Ligands and sugars are sticks when a file opens, and ions are balls. What they a
 
 ## Bookmarks
 
+![Keeping a view of the drug with a note, then going back through the bookmarks before it](movies/bookmarks.webp)
+
 Ctrl B keeps the view you see: the selected atoms, center, orientation, zoom and slab, and which objects are shown. The dialog asks for a name, whether to keep the measurements as well (with labels, hydrogen bonds, drawings and texts), and for a note.
 
 - "Bookmarks" in the toolbar lists those of the open structure. A click goes there. "Edit" changes the name and the note, and "Update" replaces the view by the one you see. Ctrl K finds bookmarks by name or note.
@@ -240,6 +246,8 @@ H shows the hydrogen bonds of the selected residue with all others, with their d
 - "Reset", or Space, shows the whole molecule again.
 
 ## Ramachandran plot
+
+![Clicking the outlier in the Ramachandran plot, which brings its residue into view](movies/plot.webp)
 
 The regions come from the [Top8000 reference data](https://github.com/rlabduke/reference_data) of the Richardson Lab at Duke University (CC BY 4.0), with MolProbity's limits. The validation reports of the Protein Data Bank use the same. There are six classes of residue with regions of their own: glycine, isoleucine and valine, residues before a proline, trans and cis prolines, and all others.
 
