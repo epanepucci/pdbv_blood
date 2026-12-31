@@ -6,6 +6,16 @@ pub fn settings_folder() -> str needs { std.sys.Env } {
     "$base/pdbv"
 }
 
+/// Whether the program has never run for this user: there is no settings folder. Makes it, so that this is
+/// true only once, and false when it can't be made.
+pub fn first_run(folder: str) -> bool needs { std.sys.Fs } {
+    try {
+        if std.sys.Fs.exists(folder)? { return false }
+        std.sys.Fs.make_dir_all(folder)?
+        true
+    } catch { _ => false }
+}
+
 /// The name of a setting in the file.
 priv fn key(name: str) -> str { name.lower().replace(" ", "-") }
 

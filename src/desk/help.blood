@@ -130,6 +130,7 @@ fn help(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
                 v.spacer("gap", .Fixed(14.0), .Fixed(1.0))
                 for x in HELP_TABS { tool(mut v, x.1, x.1, s.help == x.0, true, t, .Help(x.0)) }
                 v.space()
+                if s.welcome { v.text("again", "F10 or ? shows this again", ink(mut v, t, 12.0, false)) }
                 tool(mut v, "close", "Close", false, true, t, .Dismiss)
             }
             // Each tab has a scroll position of its own.

@@ -29,3 +29,16 @@ test "the help opens on the tab of the last time" {
     let _ = on(mut s, .Do(.ToggleHelp), ui.Cmds.new<Msg>())
     assert s.help == .Keyboard
 }
+
+test "closing the help of the first run leads to the files" {
+    let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
+    s.modal = .Help
+    s.welcome = true
+    s.files_next = true
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.modal == .Files && !s.welcome
+    // Later, the help just closes.
+    let _ = on(mut s, .Do(.ToggleHelp), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.modal == .None
+}

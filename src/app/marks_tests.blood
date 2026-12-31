@@ -169,3 +169,16 @@ test "recent files" {
 test "long texts are cut between characters" {
     assert shorten("abc", 3, false) == "abc" && shorten("São Carlos", 4, false) == "São…" && shorten("/a/são", 4, true) == "…são"
 }
+
+test "the first run is the one without a settings folder" {
+    provide { std.sys.MemFs } {
+        assert first_run("/home/me/.config/pdbv")
+        assert !first_run("/home/me/.config/pdbv")
+        // Someone who has recent files isn't new.
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.Fs.write_atomic("/d/a.pdb", [1])?
+        let r = Recents { folder: "/c/pdbv" }
+        r.add("/d/a.pdb", "A")
+        assert !first_run("/c/pdbv")
+    }
+}

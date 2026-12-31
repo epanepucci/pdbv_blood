@@ -196,6 +196,10 @@ pub struct State {
     pub sketch: Option<(u32, bool)> = .None
     drawing: bool = false
     pub modal: Modal = .None
+    /// The help is there because this is the first run.
+    pub welcome: bool = false
+    /// The dialog for files comes when the help of the first run closes.
+    pub files_next: bool = false
     /// The tab of the help, which stays when it is closed.
     pub help: HelpTab = .Usage
     pub query: str = ""
@@ -987,6 +991,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if s.carry is .Some(_) { s.carry = .None }
             else if s.menu is .Some(_) { s.menu = .None }
             else if s.modal == .PaperFiles { s.open_modal(.Papers, mut cmds) }
+            else if s.modal == .Help && s.welcome {
+                s.welcome = false
+                s.modal = .None
+                if s.files_next { s.open_files(false, mut cmds) }
+            }
             else if s.modal != .None { s.modal = .None }
             else if s.sketch is .None && !s.view.editing && s.inset { s.inset = false }
             else {
