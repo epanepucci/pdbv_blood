@@ -1006,7 +1006,12 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let next = Menu { x: m.x, y: m.y, title: m.items[i].label.clone(), items: m.items[i].sub.clone() }
             s.menu = .Some(next)
         }
-        .Tour => s.todo.push(.Tour)
+        .Tour => {
+            // It can start from the help, also the one of the first run.
+            s.modal = .None
+            s.welcome = false
+            s.todo.push(.Tour)
+        }
         .TourStep(by) => s.step_tour(by)
         .TourEnd => s.leave_tour()
         .Dismiss => {

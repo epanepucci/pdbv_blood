@@ -100,7 +100,7 @@ pub const USAGE_HELP: [(str, str); 12] = [
     ("Check the model", "Rama, Chi and B-factors open plots on the right, with the outliers marked. Click a point to go to its residue."),
     ("Keep a view", "Bookmarks keep the orientation, zoom, what is shown, the measurements and a note. Papers, in the list of bookmarks, makes them from the article about the structure, or from a PDF."),
     ("Show it to someone else", "Drag bookmarks into the order you like, and use Export in their list. This saves a JSON file. Whoever opens it with Open gets the bookmarks and their notes, and pdbv fetches the structure if it is an entry of the Protein Data Bank. The keys , and . go from one to the next."),
-    ("Find anything else", "Search, or Ctrl K, finds every command and residue by a part of its name. Take the tour, in this search, shows the program step by step with an example."),
+    ("Find anything else", "Search, or Ctrl K, finds every command and residue by a part of its name. Take the tour, in this search or at the top of the help, shows the program step by step with an example."),
 ]
 
 /// The width of the dialog, and of the keys in both kinds of list.
@@ -131,6 +131,7 @@ fn help(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
                 for x in HELP_TABS { tool(mut v, x.1, x.1, s.help == x.0, true, t, .Help(x.0)) }
                 v.space()
                 if s.welcome { v.text("again", "F10 or ? shows this again", ink(mut v, t, 12.0, false)) }
+                tool(mut v, "tour", "Take a tour!", true, true, t, .Tour)
                 tool(mut v, "close", "Close", false, true, t, .Dismiss)
             }
             // Each tab has a scroll position of its own.

@@ -48,7 +48,7 @@ build/pdbv --fetch 3POZ
 
 `build/pdbv --help` lists the options. "Help" in the toolbar, F10 or ? explains the use, the keys and the mouse, each on a tab. It opens by itself the first time that pdbv runs, which is when there is no `~/.config/pdbv` yet. Ctrl K searches the commands. On macOS, the command key takes the place of Ctrl.
 
-"Take the tour", in the search, shows what the program can do in 13 steps. It opens the entry 3POZ and goes through styles, ligands, plots, surfaces and bookmarks. Next and Back, or the arrow keys, go from step to step, and Escape ends it. The molecule can be turned meanwhile. What was open comes back at the end, and the bookmarks of the tour are not saved. The entry is fetched the first time and kept in `~/.cache/pdbv`.
+"Take a tour!" in the help, or "Take the tour" in the search, shows what the program can do in 13 steps. It opens the entry 3POZ and goes through styles, ligands, plots, surfaces and bookmarks. Next and Back, or the arrow keys, go from step to step, and Escape ends it. The molecule can be turned meanwhile. What was open comes back at the end, and the bookmarks of the tour are not saved. The entry is fetched the first time and kept in `~/.cache/pdbv`.
 
 | Mouse | |
 | --- | --- |

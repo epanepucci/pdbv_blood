@@ -130,3 +130,12 @@ test "the window is dimmed around a part, and the inset stays over the molecule"
         }
     }
 }
+
+test "the tour starts from the help of the first run" {
+    let s = State.new(pdbv.app.View.new(pdbv.chem.Model.new(), ""))
+    s.modal = .Help
+    s.welcome = true
+    s.files_next = true
+    tell_tour(mut s, .Tour)
+    assert s.modal == .None && !s.welcome && s.todo.len() == 1 && s.todo[0] is .Tour
+}
