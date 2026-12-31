@@ -293,6 +293,8 @@ On Linux, the molecule is drawn with OpenGL through X, so a Wayland desktop need
 - `src/app`: the viewer's state and actions, menus, bookmarks
 - `src/desk`: the interface
 
+[AGENTS.md](AGENTS.md) has notes for working on the code, for coding agents and people.
+
 ## Differences from the original
 
 - Bookmarks take the place of saved work. `_pdbv` files are neither read nor written, and the ten custom objects that only such a file could define are gone.
