@@ -2,3 +2,8 @@
 /build/
 /dist/
 /try/
+*.pdb
+*.pdb.gz
+*.cif
+*.cif.gz
+

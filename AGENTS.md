@@ -78,6 +78,8 @@ Tests are beside the code, in `*_tests.blood`.
 - Add files by name (`git add src README.md`), not `git add -A`: structures (`*.cif.gz`) that belong to the user may lie in the folder.
 - Never put personal details in commits, issues or requests to other services.
 - `install.sh` replaces the user's installed program. Run it only when asked.
+- when the prompt begins with "new feature", create a github issue first, ask questions if necessary and update the issue with the understanding
+- all commits for an issue should reference the issue
 
 CI checks, tests, builds and draws a structure on Linux and macOS for every push. When the macOS job is cancelled after 15 minutes with "not acquired by Runner", GitHub had no free Mac: run it again later with `gh run rerun ID --failed`. Until it has passed, say that the change has not been tested on macOS.
 
