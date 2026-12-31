@@ -1,0 +1,60 @@
+/// Buttons with a small picture before their name. The pictures are drawn, so they don't depend on
+/// which fonts a system has.
+namespace pdbv.desk
+
+@derive(Copy, Eq)
+pub enum Icon { Record, Play, Stop, Bin }
+
+/// The size of a picture, in points.
+const ICON: f32 = 12.0
+
+/// The lines of the waste bin: the lid with its handle, the sides and the bottom, and two ribs.
+const BIN: [(f32, f32, f32, f32); 9] = [
+    (1.2, 2.8, 10.8, 2.8), (4.3, 2.8, 4.3, 1.0), (4.3, 1.0, 7.7, 1.0), (7.7, 1.0, 7.7, 2.8),
+    (2.4, 2.8, 3.0, 11.2), (3.0, 11.2, 9.0, 11.2), (9.0, 11.2, 9.6, 2.8),
+    (4.8, 5.0, 4.9, 9.0), (7.2, 5.0, 7.1, 9.0),
+]
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// The usual pictures: a dot, a triangle, a square and a waste bin.
+priv fn paint_icon(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color) {
+    // The inset lies over the window.
+    c.set_overlay(true)
+    let pen = ui.canvas.StrokeStyle { width: 1.3, ink }
+    match icon {
+        .Record | .Stop => (),
+        .Play => {
+            let (a, b, d) = (pt(3.0, 1.8), pt(3.0, 10.2), pt(10.4, 6.0))
+            c.tri_solid(a, b, d, ink, 0)
+            // Rounds the corners a little.
+            for e in [(a, b), (b, d), (d, a)] { c.line(e.0, e.1, ui.canvas.StrokeStyle { width: 1.0, ink }) }
+        }
+        .Bin => {
+            for e in BIN { c.line(pt(e.0, e.1), pt(e.2, e.3), pen) }
+        }
+    }
+}
+
+/// A button like `tool`, with a picture.
+fn icon_tool(mut v: ui.View<Msg>, key: str, icon: Icon, label: str, on: bool, t: ui.Theme, move msg: Msg) {
+    let color = if on { t.accent } else { t.text }
+    let style = v.style(ui.Style {
+        pad: ui.Insets { left: 8.0, top: 6.0, right: 9.0, bottom: 6.0 }, radius: 7.0
+        bg: .Some(if on { t.accent.with_alpha(0.16) } else { ui.Color.clear() })
+        hover_bg: .Some(t.text.with_alpha(0.09)), pressed_bg: .Some(t.text.with_alpha(0.16))
+    })
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(label)
+        match icon {
+            // Red, as on every recorder.
+            .Record => v.rect("icon", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.from_rgb(0xe5484d, 1.0)) }) }),
+            .Stop => v.rect("icon", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { radius: 1.5, bg: .Some(color) }) }),
+            _ => v.canvas_static("icon", ui.Size { w: ICON, h: ICON }) { mut c => paint_icon(mut c, icon, color) },
+        }
+        v.text("text", label, small_ink(mut v, color))
+    }
+}
+
+priv fn small_ink(mut v: ui.View<Msg>, color: ui.Color) -> ui.StyleId { v.style(ui.Style { font: ui.Font { size_pt: 13.0 }, color: .Some(color) }) }

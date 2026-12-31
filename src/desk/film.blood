@@ -224,12 +224,12 @@ fn film_tools(s: State, mut v: ui.View<Msg>, b: pdbv.app.Bookmark, t: ui.Theme) 
             v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
             v.text("time", "Recording ${s.film_time()}", ink(mut v, t, 13.0, false))
             v.space()
-            tool(mut v, "stop", "Stop", true, true, t, .Cut)
+            icon_tool(mut v, "stop", .Stop, "Stop", true, t, .Cut)
         } else if b.motion is .Some(m) {
-            if s.film is .Play(_, _) { tool(mut v, "stop", "Stop", true, true, t, .Cut) } else { tool(mut v, "play", "Play ${m.length()}", true, true, t, .PlayMotion(b.id)) }
+            if s.film is .Play(_, _) { icon_tool(mut v, "stop", .Stop, "Stop", true, t, .Cut) } else { icon_tool(mut v, "play", .Play, "Play ${m.length()}", true, t, .PlayMotion(b.id)) }
             v.space()
-            tool(mut v, "again", "Record again", false, true, t, .Record(b.id))
-            tool(mut v, "drop", "Delete", false, true, t, .DropMotion(b.id))
-        } else { tool(mut v, "record", "Record motion", false, true, t, .Record(b.id)) }
+            icon_tool(mut v, "again", .Record, "Record again", false, t, .Record(b.id))
+            icon_tool(mut v, "drop", .Bin, "Delete", false, t, .DropMotion(b.id))
+        } else { icon_tool(mut v, "record", .Record, "Record motion", false, t, .Record(b.id)) }
     }
 }
