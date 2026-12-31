@@ -34,10 +34,12 @@ pub enum Msg {
     Slider(Dial, f32)
     /// The mouse over the molecule, in points from its top left.
     Down(ui.Button, f32, f32)
+    /// The second press of a double click with the left button.
+    Again(f32, f32)
     Move(f32, f32, bool, bool)
     Up
     Leave
-    /// How far the wheel turned, with Shift or with Ctrl.
+    /// How far the wheel turned or two fingers moved, in points, with Shift or with Ctrl.
     Wheel(f32, bool, bool)
     /// A right click on an open plot, or its button.
     PlotMenu(u64, f32, f32)
@@ -45,9 +47,9 @@ pub enum Msg {
     PlotDown(u64, f32, f32)
     PlotMove(f32, f32)
     PlotUp
-    PlotWheel(u64, f32, f32, bool)
-    /// Moves the sequence by some cells, uses one, or lists the ligands.
-    Slide(i64)
+    PlotWheel(u64, f32, f32, f32)
+    /// Moves the sequence by a distance of the wheel, uses a cell, or lists the ligands.
+    Slide(f32)
     StripCell(u64)
     Guests
     /// Lists the copies of the molecule.
@@ -122,7 +124,19 @@ pub struct Dock { pub plot: pdbv.app.Plot, pub image: ui.ImageId, pub w: f32, pu
 pub struct Band { pub image: ui.ImageId, pub h: f32 }
 
 @derive(Copy)
-struct Held { button: ui.Button, x: f32, y: f32, moved: bool, grab: pdbv.app.Grab }
+struct Held {
+    button: ui.Button, x: f32, y: f32, moved: bool, grab: pdbv.app.Grab
+    /// Whether this is the second press of a double click, and whether the drag turns the model.
+    again: bool = false
+    turns: bool = false
+}
+
+/// How far a notch of a wheel is, in points. A trackpad reports many smaller distances.
+const NOTCH: f32 = 24.0
+
+/// What the wheel changes in steps.
+@derive(Copy, Eq)
+enum Scrolled { Slab, Level, Strip, Plot(u64) }
 
 /// A move of the centre and a zoom that take a moment.
 @derive(Copy)
@@ -237,6 +251,9 @@ pub struct State {
     glide: Option<Glide> = .None
     /// How much zoom is still to come, as a logarithm.
     zoom_left: f32 = 0.0
+    /// What the wheel changed last, and the part of a step that is left over from it.
+    scrolled: Scrolled = .Slab
+    scroll_rest: f32 = 0.0
     /// What has to be drawn again.
     pub stale: bool = true
     pub plots_stale: bool = true
@@ -695,7 +712,7 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
     match d.button {
         .Left | .Right => {
             s.settle()
-            if shift {
+            if ctrl { s.view.drag_depth(dx) } else if shift {
                 s.view.drag_shift(dx, dy)
                 grab = grab.again(x, s.h - y)
             } else { s.view.drag_rotate(mut grab, d.x, s.h - d.y, x, s.h - y, s.w, s.h) }
@@ -705,7 +722,7 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
             if ctrl { s.view.drag_depth(dx) } else { s.view.drag_shift(dx, dy) }
         }
     }
-    s.held = .Some(Held { x, y, moved: true, grab, ..d })
+    s.held = .Some(Held { x, y, moved: true, grab, turns: d.button != .Middle && !ctrl && !shift, ..d })
     s.view.message = ""
     s.stale = true
 }
@@ -714,7 +731,7 @@ priv fn State.move_to(mut s: State, x: f32, y: f32, shift: bool, ctrl: bool) {
 /// model: the arcball, or where the zone for rolling begins.
 pub fn State.guide(s: State) -> Option<(f32, f32, f32)> {
     let .Some(d) = s.held else { return .None }
-    if !d.moved || d.button == .Middle || s.view.axis != .Both { return .None }
+    if !d.moved || !d.turns || s.view.axis != .Both { return .None }
     if d.grab.roll {
         let m = pdbv.app.roll_margin(s.w, s.h)
         return .Some((s.w - 2.0 * m, s.h - 2.0 * m, 12.0))
@@ -747,6 +764,18 @@ priv fn State.press(mut s: State, button: ui.Button, x: f32, y: f32) {
     s.held = .Some(Held { button, x, y, moved: false, grab: s.view.grab(x, s.h - y, s.w, s.h) })
 }
 
+/// Turns the distance that the wheel or two fingers went into whole steps of `size` points, up or
+/// down. What is left counts the next time, unless that goes the other way or changes something else.
+priv fn State.steps(mut s: State, what: Scrolled, distance: f32, size: f32) -> i64 {
+    let rest = if s.scrolled == what && s.scroll_rest * distance > 0.0 { s.scroll_rest } else { 0.0 }
+    // A little more, because the parts of a step don't add up exactly.
+    let sum = std.f32.clamp((rest + distance) / size, -100.0, 100.0)
+    let whole = (sum.abs() + 0.001).floor() * (if sum < 0.0 { -1.0 } else { 1.0 })
+    s.scrolled = what
+    s.scroll_rest = (sum - whole) * size
+    whole.to_i64()
+}
+
 priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.drawing {
         s.drawing = false
@@ -760,7 +789,11 @@ priv fn State.release(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if d.moved || s.tour is .Some(_) { return }
     let hit = s.atom_at(d.x, d.y)
     match d.button {
-        .Left => if hit is .Some(atom) { s.pick(atom) } else if s.element_at(d.x, d.y) is .Some(i) {
+        .Left => if hit is .Some(atom) && d.again {
+                // The atom moves away from the pointer.
+                s.hover = .None
+                s.act(.CenterAtom(atom), mut cmds)
+            } else if hit is .Some(atom) { s.pick(atom) } else if s.element_at(d.x, d.y) is .Some(i) {
                 s.act(.CopyAround(i), mut cmds)
                 // It may have moved away from the pointer.
                 s.axis = .None
@@ -857,6 +890,10 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.stale = true
         }
         .Down(button, x, y) => s.press(button, x, y)
+        .Again(x, y) => {
+            s.press(.Left, x, y)
+            if s.held is .Some(d) { s.held = .Some(Held { again: true, ..d }) }
+        }
         .Move(x, y, shift, ctrl) => s.move_to(x, y, shift, ctrl)
         .Up => s.release(mut cmds)
         .Leave => if s.held is .None {
@@ -866,14 +903,17 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Wheel(dy, shift, ctrl) => if dy != 0.0 {
             if shift {
-                s.view.slab(dy < 0.0)
+                let n = s.steps(.Slab, dy, NOTCH)
+                for _ in 0..n.abs() { s.view.slab(n < 0) }
                 s.tell()
-            } else if ctrl && s.view.wheel_level(dy < 0.0) {
+            } else if ctrl && s.view.shows_map() {
+                let n = s.steps(.Level, dy, NOTCH)
+                for _ in 0..n.abs() { let _ = s.view.wheel_level(n < 0) }
                 s.tell()
             } else {
                 // The wheel takes over from a glide.
                 s.settle()
-                s.zoom_left += if dy < 0.0 { 0.0953 } else { -0.0953 }
+                s.zoom_left -= 0.0953 * std.f32.clamp(dy / NOTCH, -10.0, 10.0)
             }
             s.stale = true
         }
@@ -898,12 +938,15 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let (_, p, area, h) = s.plot_at(g.dock)
             if p.atom_at(g.x, h - g.y, area) is .Some(atom) { s.pick_from_plot(atom) }
         }
-        .PlotWheel(i, x, y, closer) => if i < s.docks.len() {
-            let (plot, p, area, h) = s.plot_at(i)
-            s.view.zoom_plot(plot, p, x, h - y, area, closer)
+        .PlotWheel(i, x, y, distance) => if i < s.docks.len() {
+            let n = s.steps(.Plot(i), distance, NOTCH)
+            for _ in 0..n.abs() {
+                let (plot, p, area, h) = s.plot_at(i)
+                s.view.zoom_plot(plot, p, x, h - y, area, n < 0)
+            }
             s.plots_stale = true
         }
-        .Slide(by) => s.slide_to(s.first.to_i64() + by)
+        .Slide(distance) => s.slide_to(s.first.to_i64() + s.steps(.Strip, distance, NOTCH / 10.0))
         .Residue(r) => s.act(.Visit(r), mut cmds)
         .StripCell(i) => s.use_cell(i, mut cmds)
         .Guests => {

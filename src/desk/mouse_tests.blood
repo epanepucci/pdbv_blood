@@ -132,3 +132,60 @@ test "places are ticked, and only those become bookmarks" {
     send(mut s, .Dismiss)
     assert s.modal == .Papers
 }
+
+test "a double click centers on an atom" {
+    let s = two()
+    let (x, y) = place(s, 1)
+    send(mut s, .Down(.Left, x, y))
+    send(mut s, .Up)
+    assert s.view.picked == 1 && s.view.picks[0] == 1 && s.view.center.dist(s.view.at(1)) > 1.0
+    send(mut s, .Again(x, y))
+    send(mut s, .Up)
+    s.settle()
+    // It is selected once.
+    assert s.view.picked == 1 && s.view.center.dist(s.view.at(1)) < 0.001
+    // A drag right after a click still rotates.
+    let turn = s.view.turn
+    send(mut s, .Again(300.0, 300.0))
+    send(mut s, .Move(360.0, 300.0, false, false))
+    assert s.guide() is .Some(_)
+    send(mut s, .Up)
+    assert (s.view.turn.m[0] - turn.m[0]).abs() > 0.01
+}
+
+test "Shift and Ctrl take the place of the middle button" {
+    let s = two()
+    let t = two()
+    for m in [(true, false), (false, true)] {
+        let turn = s.view.turn
+        send(mut s, .Down(.Left, 300.0, 300.0))
+        send(mut s, .Move(340.0, 320.0, m.0, m.1))
+        assert s.guide() is .None
+        send(mut s, .Up)
+        send(mut t, .Down(.Middle, 300.0, 300.0))
+        send(mut t, .Move(340.0, 320.0, m.0, m.1))
+        send(mut t, .Up)
+        assert s.view.shift.dist(t.view.shift) < 0.001 && s.view.turn.m == turn.m && s.view.shift.dist(pdbv.chem.v3(0.0, 0.0, 0.0)) > 0.001
+    }
+}
+
+test "two fingers do as much as the wheel over the same distance" {
+    let s = two()
+    let t = two()
+    for shift in [false, true] {
+        send(mut s, .Wheel(-24.0, shift, false))
+        for _ in 0..16u64 { send(mut t, .Wheel(-1.5, shift, false)) }
+        for _ in 0..200u64 {
+            let _ = s.tick(0)
+            let _ = t.tick(0)
+        }
+        assert (s.view.scale() - t.view.scale()).abs() < 0.001 && s.view.far_plane == t.view.far_plane
+    }
+    assert (s.view.scale() / two().view.scale() - 1.1).abs() < 0.001 && s.view.far_plane == 52.0
+    // Back and forth starts a new step.
+    send(mut s, .Wheel(-20.0, true, false))
+    send(mut s, .Wheel(20.0, true, false))
+    assert s.view.far_plane == 52.0
+    send(mut s, .Wheel(4.0, true, false))
+    assert s.view.far_plane == 50.0
+}

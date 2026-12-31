@@ -196,7 +196,7 @@ pub fn strip(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         v.on_input { move e => match e.kind {
             // Names and runs of waters take their clicks themselves.
             .Down { button: .Left, .. } => if s.cell_at(e.x) is .Some(i) && !s.strip[i].wide() { .Send(.StripCell(i)) } else { .Pass },
-            .Wheel { dx, dy, .. } => .Send(.Slide(if dx + dy > 0.0 { 10 } else { -10 })),
+            .Wheel { dx, dy, .. } => .Send(.Slide(dx + dy)),
             _ => .Pass,
         } }
         v.row("beside", ui.Box { w: .Fixed(BESIDE), h: .Fixed(42.0), align: .Center, justify: .End }) { mut v =>

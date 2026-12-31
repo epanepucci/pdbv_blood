@@ -600,6 +600,7 @@ priv fn stage(s: State, mut v: ui.View<Msg>, t: ui.Theme, w: f32, h: f32) {
         }
     }
     v.on_input { move e => match e.kind {
+        .Down { button: .Left, clicks } if clicks > 1 => .Send(.Again(e.x, e.y)),
         .Down { button, .. } => .Send(.Down(button, e.x, e.y)),
         .Move => .Send(.Move(e.x, e.y, e.mods.shift, e.mods.cmd)),
         .Up { .. } | .Cancel => .Send(.Up),
@@ -634,7 +635,7 @@ priv fn dock(s: State, mut v: ui.View<Msg>, t: ui.Theme, left: f32, h: f32) {
                     .Down { button: .Right, .. } => .Send(.PlotMenu(i, e.rect.x + e.x, e.rect.y + e.y)),
                     .Move if held => .Send(.PlotMove(e.x, e.y)),
                     .Up { .. } | .Cancel if held => .Send(.PlotUp),
-                    .Wheel { dx, dy, .. } if dx + dy != 0.0 => .Send(.PlotWheel(i, e.x, e.y, dx + dy < 0.0)),
+                    .Wheel { dx, dy, .. } if dx + dy != 0.0 => .Send(.PlotWheel(i, e.x, e.y, dx + dy)),
                     _ => .Pass,
                 } }
             }

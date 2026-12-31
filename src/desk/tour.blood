@@ -8,7 +8,7 @@ pub const TOUR_CODE: str = "3POZ"
 
 /// A stop: its title, and what it says.
 const STOPS: [(str, str); 13] = [
-    ("The molecule", "This is the kinase domain of EGFR, a drug target in cancer, from entry 3POZ of the Protein Data Bank. Drag to rotate it and use the wheel to zoom. Drag with the middle button to move it. This works during the whole tour."),
+    ("The molecule", "This is the kinase domain of EGFR, a drug target in cancer, from entry 3POZ of the Protein Data Bank. Drag to rotate it and zoom with the wheel or two fingers. Drag with Shift held to move it. This works during the whole tour."),
     ("What is shown", "These switches turn the parts of the picture on and off. The tour has just turned on the ribbons: helices in red and strands in yellow. Backbone, all atoms and side chains are here too."),
     ("Colors of the ribbons", "Ribbons can have other colors. Rainbow goes from blue to red along the chain. In a moment the tour changes to B-factor, which shows how sure the position of each part is."),
     ("The sequence", "Every residue is here in order. Click one to go to it. Ligands lists the small molecules, such as the drug TAK-285, which the file calls 03P. The tour has just gone there and zoomed in."),
@@ -243,7 +243,7 @@ priv fn State.keep_mark(mut s: State, name: str, note: str) {
 /// What can be done during the tour: go on, end it, and look at the molecule from all sides.
 fn tour_takes(msg: Msg) -> bool {
     match msg {
-        .TourStep(_) | .TourEnd | .Dismiss | .Down(_, _, _) | .Move(_, _, _, _) | .Up | .Leave | .Wheel(_, _, _) => true,
+        .TourStep(_) | .TourEnd | .Dismiss | .Down(_, _, _) | .Again(_, _) | .Move(_, _, _, _) | .Up | .Leave | .Wheel(_, _, _) => true,
         .Do(a) => a == .Quit || a == .FullScreen,
         _ => false,
     }

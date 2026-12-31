@@ -54,14 +54,17 @@ build/pdbv --fetch 3POZ
 | --- | --- |
 | Left click | pick an atom |
 | Left drag | rotate (outside of the ball: roll), or draw a figure after pressing 1, 2 or 3 |
-| Middle click | center on an atom, without selecting it |
+| Double click | center on an atom |
+| Middle click | the same, without selecting it |
 | Right click | menu |
 | Right drag | rotate, in the same way |
-| Middle drag, or Shift + left or right drag | pan |
-| Wheel | zoom |
+| Shift + left or right drag, or middle drag | pan |
+| Ctrl + drag | move in depth |
+| Wheel, or two fingers on a trackpad | zoom |
 | Shift + wheel | thickness of the visible slab |
 | Ctrl + wheel | contour level of the electron density |
-| Ctrl + middle drag | move in depth |
+
+Nothing needs a middle button. Two fingers do all that the wheel does, also with Shift and Ctrl, and on plots and the sequence.
 
 To install pdbv for yourself, build it and run `./install.sh`. It copies `build/pdbv` to `~/.local/bin`, so that `pdbv` works in any folder if that is in your `PATH`, and it writes an icon and an entry for the applications of the desktop in `~/.local/share`. Wayland desktops take the icon of a window from there. Run it again after each build to install the new version. `./install.sh --remove` deletes all three.
 
