@@ -4,6 +4,8 @@
 
 A viewer for protein structures in PDB and mmCIF files.
 
+![The kinase domain of EGFR (3POZ) turning in pdbv: first as its trace, then as ribbons, and last with its surface colored by charge](movies/overview.webp)
+
 Author: Ezequiel Panepucci, [MAX IV Laboratory](https://www.maxiv.lu.se/), Lund University, Sweden
 
 pdbv is written in [Blood](https://github.com/anomalyco/blood) and has no C code of its own: it calls OpenGL 3.3, libcurl and the libraries of each system directly: X11, FreeType and fontconfig on Linux, Core Text on macOS. It is free software under the [GPL 3.0](#license).
@@ -69,6 +71,8 @@ Nothing needs a middle button. Two fingers do all that the wheel does, also with
 To install pdbv for yourself, build it and run `./install.sh`. It copies `build/pdbv` to `~/.local/bin`, so that `pdbv` works in any folder if that is in your `PATH`, and it writes an icon and an entry for the applications of the desktop in `~/.local/share`. Wayland desktops take the icon of a window from there. Run it again after each build to install the new version. `./install.sh --remove` deletes all three.
 
 Blood warns that Clang 23.1.6 can miscompile loops. `BLOOD_CC` names another Clang.
+
+`movies/record.py` records the movie above again, on a hidden display, for when the interface has changed. It runs on Linux and takes ffmpeg, and Xvfb or mutter with Xwayland.
 
 GitHub Actions checks, tests and builds each push on both systems, and draws a structure to a picture. Pushing a tag such as `v2.0.0`, with the same version in `package.blood`, makes a release.
 

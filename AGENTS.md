@@ -43,6 +43,7 @@ Before a commit: `check`, `test`, `lint` and `build` pass, the macOS code compil
 | `src/gfx`, `src/win` | geometry and matrices; OpenGL, fonts, bindings to the system |
 | `src/app` | `View`: what is shown, and everything that can be done with it (`Action`) |
 | `src/desk` | the window: `State`, messages, layout, commands, tips, help |
+| `movies` | the movies of the README, and the script that records them |
 | `ci` | setup, packaging and checks for GitHub Actions |
 
 Tests are beside the code, in `*_tests.blood`.
