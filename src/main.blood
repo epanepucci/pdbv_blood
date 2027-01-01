@@ -6,7 +6,7 @@ namespace pdbv
 
 const WELCOME: str = """
 
-    PDBV version 2.2
+    PDBV version 2.3
     By Ezequiel Horacio Panepucci
     MAX IV Laboratory - Lund University, Sweden
 

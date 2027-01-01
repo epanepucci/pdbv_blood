@@ -7,7 +7,7 @@
 /// SPDX-License-Identifier: GPL-3.0-only
 Package {
     name: "pdbv"
-    version: "2.2.0"
+    version: "2.3.0"
     src: "src"
     entry: "pdbv.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
