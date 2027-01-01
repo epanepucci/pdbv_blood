@@ -38,14 +38,15 @@ enum Change {
     TakeIn(Vec<Bookmark>)
 }
 
-priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("HOME") ?? "." }
+/// The user's home folder, where the settings and bookmarks live.
+fn home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("HOME") ?? "." }
 
 pub fn bookmark_folder() -> str needs { std.sys.Env } {
     "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${home()}/.local/share"}/pdbv/bookmarks"
 }
 
 /// A number for a text, always the same one (FNV-1a).
-priv fn digest(text: str) -> str {
+fn digest(text: str) -> str {
     let h: u64 = 0xcbf29ce484222325
     for b in std.bytes.of_str(text) { h = std.u64.wrapping_mul(h ^ b.to_u64(), 0x100000001b3) }
     let out = ""
@@ -53,8 +54,8 @@ priv fn digest(text: str) -> str {
     out
 }
 
-/// The name of the file for a structure without a PDB code.
-priv fn book_name(path: str) -> str {
+/// The name of the file that belongs to a path, which is short, plain and always the same.
+fn book_name(path: str) -> str {
     let name = ""
     for b in std.bytes.of_str(stem(path)) {
         if name.len() >= 40 { break }

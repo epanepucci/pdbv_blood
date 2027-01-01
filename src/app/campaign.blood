@@ -35,6 +35,9 @@ pub struct Dataset {
     pub rms: f32
     /// The map file that belongs to this dataset, when the folder has one.
     pub map: str
+    /// What the pipeline's table says about it, and which compound was soaked.
+    pub said: str = ""
+    pub compound: str = ""
 }
 
 /// A ligand that one dataset bound, as a residue of the campaign's `ligands`.
@@ -49,6 +52,9 @@ pub struct Hit {
     pub bfact: f32
     /// The site it belongs to, from 1.
     pub site: u64
+    /// What the scientist made of it, and why.
+    pub call: Call = .Nothing
+    pub comment: str = ""
 }
 
 /// A place on the protein where fragments bind. "Site" on the screen; `Site` is the one atom that
@@ -77,6 +83,11 @@ pub struct Campaign {
     files: Vec<str>
     /// The map files of the folder, to be given to the datasets they belong to.
     maps: Vec<str>
+    /// What the pipeline's tables say, by dataset, and how many rows named no dataset of the
+    /// folder. What was said in pdbv before, by hit.
+    table: Vec<(str, str, str)> = []
+    pub stray: u64 = 0
+    verdicts: Vec<Verdict> = []
     pub read: u64 = 0
     /// What the reference gives: its cell, the operations of its crystal, and where its C-alphas are.
     cell: Option<pdbv.chem.UnitCell>
@@ -218,6 +229,27 @@ pub fn pick_map(path: str, name: str, maps: [str]) -> str {
     best
 }
 
+/// Takes in what the pipeline's tables say and what was said in pdbv before, before the datasets
+/// are read. Rows that name no dataset of the folder are counted when the reading is done.
+pub fn Campaign.told(mut c: Campaign, move table: Vec<(str, str, str)>, move verdicts: Vec<Verdict>) {
+    c.table = move table
+    c.verdicts = move verdicts
+}
+
+/// What a hit is called in the file of verdicts: its dataset and its ligand.
+pub fn Campaign.key_of(c: Campaign, hit: u64) -> str { "${c.datasets[c.hits[hit].dataset].name} ${c.hits[hit].code}" }
+
+/// Rows of the tables that name no dataset that was read.
+priv fn Campaign.count_stray(mut c: Campaign) {
+    let stray: u64 = 0
+    for row in c.table {
+        let known = false
+        for d in c.datasets { if d.name.lower() == row.0.lower() { known = true } }
+        if !known { stray += 1 }
+    }
+    c.stray = stray
+}
+
 /// Reads up to `most` of the datasets that are left. Returns whether all of them have been read.
 pub fn Campaign.read_more(mut c: Campaign, reference: pdbv.chem.Model, most: u64) -> bool needs { std.sys.Fs } {
     let done: u64 = 0
@@ -271,10 +303,27 @@ fn Campaign.take(mut c: Campaign, reference: pdbv.chem.Model, m: pdbv.chem.Model
     }
     let name = dataset_name(path)
     let map = pick_map(path, name, c.maps)
+    // What the pipeline's table says about this dataset, if it names it.
+    let said = ""
+    let compound = ""
+    for row in c.table {
+        if row.0.lower() != name.lower() { continue }
+        if said == "" { said = row.1.clone() }
+        if compound == "" { compound = row.2.clone() }
+    }
     c.datasets.push(Dataset {
         file: path.clone(), name, resolution: m.resolution
-        hits: found.len(), how, rms, map
+        hits: found.len(), how, rms, map, said, compound
     })
+    // What was said in pdbv about these hits before.
+    for k in first..c.hits.len() {
+        let key = c.key_of(k)
+        for v in c.verdicts {
+            if v.key != key { continue }
+            c.hits[k].call = call_of(v.call)
+            c.hits[k].comment = v.comment.clone()
+        }
+    }
 }
 
 /// Groups the hits into sites: two are in one site when their middles are within `reach`. The sites
@@ -359,7 +408,7 @@ pub fn Dataset.frame_text(d: Dataset) -> str {
 const SAME: f32 = 0.6
 
 /// The residues of the reference that a residue of `ligands` touches.
-priv fn Campaign.touching(c: Campaign, reference: pdbv.chem.Model, residue: u64, near: f32) -> Vec<u64> {
+fn Campaign.touching(c: Campaign, reference: pdbv.chem.Model, residue: u64, near: f32) -> Vec<u64> {
     let (from, to) = c.ligands.span(residue)
     let out: Vec<u64> = []
     for r in 1..reference.residues() + 1 {
@@ -403,7 +452,10 @@ pub fn View.read_campaign(mut v: View, most: u64) -> bool needs { std.sys.Fs } {
     match move v.campaign {
         .Some(c) => {
             done = c.read_more(v.model, most)
-            if done { c.group(v.model, v.site_reach, v.near_radius) }
+            if done {
+                c.group(v.model, v.site_reach, v.near_radius)
+                c.count_stray()
+            }
             v.campaign = .Some(move c)
         }
         .None => v.campaign = .None,
@@ -568,7 +620,9 @@ pub fn View.hit_text(v: View, k: u64) -> str {
     let site = if h.site > 0 { " at site ${h.site}" } else { "" }
     // A dataset that was moved into the reference's frame says so, because that can go wrong.
     let frame = if d.how == .Same { "" } else { " (${d.frame_text()})" }
-    "${d.name}: ${h.code}$site$occupancy${if touches == "" { "" } else { ", touching $touches" }}$frame"
+    let said = if d.said == "" { "" } else { ", ${d.said.lower()} in the table" }
+    let call = if h.call == .Nothing { "" } else { ", called a ${h.call.text()}" }
+    "${d.name}: ${h.code}$site$occupancy${if touches == "" { "" } else { ", touching $touches" }}$frame$said$call"
 }
 
 /// Shows the residues of the reference that line the chosen hit, as the neighbours of a residue are
@@ -602,6 +656,54 @@ pub fn View.hit_name(v: View) -> str {
     let .Some(c) = v.campaign else { return "" }
     if v.hit == 0 || v.hit > c.hits.len() { return "" }
     "${c.datasets[c.hits[v.hit - 1].dataset].name} ${c.hits[v.hit - 1].code}"
+}
+
+/// Says what the scientist makes of the hit that is shown. The desk keeps it in its own file.
+pub fn View.say_hit(mut v: View, call: Call) {
+    if !v.has_campaign() { return }
+    if v.hit == 0 {
+        v.message = "Go to a hit first"
+        v.bell = true
+        return
+    }
+    let hit = v.hit
+    let name = v.hit_name()
+    match move v.campaign {
+        .Some(c) => {
+            c.hits[hit - 1].call = call
+            v.campaign = .Some(move c)
+        }
+        .None => v.campaign = .None,
+    }
+    v.message = if call == .Nothing { "$name: nothing said" } else { "$name: ${call.text()}" }
+}
+
+/// Keeps a remark about the hit that is shown.
+pub fn View.comment_hit(mut v: View, comment: str) {
+    if !v.has_campaign() || v.hit == 0 { return }
+    let hit = v.hit
+    let name = v.hit_name()
+    match move v.campaign {
+        .Some(c) => {
+            c.hits[hit - 1].comment = comment.trim()
+            v.campaign = .Some(move c)
+        }
+        .None => v.campaign = .None,
+    }
+    v.message = if comment.trim() == "" { "$name: the remark is gone" } else { "$name: ${comment.trim()}" }
+}
+
+/// What the scientist made of the hit that is shown, and the remark that goes with it.
+pub fn View.hit_call(v: View) -> Call {
+    let .Some(c) = v.campaign else { return .Nothing }
+    if v.hit == 0 || v.hit > c.hits.len() { return .Nothing }
+    c.hits[v.hit - 1].call
+}
+
+pub fn View.hit_comment(v: View) -> str {
+    let .Some(c) = v.campaign else { return "" }
+    if v.hit == 0 || v.hit > c.hits.len() { return "" }
+    c.hits[v.hit - 1].comment.clone()
 }
 
 /// Keeps which hit and site were shown, so that undo can bring them back.

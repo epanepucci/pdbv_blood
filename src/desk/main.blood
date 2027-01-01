@@ -67,7 +67,7 @@ const BATCH: u64 = 10
 
 /// Reads a folder of structures as a fragment screening campaign. The structure that is open is the
 /// reference that the hits are shown on; without one, the first file of the folder is opened.
-priv fn State.start_campaign(mut s: State, folder: str) needs { std.sys.Fs } {
+priv fn State.start_campaign(mut s: State, folder: str) needs { std.sys.Fs, std.sys.Env } {
     // A folder that is typed needn't be one that can be resolved; then it is taken as it is.
     let path = std.sys.Fs.resolve(if folder == "" { "." } else { folder }) catch { std.sys.IoError { .. } => folder.clone() }
     let files = match pdbv.app.campaign_files(path) {
@@ -81,12 +81,40 @@ priv fn State.start_campaign(mut s: State, folder: str) needs { std.sys.Fs } {
         s.open(files[0].clone())
         if s.view.model.len() == 0 { return }
     }
-    s.view.use_campaign(pdbv.app.Campaign.new(path, move files, pdbv.app.campaign_maps(path), s.view.model))
+    let campaign = pdbv.app.Campaign.new(path, move files, pdbv.app.campaign_maps(path), s.view.model)
+    // What the pipeline's tables say, and what was said in pdbv about this folder before.
+    campaign.told(pdbv.app.campaign_table(path), pdbv.app.read_verdicts(pdbv.app.verdicts_path(path)))
+    s.view.use_campaign(move campaign)
     s.hits = true
     s.settings = false
     s.marks = false
     s.rewind = true
     s.read_campaign()
+}
+
+/// Keeps what was said about the hit that is shown, in pdbv's own folder.
+priv fn State.save_verdict(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let .Some(c) = s.view.campaign else { return }
+    if s.view.hit == 0 || s.view.hit > c.hits.len() { return }
+    let path = pdbv.app.verdicts_path(c.folder)
+    let said = pdbv.app.Verdict {
+        key: c.key_of(s.view.hit - 1), call: c.hits[s.view.hit - 1].call.text()
+        comment: c.hits[s.view.hit - 1].comment.clone()
+    }
+    let why = pdbv.app.keep_verdict(path, c.folder, said)
+    if why is .Some(trouble) { s.notify(trouble, true) }
+}
+
+/// Writes the hits of the campaign as a table, in the folder the program was started in.
+priv fn State.export_hits(mut s: State) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(c) = s.view.campaign else {
+        s.notify("Open a campaign first", true)
+        return
+    }
+    let name = "${pdbv.app.stem(c.folder)}_hits.csv"
+    let text = s.view.hits_csv()
+    s.view.write(name, std.bytes.of_str(text))
+    s.tell()
 }
 
 /// Shows the map of the dataset whose hit is shown, when the folder holds one and it isn't shown
@@ -308,7 +336,7 @@ priv fn State.start_tour(mut s: State, mut net: pdbv.net.Net) needs { pdbv.net.C
 }
 
 /// Does the work that needs files or other programs.
-priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper: Paper) needs { pdbv.net.Curl, pdbv.win.C, std.Unsafe, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper: Paper) needs { pdbv.net.Curl, pdbv.win.C, std.Unsafe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let tasks = std.mem.take(mut s.todo)
     for t in tasks {
         match t {
@@ -365,6 +393,8 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
             .Campaign(folder) => s.start_campaign(folder),
             .MoreCampaign => s.read_campaign(),
             .HitMap => s.hit_map(),
+            .SaveVerdict => s.save_verdict(),
+            .ExportHits => s.export_hits(),
             .OpenMap(path) => {
                 s.view.open_map(path, s.map_difference)
                 s.tell()

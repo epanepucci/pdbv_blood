@@ -789,6 +789,7 @@ pub fn View.act(mut v: View, action: Action) {
         .ShowSite(s) => v.show_site(s),
         .StepHit(by) => v.step_hit(by),
         .HitNeighbours => v.hit_neighbours(),
+        .SayHit(call) => v.say_hit(call),
         .ClearCampaign => v.clear_campaign(),
         .RemoveResidue => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum

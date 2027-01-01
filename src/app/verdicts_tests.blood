@@ -1,0 +1,58 @@
+namespace pdbv.app
+
+test "a table is read as rows, with what the fields hold" {
+    let rows = csv_rows("a,b,c\n1,\"two, and more\",3\r\n\"say \"\"hi\"\"\",,x\n")
+    assert rows.len() == 3
+    assert rows[0] == ["a", "b", "c"]
+    assert rows[1] == ["1", "two, and more", "3"]
+    assert rows[2] == ["say \"hi\"", "", "x"]
+    // An empty line is not a row, and the last line needs no newline.
+    let more = csv_rows("a\n\nb")
+    assert more.len() == 2 && more[0] == ["a"] && more[1] == ["b"]
+    assert csv_rows("") .len() == 0
+}
+
+test "what a pipeline's table says is found by the names of its columns" {
+    let said = table_says(csv_rows("Dtag,Ligand Confidence,Compound,other\nx1,High,Z1234,8\nx2,Low,Z5,9\n,High,Z6,1\n"))
+    assert said.len() == 2
+    assert said[0] == ("x1", "High", "Z1234") && said[1] == ("x2", "Low", "Z5")
+    // The columns can be called other things, and a row that stops early is taken as far as it goes.
+    let other = table_says(csv_rows("name,verdict\nx1,hit\nx2\n"))
+    assert other.len() == 2 && other[0] == ("x1", "hit", "") && other[1] == ("x2", "", "")
+    // Without a column for the dataset a table says nothing, and so does a table without rows.
+    assert table_says(csv_rows("a,b\n1,2\n")).len() == 0
+    assert table_says(csv_rows("dtag,verdict\n")).len() == 0
+}
+
+test "what is said about a hit is kept in pdbv's own file" {
+    provide { std.sys.MemFs } {
+        let path = "/data/pdbv/campaigns/c.json"
+        assert read_verdicts(path).len() == 0
+        assert keep_verdict(path, "/c", Verdict { key: "x1 LIG", call: "hit", comment: "binds in the pocket" }) is .None
+        assert keep_verdict(path, "/c", Verdict { key: "x2 FRG", call: "no" }) is .None
+        let kept = read_verdicts(path)
+        assert kept.len() == 2
+        assert kept[0].key == "x1 LIG" && kept[0].call == "hit" && kept[0].comment == "binds in the pocket"
+        assert kept[1].key == "x2 FRG" && kept[1].call == "no"
+        // Saying something else about the same hit replaces it, and saying nothing takes it away.
+        assert keep_verdict(path, "/c", Verdict { key: "x1 LIG", call: "maybe" }) is .None
+        assert read_verdicts(path)[0].call == "maybe"
+        assert keep_verdict(path, "/c", Verdict { key: "x1 LIG" }) is .None
+        let left = read_verdicts(path)
+        assert left.len() == 1 && left[0].key == "x2 FRG"
+        // A file that makes no sense is taken to say nothing, so that the campaign still opens.
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("{not json"))?
+        assert read_verdicts(path).len() == 0
+        assert call_of("Hit") == .Hit && call_of("maybe") == .Maybe && call_of("no") == .No && call_of("?") == .Nothing
+        assert Call.text(.Hit) == "hit" && Call.text(.Nothing) == ""
+    }
+}
+
+test "a table keeps letters that are not plain ASCII" {
+    let rows = csv_rows("name,what\nx1,\"CYS 145A, ASN 142A …\"\n")
+    assert rows[1][1] == "CYS 145A, ASN 142A …"
+    // What is read is what is written again.
+    let again = csv_rows(csv_line(["a, b", "CYS 145A …", "say \"so\""]))
+    assert again.len() == 1 && again[0] == ["a, b", "CYS 145A …", "say \"so\""]
+}
+

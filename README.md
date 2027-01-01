@@ -199,6 +199,19 @@ ligands that all the datasets bound are then shown together, in blue, on one str
 - Ctrl K finds a hit by its dataset or its ligand, such as `5RG1` or `T9J`.
 - The fragments are a picture only: their atoms can't be selected or measured, and the structure
   that is open is the only one whose atoms can.
+- A `.csv` beside the models, or one level down, is read as the pipeline's own table: the dataset
+  by a column called `dtag`, `dataset`, `crystal`, `sample`, `name` or `file`, and what it made of
+  it by `ligand confidence`, `verdict`, `hit`, `status` or `ligand placed`, with the compound by
+  `compound`, `ligand`, `fragment` or `smiles`. What it says about a dataset is shown with the hit.
+  Rows that name no dataset of the folder are counted and left alone, since a file is not to be
+  trusted over what is actually there.
+- The scientist's own verdict — hit, maybe, no — and a remark go with each hit, from the panel or
+  Ctrl K. They are kept in `~/.local/share/pdbv/campaigns`, beside the bookmarks: **nothing is ever
+  written in the campaign's folder**.
+- "Write a table" puts all of it in `<folder>_hits.csv`, in the folder pdbv was started in: the
+  dataset, the ligand, the site and what lines it, the occupancy, the B-factor, the resolution, how
+  the dataset was brought into the frame, what the pipeline said, the verdict, the remark, and every
+  residue the fragment touches. Such a file is not read back in as a pipeline's table.
 - Bookmarks keep the campaign's folder and which hit or site was shown, and find it again when the
   same campaign is open.
 - Going to a hit shows the map of its dataset, when one lies beside the model: a file of the

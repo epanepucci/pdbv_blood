@@ -194,7 +194,13 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("all", "Show the fragments of every dataset at once", .ShowHit(0))
     g.base = hits.child("around")
     g.act("beside", "Add the residues within ${pdbv.plots.fixed(v.near_radius, 0, 1)} Å of the hit", .HitNeighbours)
+    g.base = hits.child("call")
+    g.act("hit", "This fragment is bound: a hit", .SayHit(.Hit))
+    g.act("maybe", "This fragment may be bound", .SayHit(.Maybe))
+    g.act("no", "This fragment isn't bound", .SayHit(.No))
+    g.add("why", "A remark about this hit, kept with the verdict", "")
     g.base = hits.child("drop")
+    g.add("export", "Write the hits out as a table, in the folder pdbv was started in", "")
     g.act("clear", "Take the hits away", .ClearCampaign)
 
     let marks = main.child("body").child("marks")

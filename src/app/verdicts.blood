@@ -1,0 +1,228 @@
+/// What is made of the hits of a campaign: what the pipeline's table says, what the scientist
+/// says in pdbv, and the table that can be written out. Nothing is ever written in the campaign's
+/// own folder.
+namespace pdbv.app
+
+/// What the scientist makes of a hit.
+@derive(Copy, std.Eq)
+pub enum Call { Nothing, Hit, Maybe, No }
+
+pub fn Call.text(c: Call) -> str {
+    match c {
+        .Nothing => "",
+        .Hit => "hit",
+        .Maybe => "maybe",
+        .No => "no",
+    }
+}
+
+pub fn call_of(text: str) -> Call {
+    match text.trim().lower() {
+        "hit" => .Hit,
+        "maybe" => .Maybe,
+        "no" => .No,
+        _ => .Nothing,
+    }
+}
+
+/// What pdbv keeps about one hit, by the dataset and the ligand it belongs to.
+@derive(std.Json)
+pub struct Verdict {
+    pub key: str = ""
+    pub call: str = ""
+    pub comment: str = ""
+}
+
+/// The file of one campaign.
+@derive(std.Json)
+pub struct Verdicts {
+    pub version: u64 = 1
+    pub folder: str = ""
+    pub verdicts: Vec<Verdict> = []
+}
+
+/// Where what the scientist said is kept: beside the bookmarks, never in the campaign's folder.
+pub fn verdicts_folder() -> str needs { std.sys.Env } {
+    "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${home()}/.local/share"}/pdbv/campaigns"
+}
+
+pub fn verdicts_path(folder: str) -> str needs { std.sys.Env } { "${verdicts_folder()}/${book_name(folder)}.json" }
+
+/// What was said about this campaign before. A file that can't be read or understood is taken to
+/// say nothing, so that a campaign still opens.
+pub fn read_verdicts(path: str) -> Vec<Verdict> needs { std.sys.Fs } {
+    if !exists(path) { return [] }
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return [] }
+    let kept = std.json.decode_bytes<Verdicts>(data) catch { std.json.Bad { .. } => return [] }
+    if kept.version > 1 { return [] }
+    kept.verdicts.clone()
+}
+
+/// Keeps what was said about one hit, leaving the rest as they are. Returns why it can't.
+pub fn keep_verdict(path: str, folder: str, said: Verdict) -> Option<str> needs { std.sys.Fs } {
+    let cut = path.rfind("/") ?? return .Some("Can't write $path")
+    let dir = path[0..cut].clone()
+    let done = try {
+        std.sys.Fs.make_dir_all(dir)?
+        let out: Vec<Verdict> = [v.clone() for v in read_verdicts(path) if v.key != said.key]
+        if said.call != "" || said.comment != "" { out.push(said.clone()) }
+        out.sort_by { a, b => a.key.cmp(b.key) }
+        let kept = Verdicts { version: 1, folder: folder.clone(), verdicts: move out }
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode_pretty(kept)))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if done { .None } else { .Some("Can't write $path") }
+}
+
+priv const QUOTE: u8 = 34
+priv const COMMA: u8 = 44
+priv const NEWLINE: u8 = 10
+priv const RETURN: u8 = 13
+
+/// The rows of a table as a CSV file writes it: fields parted by commas, and a field in quotes
+/// when it holds a comma, a quote of its own, doubled, or a line of its own. Every mark it is cut
+/// at is plain ASCII, so the letters of other writing systems come through as they are.
+pub fn csv_rows(text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let field = ""
+    let start: u64 = 0
+    let quoted = false
+    let any = false
+    let bytes = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if quoted {
+            if b != QUOTE {
+                i += 1
+                continue
+            }
+            field.push(text[start..i])
+            // Two quotes in a row are one quote of the field.
+            if i + 1 < bytes.len() && bytes[i + 1] == QUOTE {
+                field.push("\"")
+                i += 2
+            } else {
+                quoted = false
+                i += 1
+            }
+            start = i
+            continue
+        }
+        if b == QUOTE {
+            field.push(text[start..i])
+            quoted = true
+            any = true
+            i += 1
+            start = i
+        } else if b == COMMA {
+            field.push(text[start..i])
+            row.push(move field)
+            field = ""
+            any = true
+            i += 1
+            start = i
+        } else if b == NEWLINE || b == RETURN {
+            field.push(text[start..i])
+            i += 1
+            if b == RETURN && i < bytes.len() && bytes[i] == NEWLINE { i += 1 }
+            start = i
+            if any || field != "" {
+                row.push(move field)
+                out.push(std.mem.take(mut row))
+            }
+            field = ""
+            any = false
+        } else { i += 1 }
+    }
+    field.push(text[start..bytes.len()])
+    if any || field != "" {
+        row.push(move field)
+        out.push(move row)
+    }
+    out
+}
+
+/// The names that a table's column can have for the dataset, for what was made of it, and for the
+/// compound that was soaked.
+const NAME_COLUMNS: [str; 8] = ["dtag", "dataset", "crystal", "crystal_id", "crystalname", "sample", "name", "file"]
+const CALL_COLUMNS: [str; 6] = ["ligand confidence", "confidence", "verdict", "ligand placed", "hit", "status"]
+const WHAT_COLUMNS: [str; 6] = ["compound", "compound code", "compoundcode", "ligand", "fragment", "smiles"]
+
+priv fn column_of(head: [str], names: [str]) -> Option<u64> {
+    for name in names { for i in 0..head.len() { if head[i].trim().lower() == name { return .Some(i) } } }
+    .None
+}
+
+/// What a pipeline's table says: for each row, the dataset it names, what was made of it, and the
+/// compound. A table without a column for the dataset says nothing.
+pub fn table_says(rows: [Vec<str>]) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    if rows.len() < 2 { return out }
+    let who = column_of(rows[0], NAME_COLUMNS) ?? return out
+    let call = column_of(rows[0], CALL_COLUMNS)
+    let what = column_of(rows[0], WHAT_COLUMNS)
+    for r in 1..rows.len() {
+        let row: view Vec<str> = rows[r]
+        if who >= row.len() { continue }
+        let name = row[who].trim()
+        if name == "" { continue }
+        let said = if call is .Some(i) && i < row.len() { row[i].trim() } else { "" }
+        let compound = if what is .Some(i) && i < row.len() { row[i].trim() } else { "" }
+        out.push((name, said, compound))
+    }
+    out
+}
+
+/// A field as a CSV file holds it.
+priv fn csv_field(text: str) -> str {
+    if !(text.contains(",") || text.contains("\"") || text.contains("\n")) { return text.clone() }
+    let out = "\""
+    let bytes = std.bytes.of_str(text)
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] != QUOTE { continue }
+        out.push(text[start..i + 1])
+        out.push("\"")
+        start = i + 1
+    }
+    out.push(text[start..bytes.len()])
+    out.push("\"")
+    out
+}
+
+priv fn csv_line(fields: [str]) -> str {
+    let out = ""
+    for i in 0..fields.len() {
+        if i > 0 { out.push(",") }
+        out.push(csv_field(fields[i]))
+    }
+    out.push("\n")
+    out
+}
+
+/// The hits of the campaign as a table: one row for each, with where it sits, what it is, how its
+/// dataset was brought into the frame, what the pipeline said and what the scientist said.
+pub fn View.hits_csv(v: View) -> str {
+    let out = csv_line([
+        "dataset", "ligand", "site", "lining", "occupancy", "b_factor", "resolution",
+        "frame", "rms", "pipeline", "compound", "verdict", "comment", "touching",
+    ])
+    let .Some(c) = v.campaign else { return out }
+    for k in 0..c.hits.len() {
+        let h: view Hit = c.hits[k]
+        let d: view Dataset = c.datasets[h.dataset]
+        out.push(csv_line([
+            d.name.clone(), h.code.clone(), "${h.site}"
+            if h.site > 0 { c.sites[h.site - 1].lining.clone() } else { "" }
+            pdbv.plots.fixed(h.occ, 0, 2), pdbv.plots.fixed(h.bfact, 0, 1)
+            if d.resolution is .Some(r) { pdbv.plots.fixed(r, 0, 2) } else { "" }
+            d.frame_text(), if d.how == .Same { "" } else { pdbv.plots.fixed(d.rms, 0, 2) }
+            d.said.clone(), d.compound.clone(), h.call.text(), h.comment.clone()
+            // A table is read by a program, so every residue it touches is named.
+            named_residues(v.model, c.touching(v.model, c.hits[k].residue, v.near_radius), 200),
+        ]))
+    }
+    out
+}

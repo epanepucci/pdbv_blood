@@ -109,7 +109,15 @@ pub fn commands(s: State) -> Vec<Choice> {
             out.push(command("Campaign: next hit", "", .StepHit(1)))
             out.push(command("Campaign: previous hit", "", .StepHit(-1)))
             out.push(switch("Campaign: all hits at once", "", v.hit == 0 && v.hit_site == 0, .ShowHit(0)))
-            if v.hit > 0 { out.push(command("Campaign: add the residues around ${v.hit_name()}", "", .HitNeighbours)) }
+            if v.hit > 0 {
+                out.push(command("Campaign: add the residues around ${v.hit_name()}", "", .HitNeighbours))
+                let call = v.hit_call()
+                out.push(switch("Campaign: call ${v.hit_name()} a hit", "", call == .Hit, .SayHit(if call == .Hit { .Nothing } else { .Hit })))
+                out.push(switch("Campaign: call ${v.hit_name()} a maybe", "", call == .Maybe, .SayHit(if call == .Maybe { .Nothing } else { .Maybe })))
+                out.push(switch("Campaign: call ${v.hit_name()} no hit", "", call == .No, .SayHit(if call == .No { .Nothing } else { .No })))
+                out.push(Choice { label: "Campaign: a remark about ${v.hit_name()}…", keys: "", on: v.hit_comment() != "", msg: .Comment })
+            }
+            out.push(Choice { label: "Campaign: write the hits out as a table", keys: "", on: false, msg: .ExportHits, more: "a CSV file in the folder pdbv was started in" })
             for i in 0..c.sites.len() {
                 let p: view pdbv.app.Pocket = c.sites[i]
                 out.push(Choice {

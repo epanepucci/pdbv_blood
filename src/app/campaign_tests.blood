@@ -289,3 +289,50 @@ test "a dataset takes the map file that lies beside it" {
         assert v.map_name(false) == "refine_event.ccp4"
     }
 }
+
+test "a campaign takes in what the table says, and gives back a table of its own" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [])),
+            ("b.pdb", dataset_text(plain, "A", [("LIG", site_a(), 0.55)])),
+            ("c.pdb", dataset_text(plain, "A", [("FRG", site_b(), 1.0)])),
+        ])?
+        std.sys.Fs.write_atomic("/c/inspect.csv", std.bytes.of_str(
+            "dtag,Ligand Confidence,Compound\nb,High,\"Z1, big\"\nc,Low,Z2\nnot_here,High,Z3\n"))?
+        // What pdbv said about these hits before it was last closed.
+        let kept = "/data/pdbv/campaigns/c.json"
+        assert keep_verdict(kept, "/c", Verdict { key: "b LIG", call: "hit", comment: "in the pocket" }) is .None
+
+        let .Ok(files) = campaign_files("/c") else { assert false }
+        let c0 = Campaign.new("/c", move files, campaign_maps("/c"), v.model)
+        c0.told(campaign_table("/c"), read_verdicts(kept))
+        v.use_campaign(move c0)
+        while !v.read_campaign(2) {}
+        let .Some(c) = v.campaign else { assert false }
+        assert c.datasets[1].name == "b" && c.datasets[1].said == "High" && c.datasets[1].compound == "Z1, big"
+        assert c.datasets[2].said == "Low"
+        // A row that names no dataset of the folder is counted, not used.
+        assert c.stray == 1
+        assert c.hits[0].call == .Hit && c.hits[0].comment == "in the pocket"
+        assert c.hits[1].call == .Nothing
+
+        // What is said in pdbv goes to the hit that is shown.
+        v.act(.SayHit(.Maybe))
+        assert v.bell && v.message == "Go to a hit first"
+        v.act(.ShowHit(2))
+        v.act(.SayHit(.Maybe))
+        assert v.hit_call() == .Maybe && v.message == "c FRG: maybe"
+        v.comment_hit("  only half of it  ")
+        assert v.hit_comment() == "only half of it"
+        assert v.hit_text(2).contains("called a maybe") && v.hit_text(2).contains("low in the table")
+
+        let table = v.hits_csv()
+        let rows = csv_rows(table)
+        assert rows.len() == 3 && rows[0][0] == "dataset" && rows[0][11] == "verdict"
+        assert rows[1][0] == "b" && rows[1][1] == "LIG" && rows[1][2] == "1" && rows[1][4] == "0.55"
+        assert rows[1][9] == "High" && rows[1][10] == "Z1, big" && rows[1][11] == "hit" && rows[1][12] == "in the pocket"
+        assert rows[2][0] == "c" && rows[2][11] == "maybe" && rows[2][12] == "only half of it"
+        assert rows[1][13] == "ALA 2A"
+    }
+}

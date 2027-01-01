@@ -176,24 +176,48 @@ pub fn read_model(path: str) -> Result<pdbv.chem.Model, str> needs { std.sys.Fs 
     .Ok(move m)
 }
 
-/// The map files of a campaign, in the folder and one level down, for the datasets that have one.
-pub fn campaign_maps(folder: str) -> Vec<str> needs { std.sys.Fs } {
+/// The files of a campaign's folder, and of one level down, that `wanted` takes.
+priv fn campaign_kind(folder: str, wanted: |str| -> bool) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let here = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return out }
     let folders: Vec<str> = []
     for e in here {
         if e.name.starts_with(".") { continue }
-        if e.kind == .Dir { folders.push("$folder/${e.name}") } else if is_map(e.name) { out.push("$folder/${e.name}") }
+        if e.kind == .Dir { folders.push("$folder/${e.name}") } else if wanted(e.name) { out.push("$folder/${e.name}") }
     }
     folders.sort()
     for under in folders {
+        // A folder that can't be read holds nothing, as far as this goes.
         let inside = std.sys.Fs.list(under) catch { std.sys.IoError { .. } => continue }
-        let maps: Vec<str> = []
-        for e in inside { if e.kind != .Dir && !e.name.starts_with(".") && is_map(e.name) { maps.push("$under/${e.name}") } }
-        maps.sort()
-        for path in maps { out.push(path.clone()) }
+        let found: Vec<str> = []
+        for e in inside { if e.kind != .Dir && !e.name.starts_with(".") && wanted(e.name) { found.push("$under/${e.name}") } }
+        found.sort()
+        for path in found { out.push(path.clone()) }
     }
     out.sort()
+    out
+}
+
+/// The map files of a campaign, in the folder and one level down, for the datasets that have one.
+pub fn campaign_maps(folder: str) -> Vec<str> needs { std.sys.Fs } { campaign_kind(folder, is_map) }
+
+/// Whether a file name is a table that a pipeline wrote. What pdbv writes out itself is left
+/// alone, so that it never reads its own verdicts back as the pipeline's.
+pub fn is_table(name: str) -> bool {
+    let n = name.lower()
+    n.ends_with(".csv") && !n.ends_with("_hits.csv")
+}
+
+/// What the tables of a campaign folder say about its datasets: the dataset, what was made of it,
+/// and the compound. A table that can't be read or that names no dataset column says nothing.
+pub fn campaign_table(folder: str) -> Vec<(str, str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str, str)> = []
+    for path in campaign_kind(folder, is_table) {
+        let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => continue }
+        let text = std.text.from_utf8(data) catch { std.Malformed { .. } => continue }
+        let said = table_says(csv_rows(text))
+        for row in said { out.push(row.clone()) }
+    }
     out
 }
 

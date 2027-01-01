@@ -66,6 +66,8 @@ pub enum Action {
     StepHit(i32)
     /// Shows the residues of the structure that line the hit that is shown.
     HitNeighbours
+    /// Says what the hit that is shown is: a hit, a maybe, or no.
+    SayHit(Call)
     ClearCampaign
     PromptResidue
     /// Asks for the code of an entry to fetch.

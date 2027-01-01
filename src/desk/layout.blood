@@ -340,14 +340,28 @@ priv fn hits(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
                 v.row("around", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
                     tool(mut v, "beside", "Residues around it", false, true, t, .Do(.HitNeighbours))
                 }
+                let call = v0.hit_call()
+                v.row("call", ui.Box { h: .Fixed(30.0), align: .Center, gap: 2.0 }) { mut v =>
+                    tool(mut v, "hit", "Hit", call == .Hit, true, t, .Do(.SayHit(if call == .Hit { .Nothing } else { .Hit })))
+                    tool(mut v, "maybe", "Maybe", call == .Maybe, true, t, .Do(.SayHit(if call == .Maybe { .Nothing } else { .Maybe })))
+                    tool(mut v, "no", "No", call == .No, true, t, .Do(.SayHit(if call == .No { .Nothing } else { .No })))
+                    v.space()
+                    tool(mut v, "why", "Remark…", v0.hit_comment() != "", true, t, .Comment)
+                }
+                if v0.hit_comment() != "" {
+                    v.col("remark", ui.Box { pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+                        paragraph(mut v, v0.hit_comment(), dim, 100)
+                    }
+                }
             }
         }
         let apart: u64 = 0
         for d in c.datasets { if d.how == .Apart { apart += 1 } }
-        if apart > 0 || c.unread.len() > 0 {
+        if apart > 0 || c.unread.len() > 0 || c.stray > 0 {
             v.col("trouble", ui.Box { pad: ui.Insets.xy(8.0, 2.0), gap: 2.0 }) { mut v =>
                 if apart > 0 { v.text("apart", "${plural(apart, "dataset")} that don't fit this one", dim) }
                 if c.unread.len() > 0 { v.text("unread", "${plural(c.unread.len(), "file")} couldn't be read", dim) }
+                if c.stray > 0 { v.text("stray", "Tables: ${plural(c.stray, "row")} without a dataset here", dim) }
             }
         }
         for i in 0..c.sites.len() {
@@ -369,12 +383,15 @@ priv fn hits(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
                         radius: 6.0, pad: ui.Insets.xy(6.0, 3.0), bg: .Some(if v0.hit == k + 1 { t.accent.with_alpha(0.22) } else { ui.Color.clear() })
                         hover_bg: .Some(t.text.with_alpha(0.09)), color: .Some(t.text), font: ui.Font { size_pt: 12.0 }
                     })
-                    v.button_styled("hit${k + 1}", "${pdbv.app.shorten(d.name, 16, false)}  ${hit.code}${if hit.occ > 0.0 && hit.occ < 1.0 { "  ${pdbv.plots.fixed(hit.occ, 0, 2)}" } else { "" }}", row, .Do(.ShowHit(k + 1)))
+                    let occupancy = if hit.occ > 0.0 && hit.occ < 1.0 { "  ${pdbv.plots.fixed(hit.occ, 0, 2)}" } else { "" }
+                    let called = if hit.call == .Nothing { "" } else { "  · ${hit.call.text()}" }
+                    v.button_styled("hit${k + 1}", "${pdbv.app.shorten(d.name, 16, false)}  ${hit.code}$occupancy$called", row, .Do(.ShowHit(k + 1)))
                 }
             }
         }
         if c.hits.len() > 0 {
             v.row("drop", ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
+                tool(mut v, "export", "Write a table", false, true, t, .ExportHits)
                 v.space()
                 tool(mut v, "clear", "Close the campaign", false, true, t, .Do(.ClearCampaign))
             }
@@ -896,6 +913,7 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
                 .Files => "PDB code to fetch, name of a file, or path",
                 .PaperFiles => "Add an article: PDF, XML or text",
                 .MapFiles => "Open a map on a grid: CCP4 or MRC",
+                .Comment => "What about this hit?",
                 .Mark => "Name of the bookmark",
                 .Text => "Text to add",
                 _ => "Type a command or a residue, for example 718A",

@@ -82,6 +82,9 @@ pub enum Msg {
     /// Chooses a map file to show, as the density or as the difference map, and shows it.
     MapFiles(bool)
     MapFile(str)
+    /// Writes a remark about the hit that is shown, and writes the hits out as a table.
+    Comment
+    ExportHits
     PaperSites
     /// Ticks a place of an article, or all of them.
     PaperTick(u64, u64)
@@ -108,7 +111,7 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Campaign, MapFiles, Text, Mark, Summary, Papers, PaperFiles, Help }
+pub enum Modal { None, Commands, Files, Campaign, MapFiles, Comment, Text, Mark, Summary, Papers, PaperFiles, Help }
 
 @derive(Copy, Eq)
 pub enum NoteKey { Enter, Back, Up, Down }
@@ -197,6 +200,8 @@ pub enum Task {
     HitMap
     /// Shows a map file that was chosen.
     OpenMap(str)
+    /// Keeps what was said about the hit that is shown, and writes the hits out as a table.
+    SaveVerdict, ExportHits
 }
 
 const GLIDE_NS: u64 = 260_000_000
@@ -514,6 +519,8 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
             let scale = s.view.scale()
             let hit = s.view.hit
             s.view.act(action)
+            // What the scientist says about a hit is kept as soon as it is said.
+            if action is .SayHit(_) { s.todo.push(.SaveVerdict) }
             // The density of a dataset is read when its hit is gone to, not before.
             if s.view.hit != hit && s.view.hit > 0 { s.todo.push(.HitMap) }
             s.glide_from(center, shift, scale)
@@ -1071,6 +1078,11 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.modal = .None
             s.todo.push(.OpenMap(move path))
         }
+        .Comment => if s.view.hit == 0 { s.notify("Go to a hit first", true) } else {
+            s.open_modal(.Comment, mut cmds)
+            s.query = s.view.hit_comment()
+        }
+        .ExportHits => s.todo.push(.ExportHits),
         .PaperFile(path) => {
             s.toast = ""
             s.papers.trouble = ""
@@ -1104,7 +1116,12 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if n > 0 { s.choice = ((s.choice.to_i64() + by + n) % n).to_u64() }
         }
         .Enter => {
-            if s.modal == .Text {
+            if s.modal == .Comment {
+                s.modal = .None
+                s.view.comment_hit(s.query.clone())
+                s.todo.push(.SaveVerdict)
+                s.tell()
+            } else if s.modal == .Text {
                 s.modal = .None
                 if s.query.trim() != "" {
                     s.view.notes.push(pdbv.app.Note {
