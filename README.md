@@ -91,6 +91,11 @@ A fetched entry comes from the RCSB. The file is kept in the current folder, for
 
 The last 15 files are remembered in `~/.config/pdbv/recent`. `pdbv` without a file starts with the dialog that lists them.
 
+Hydrogens are not read. Where a residue was refined in more than one conformation, the first one
+that the file gives for that residue is shown, and the others are left out; "About this structure"
+says so. The letter is chosen for each residue on its own, so a fragment that a pipeline refined as
+the changed state, under a letter of its own, is shown like anything else.
+
 ## Copies of the molecule
 
 Crystals often have several copies of a molecule beside each other (the "asymmetric unit"), and files have all of them. 5LTP, for example, has six. When an mmCIF file lists several assemblies that have no chain in common, each is a molecule or complex of its own, and pdbv opens with the first one only.

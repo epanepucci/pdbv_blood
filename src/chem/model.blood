@@ -104,11 +104,12 @@ priv fn loose_numbers(line: [u8], from: u64) -> Vec<f32> {
     out
 }
 
-/// Adds the ATOM and HETATM records of a PDB file. Hydrogens are skipped, and only the first
-/// alternative conformation that appears is kept.
+/// Adds the ATOM and HETATM records of a PDB file. Hydrogens are skipped, and of each residue
+/// only the first alternative conformation it shows is kept: a fragment that was refined as the
+/// changed state, with a letter of its own, is kept as well as a side chain's usual A.
 pub fn Model.add_pdb(mut m: Model, data: [u8]) {
     let last_resid = ""
-    let altloc: u8 = ' '
+    let altlocs: std.Map<str, str> = std.Map.new()
     let at: u64 = 0
     while at < data.len() {
         let end = at
@@ -133,11 +134,12 @@ pub fn Model.add_pdb(mut m: Model, data: [u8]) {
 
         let alt = column(line, 16)
         if alt != ' ' {
-            if altloc == ' ' {
-                altloc = alt
+            let which = columns(line, 17, 27)
+            let taken = altlocs.get_view(which) ?? ""
+            if taken == "" {
+                altlocs.insert(which.clone(), "${alt.to_u32()}")
                 m.dropped_altloc = true
-            }
-            if alt != altloc { continue }
+            } else if taken != "${alt.to_u32()}" { continue }
         }
 
         let name = columns(line, 12, 16)
@@ -298,19 +300,11 @@ pub fn Model.add_cif(mut m: Model, data: [u8]) {
             m.frac = .Some(all)
         }
     }
-    let altloc = ""
+    let altlocs: std.Map<str, str> = std.Map.new()
     let strands: Vec<str> = []
     for row in 0..c.columns[12].len() {
         let element = std.text.ascii_upper_str(c.text(data, 1, row))
         if element == "H" || element == "D" { continue }
-        let alt = c.text(data, 2, row)
-        if alt != "" {
-            if altloc == "" {
-                altloc = alt.clone()
-                m.dropped_altloc = true
-            }
-            if alt != altloc { continue }
-        }
         let .Some(x) = c.number(data, 12, row) else { continue }
         let .Some(y) = c.number(data, 13, row) else { continue }
         let .Some(z) = c.number(data, 14, row) else { continue }
@@ -323,6 +317,16 @@ pub fn Model.add_cif(mut m: Model, data: [u8]) {
         let chain = c.either(data, 7, 8, row)
         if chain == "" { chain = " " }
         let resid = "${c.either(data, 9, 10, row)}${c.text(data, 11, row)}$chain"
+        // Of each residue, the first alternative conformation it shows.
+        let alt = c.text(data, 2, row)
+        if alt != "" && alt != "." {
+            let which = "$resid|$resname"
+            let taken = altlocs.get_view(which) ?? ""
+            if taken == "" {
+                altlocs.insert(which.clone(), alt.clone())
+                m.dropped_altloc = true
+            } else if taken != alt { continue }
+        }
         let n = m.atoms.len()
         if n == 0 || m.atoms[n - 1].resid != resid || m.atoms[n - 1].chain != chain {
             m.first.push(n)
