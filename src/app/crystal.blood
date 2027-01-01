@@ -129,7 +129,7 @@ fn View.toggle_cell(mut v: View, object: u32) {
         return
     }
     if !v.has_cell() {
-        v.message = if v.model.xray() { "The file doesn't have a unit cell" } else { "Only structures from X-ray diffraction have a unit cell here" }
+        v.message = v.no_cell()
         v.bell = true
         return
     }
@@ -146,8 +146,11 @@ fn View.toggle_cell(mut v: View, object: u32) {
     if !before { v.act(.ResetCenter) }
 }
 
+/// Why there is no unit cell.
+fn View.no_cell(v: View) -> str { if v.model.xray() { "The file doesn't have a unit cell" } else { "Only structures from X-ray diffraction have a unit cell here" } }
+
 /// Why there are no symmetry elements.
-priv fn View.no_symmetry(v: View) -> str {
+fn View.no_symmetry(v: View) -> str {
     let name = v.model.group.trim()
     if name == "" { return "The file doesn't name the space group" }
     let known = if v.model.cell is .Some(u) { pdbv.density.operations(name, u).len() > 0 } else { false }

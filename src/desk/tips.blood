@@ -80,6 +80,7 @@ priv fn what_knob(k: pdbv.app.Knob) -> Tip {
         .Clear => ("How much of what is behind the surface of the protein shows", ""),
         .ClearOthers => ("How much of what is behind the surface of everything else shows", ""),
         .Volts => ("The potential that has the full red or blue", ""),
+        .Crystal => ("How far symmetry related neighbours are looked for", ""),
         .Near => ("How far neighbours are looked for", pair(.NeighbourRadius(-0.2), .NeighbourRadius(0.2))),
     }
     Tip { text: text.clone(), keys }

@@ -1,0 +1,136 @@
+namespace pdbv.app
+
+/// Two residues, a water, and a water on the twofold axis along b.
+const PACKED: str = """
+    EXPDTA    X-RAY DIFFRACTION
+    CRYST1   20.000   30.000   40.000  90.00  90.00  90.00 P 1 2 1       2
+    ATOM      1  CA  ALA A   1       1.500   5.000   1.000  1.00 10.00           C
+    ATOM      2  CB  ALA A   1       1.500   5.000   9.000  1.00 10.00           C
+    ATOM      3  CA  GLY A   2      10.000  15.000  20.000  1.00 10.00           C
+    HETATM    4  O   HOH A 101      17.000   5.000   1.000  1.00 10.00           O
+    HETATM    5  O   HOH A 102       0.000  20.000   0.000  1.00 10.00           O
+    """
+
+priv fn packed(group: str) -> View {
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(PACKED.replace("P 1 2 1", group)))
+    let v = View.new(move m, "a.pdb")
+    v.start(true, true, true)
+    v
+}
+
+priv fn beside(v: View) -> bool { v.objects[OBJ_BESIDE.to_u64()].visible }
+
+test "whole residues of symmetry copies come, and the view stays" {
+    let v = packed("P 1 2 1")
+    v.act(.SymmetryNeighbours)
+    assert v.bell && v.message == "Pick an atom first" && v.site is .None
+    v.pick(0)
+    let center = v.center
+    v.act(.SymmetryNeighbours)
+    // ALA 1 turned about the axis is 3.6 Å away. The water of the next cell is 4.5 Å away, and turned 2.5 Å.
+    assert v.message == "1 residue and 2 waters of 3 symmetry copies within 5.0 Å of CA ALA 1A"
+    assert beside(v) && v.center == center && v.objects[OBJ_BESIDE.to_u64()].shape.picks.len() == 0
+    assert v.site_labels.len() == 1 && v.site_labels[0].text == "ALA 1A"
+    assert v.site_labels[0].at.dist(pdbv.chem.v3(-1.5, 5.0, -1.0)) < 0.001
+    v.update()
+    assert v.objects[OBJ_BESIDE.to_u64()].shape.mesh.verts.len() > 0
+}
+
+test "the distance is a setting, and changes what is shown" {
+    let v = packed("P 1 2 1")
+    v.pick(0)
+    v.act(.SymmetryNeighbours)
+    v.set_knob(.Crystal, 2.0)
+    assert !beside(v) && v.site_labels.len() == 0 && v.site is .Some(_)
+    v.set_knob(.Crystal, 4.0)
+    assert beside(v) && v.settings_text() == "symmetry-distance 4.000\n"
+    v.act(.SymmetryNeighbours)
+    assert v.message == "1 residue and 1 water of 2 symmetry copies within 4.0 Å of CA ALA 1A"
+}
+
+test "an atom on an axis isn't its own neighbour" {
+    let v = packed("P 1 2 1")
+    v.pick(4)
+    v.act(.SymmetryNeighbours)
+    assert !beside(v) && v.message == "No symmetry related molecule within 5.0 Å of O HOH 102A"
+    // Undo passes over it, to what can be seen.
+    v.pick(0)
+    v.act(.Distance)
+    v.pick(4)
+    v.act(.SymmetryNeighbours)
+    v.pick(2)
+    v.act(.SymmetryNeighbours)
+    v.act(.Undo)
+    assert v.distances.len() == 0 && !beside(v)
+    // What the setting brought later can be undone too.
+    v.pick(4)
+    v.act(.SymmetryNeighbours)
+    v.set_knob(.Crystal, 20.0)
+    assert beside(v)
+    v.act(.Undo)
+    assert !beside(v) && v.site is .None
+}
+
+test "P 1 has the neighbours in the next cells" {
+    let v = packed("P 1    ")
+    v.pick(0)
+    v.act(.SymmetryNeighbours)
+    assert v.message == "1 water of 1 symmetry copy within 5.0 Å of CA ALA 1A"
+    // More than one cell away.
+    v.set_knob(.Crystal, 20.0)
+    v.act(.SymmetryNeighbours)
+    assert v.site_labels.len() >= 2
+}
+
+test "no symmetry without a crystal or a known space group" {
+    let v = packed("Q 1 2 1")
+    v.pick(0)
+    v.act(.SymmetryNeighbours)
+    assert v.bell && v.message == "The space group Q 1 2 1 isn't known here" && v.site is .None
+    v.model.cell = .None
+    v.act(.SymmetryNeighbours)
+    assert v.message == "The file doesn't have a unit cell"
+}
+
+test "another atom replaces them, undo goes back, and they can be removed" {
+    let v = packed("P 1 2 1")
+    v.pick(0)
+    v.act(.SymmetryNeighbours)
+    v.act(.SymmetryNeighbours)
+    assert v.undo.len() == 1
+    v.pick(2)
+    v.act(.SymmetryNeighbours)
+    assert !beside(v) && v.undo.len() == 2
+    v.act(.Undo)
+    assert beside(v) && v.site == .Some(Site { atom: 0, reach: 5.0 })
+    v.act(.Undo)
+    assert !beside(v) && v.site is .None && v.undo.len() == 0
+    v.act(.SymmetryNeighbours)
+    v.act(.ClearSymmetryNeighbours)
+    assert !beside(v) && v.site is .None && v.site_labels.len() == 0 && v.undo.len() == 0
+}
+
+test "bookmarks keep the symmetry related neighbours" {
+    let v = packed("P 1 2 1")
+    let plain = v.bookmark("plain", "", false)
+    v.set_knob(.Crystal, 4.0)
+    v.pick(0)
+    v.act(.SymmetryNeighbours)
+    let b = v.bookmark("contact", "", false)
+    let w = packed("P 1 2 1")
+    let _ = w.go_to(b)
+    assert beside(w) && w.site == v.site && w.symmetry_radius == 5.0
+    // A file could say anything.
+    for r in [-1.0f32, 0.0, 1000.0] {
+        b.show.beside_radius = r
+        let _ = w.go_to(b)
+        assert w.site is .None && !beside(w)
+    }
+    b.show.beside_radius = 5.0
+    b.show.beside = "99Z/CA"
+    let _ = w.go_to(b)
+    assert w.site is .None
+    let _ = v.go_to(plain)
+    assert v.site is .None && !beside(v)
+}

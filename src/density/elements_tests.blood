@@ -132,3 +132,26 @@ test "an operation as a matrix" {
     // 120° around z, and a third of 80 Å up.
     assert q.dist(pdbv.chem.v3(-5.0 - 3.0 * 0.866025, 10.0 * 0.866025 - 1.5, 5.0 + 26.6667)) < 0.001
 }
+
+test "copies near a place are where their operations put them" {
+    for g in ["P 21 21 21", "H 3 2", "P 1 21 1", "I 2 3", "P 61 2 2"] {
+        let gamma: f32 = if g.starts_with("H") || g.starts_with("P 6") { 120.0 } else { 90.0 }
+        // Small, so that the nearest copies are several cells away in some directions.
+        let u = pdbv.chem.UnitCell { a: 11.0, b: 11.0, c: 13.0, alpha: 90.0, beta: 90.0, gamma }
+        let m = pdbv.chem.Model.new()
+        m.add_pdb(std.bytes.of_str("ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 10.00           C\nATOM      2  CA  ALA A   2       4.000   3.000   1.500  1.00 10.00           C\n"))
+        let axes = Axes.new(u, .None)
+        let ops = operations(g, u)
+        let at = m.atoms[0].at
+        // The slow way: all operations, with every cell around.
+        let want: u64 = 0
+        let found = axes.copies_near(ops, m, at, 14.0)
+        for o in ops { for a in -5i32..6 { for b in -5i32..6 { for c in -5i32..6 { for k in 0..2u64 {
+            let p = axes.matrix(shifted(o, a, b, c)).apply(m.atoms[k].at)
+            if p.dist(at) > 14.0 || p.dist(m.atoms[k].at) < 0.5 { continue }
+            want += 1
+            assert found.contains((shifted(o, a, b, c), k + 1))
+        } } } } }
+        assert want > 10 && found.len() == want
+    }
+}

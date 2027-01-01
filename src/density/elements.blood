@@ -179,6 +179,43 @@ pub fn Axes.matrix(x: Axes, o: Op) -> pdbv.gfx.Mat {
     out
 }
 
+/// The residues of symmetry copies with an atom within `reach` of a place: the operation that makes the copy,
+/// and the residue. An atom on a symmetry element is its own copy, and doesn't count.
+pub fn Axes.copies_near(x: Axes, ops: [Op], m: pdbv.chem.Model, at: pdbv.chem.V3, reach: f32) -> Vec<(Op, u64)> {
+    let out: Vec<(Op, u64)> = []
+    let here = x.to_frac(at)
+    // How far `reach` goes at most along each edge of the cell, as a fraction.
+    let wide: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { wide[i] = reach.to_f64() * std.f64.sqrt(x.frac[3 * i] * x.frac[3 * i] + x.frac[3 * i + 1] * x.frac[3 * i + 1] + x.frac[3 * i + 2] * x.frac[3 * i + 2]) }
+    let places: Vec<[f64; 3]> = [x.to_frac(a.at) for a in m.atoms]
+    for o in ops {
+        for k in 0..places.len() {
+            let f = places[k]
+            let g: [f64; 3] = [0.0, 0.0, 0.0]
+            let low: [i32; 3] = [0, 0, 0]
+            let high: [i32; 3] = [0, 0, 0]
+            let none = false
+            for i in 0..3 {
+                g[i] = o.t[i].to_f64() / 24.0 + o.r[3 * i].to_f64() * f[0] + o.r[3 * i + 1].to_f64() * f[1] + o.r[3 * i + 2].to_f64() * f[2]
+                low[i] = (here[i] - wide[i] - g[i]).ceil().to_i32()
+                high[i] = (here[i] + wide[i] - g[i]).floor().to_i32()
+                if low[i] > high[i] { none = true }
+            }
+            if none { continue }
+            for a in low[0]..high[0] + 1 { for b in low[1]..high[1] + 1 { for c in low[2]..high[2] + 1 {
+                let p = x.to_place([g[0] + a.to_f64(), g[1] + b.to_f64(), g[2] + c.to_f64()])
+                if p.dist(at) > reach || p.dist(m.atoms[k].at) < SAME { continue }
+                let found = (shifted(o, a, b, c), m.atoms[k].resnum)
+                if !out.contains(found) { out.push(found) }
+            } } }
+        }
+    }
+    out
+}
+
+/// A copy of an atom that is nearer to it than this, in Å, is the same atom.
+const SAME: f32 = 0.5
+
 /// The place of a centre of symmetry, as fractions.
 pub fn Element.place(e: Element) -> [f64; 3] { e.point(0.0) }
 

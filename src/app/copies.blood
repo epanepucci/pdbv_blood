@@ -156,6 +156,9 @@ priv fn View.move_measures(mut v: View, m: Moved) {
     v.angles = [(a, b, c) for d in v.angles if m.atom(d.0) is .Some(a) && m.atom(d.1) is .Some(b) && m.atom(d.2) is .Some(c)]
     v.torsions = [(a, b, c, e) for d in v.torsions if m.atom(d.0) is .Some(a) && m.atom(d.1) is .Some(b) && m.atom(d.2) is .Some(c) && m.atom(d.3) is .Some(e)]
     v.joins = [Join { a, b, ..j } for j in v.joins if m.atom(j.a) is .Some(a) && m.atom(j.b) is .Some(b)]
+    let site: Option<Site> = if v.site is .Some(s) && m.atom(s.atom) is .Some(a) { .Some(Site { atom: a, reach: s.reach }) } else { .None }
+    v.use_site(site)
+    v.forget_sites()
     // Undo goes by the order of what there is, and these lists have the old atoms.
     v.added.clear()
     v.replaced.clear()

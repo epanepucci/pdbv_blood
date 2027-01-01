@@ -134,6 +134,17 @@ Click a symmetry element to copy the molecule with it. The one under the pointer
 - A copy has everything that is shown of the molecule, in a tinted colour, and follows every change. It is only a picture: atoms can be selected in the first molecule only. Density is not copied.
 - "Remove" in the side panel takes all of them away, and U the last one. When most of a copy would be out of sight, the view goes back until there is room for all copies around that axis; Space does the same. They stay when the symmetry elements are hidden.
 
+### Symmetry related neighbours
+
+"Show symmetry related neighbour" in Ctrl K shows what the rest of the crystal has near the selected atom: every residue, ligand, ion and water of a symmetry copy with an atom within 5 Å of it.
+
+- They are sticks in a purple tint with their names, and waters are balls. The message counts them. The view stays where it is.
+- All operations of the space group count, and the same molecule in the next cells. An atom on a symmetry axis isn't its own neighbour.
+- "Symmetry distance" under "Display" sets another distance, from 1 to 20 Å, and changes what is shown at once.
+- For another atom, the new ones replace those shown before; U goes back. "Crystal: remove the symmetry related neighbours" in Ctrl K takes them away.
+- When only one copy of several in the file is shown, the symmetry copies of all of them count. The other copies in the file itself don't, because the symmetry of the crystal doesn't relate them: "All" under "Copies" shows those.
+- Their atoms can't be selected or measured.
+
 Bookmarks remember all of this.
 
 ## Ribbons
@@ -174,7 +185,7 @@ K shows the surface of the protein: what a ball the size of water (1.4 Å) can t
 - The width of lines and the size of labels.
 - The thickness of ribbons, the widths of helices, strands and arrows, and how smooth they are.
 - How strongly things fade with depth, and how strong the highlights are.
-- How far the sphere around a selection reaches, and how far neighbours are looked for.
+- How far the sphere around a selection reaches, and how far neighbours are looked for, in the molecule and in the crystal.
 
 The settings stay when another file is opened, and after quitting, in `~/.config/pdbv/display`. "Reset" goes back to the start. Bookmarks don't record them, and `-r` and `-n` only count for one run.
 

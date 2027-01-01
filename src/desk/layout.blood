@@ -301,7 +301,7 @@ priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         heading(mut v, "light", "  LIGHT", t)
         knobs(v0, mut v, [.Fade, .Shine], t, dim)
         heading(mut v, "distances", "  DISTANCES", t)
-        knobs(v0, mut v, [.Around, .Near], t, dim)
+        knobs(v0, mut v, [.Around, .Near, .Crystal], t, dim)
     }
 }
 

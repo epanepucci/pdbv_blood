@@ -40,6 +40,9 @@ pub struct Show {
     pub sphere: Option<Ball> = .None
     /// The operations that make copies of the molecule.
     pub mates: Vec<Vec<i32>> = []
+    /// The atom that residues of symmetry copies are shown around, or nothing, and how far they may be.
+    pub beside: str = ""
+    pub beside_radius: f32 = 0.0
     /// How the surfaces of the protein and of everything else are coloured.
     pub paints: Vec<str> = []
     pub map_level: f32 = 1.5
@@ -219,6 +222,10 @@ pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
         map_level: v.map_level, difference_level: v.difference_level, map_radius: v.map_radius
     }
     for c in COLORING_NAMES { if c.0 == v.coloring { show.coloring = c.1.clone() } }
+    if v.site is .Some(s) {
+        show.beside = n.atom(m, s.atom)
+        show.beside_radius = s.reach
+    }
     if v.objects[OBJ_SPHERE.to_u64()].visible {
         let contents = ""
         for c in CONTENTS_NAMES { if c.0 == v.contents { contents = c.1.clone() } }
@@ -367,6 +374,10 @@ pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
     if v.shows_cell() { v.build_cell() }
     v.use_mates(b.show.mates)
     v.undo.retain { u => u != UNDO_MATE }
+    let (least, most, _) = Knob.Crystal.range()
+    let sound = b.show.beside_radius >= least && b.show.beside_radius <= most
+    v.use_site(if sound && n.find_atom(v.model, b.show.beside) is .Some(atom) { .Some(Site { atom, reach: b.show.beside_radius }) } else { .None })
+    v.forget_sites()
     if v.objects[OBJ_RIBBON.to_u64()].visible && (v.ribbon_stale || v.objects[OBJ_RIBBON.to_u64()].shape.mesh.verts.len() == 0) { v.build_ribbons() }
     v.objects[OBJ_SPHERE.to_u64()].visible = false
     if b.show.sphere is .Some(ball) && point(ball.center) is .Some(at) && ball.radius > 0.0 && ball.radius <= 1000.0 {

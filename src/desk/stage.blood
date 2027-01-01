@@ -135,7 +135,10 @@ pub fn Stage.draw(mut s: Stage, mut v: pdbv.app.View, w: i32, h: i32, paper: Pap
         let matrix = widen.mul(v.matrix(eye))
         let fade: Option<u32> = if v.depth_cue { .Some(paper.background) } else { .None }
         let pass = pdbv.win.Pass { area: full, clip, matrix, width, fade, depth: true, haze: v.style.fade, shine: v.style.shine }
-        for k in 0..pdbv.app.OBJ_COUNT { if v.objects[k].visible { s.canvas.draw(s.stored[k], pass) } }
+        for k in 0..pdbv.app.OBJ_COUNT {
+            let tint: Option<u32> = if k == pdbv.app.OBJ_BESIDE.to_u64() { .Some(pdbv.app.BESIDE_COLOR) } else { .None }
+            if v.objects[k].visible { s.canvas.draw(s.stored[k], pdbv.win.Pass { tint, ..pass }) }
+        }
         // The copies are the same shapes in other places. Density and the sphere are only there once.
         for i in 0..v.mates.len() {
             let there = pdbv.win.Pass { matrix: matrix.mul(v.mates[i].matrix), tint: .Some(pdbv.app.tint_of(i)), ..pass }

@@ -55,6 +55,9 @@ pub enum Action {
     /// Adds a copy of the molecule around this symmetry element, or takes them away when all are there.
     CopyAround(u64)
     ClearMates
+    /// Shows the residues of symmetry copies near At.1.
+    SymmetryNeighbours
+    ClearSymmetryNeighbours
     PromptResidue
     /// Asks for the code of an entry to fetch.
     Fetch

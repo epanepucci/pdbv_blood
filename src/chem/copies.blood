@@ -157,3 +157,25 @@ pub fn Model.only(m: Model, k: u64) -> (Model, Vec<u64>) {
     }
     (out, places)
 }
+
+/// A model of some residues, each moved by its matrix.
+pub fn Model.moved(m: Model, list: [(u64, pdbv.gfx.Mat)]) -> Model {
+    let out = Model.new()
+    out.compounds = m.compounds.clone()
+    out.sorts = [.Water]
+    out.owner = [0]
+    for x in list {
+        let (from, to) = m.span(x.0)
+        if from >= to { continue }
+        out.first.push(out.atoms.len())
+        out.sorts.push(m.sort(x.0))
+        out.owner.push(0)
+        for i in from..to {
+            let a = m.atoms[i].clone()
+            a.resnum = out.first.len() - 1
+            a.at = x.1.apply(a.at)
+            out.atoms.push(a)
+        }
+    }
+    out
+}

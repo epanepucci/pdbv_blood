@@ -1,0 +1,97 @@
+/// What symmetry copies have near an atom: their residues, as an object beside the molecule.
+namespace pdbv.app
+
+/// The atom that they are around, and how far they may be.
+@derive(Copy, Eq)
+pub struct Site { pub atom: u64, pub reach: f32 }
+
+/// The colour that is mixed into them, and that of their labels.
+pub const BESIDE_COLOR: u32 = 0xff70d0
+
+/// Shows the residues of symmetry copies near At.1, instead of those shown before.
+fn View.symmetry_neighbours(mut v: View) {
+    if !v.has_cell() || v.operations().len() == 0 {
+        v.message = if v.has_cell() { v.no_symmetry() } else { v.no_cell() }
+        v.bell = true
+        return
+    }
+    let before = v.site
+    let site = Site { atom: v.picks[0], reach: v.symmetry_radius }
+    let (residues, waters, copies) = v.use_site(.Some(site))
+    if before != v.site {
+        v.sites.push(before)
+        v.undo.push(UNDO_SITE)
+    }
+    let a: view pdbv.chem.Atom = v.model.atoms[site.atom]
+    let place = "within ${pdbv.plots.fixed(site.reach, 0, 1)} Å of ${a.name} ${a.resname} ${a.resid.trim()}"
+    v.message = if residues + waters == 0 { "No symmetry related molecule $place" } else {
+        "${residues_and_waters(residues, waters)} of $copies symmetry ${if copies == 1 { "copy" } else { "copies" }} $place"
+    }
+}
+
+/// Such as `1 residue and 2 waters`.
+fn residues_and_waters(residues: u64, waters: u64) -> str {
+    let a = if residues == 1 { "1 residue" } else { "$residues residues" }
+    let b = if waters == 1 { "1 water" } else { "$waters waters" }
+    if waters == 0 { a } else if residues == 0 { b } else { "$a and $b" }
+}
+
+/// The operations of the space group, if it is known.
+priv fn View.operations(v: View) -> Vec<pdbv.density.Op> { if v.model.cell is .Some(u) { pdbv.density.operations(v.model.group, u) } else { [] } }
+
+/// Shows the residues of symmetry copies around a place, or none. Returns how many residues and waters
+/// there are, and of how many copies. All of the file counts, also when only one molecule of it is shown.
+fn View.use_site(mut v: View, site: Option<Site>) -> (u64, u64, u64) {
+    v.site = if v.has_cell() { site } else { .None }
+    v.site_labels.clear()
+    let shape = pdbv.chem.Shape.new()
+    let residues: u64 = 0
+    let waters: u64 = 0
+    let ops: Vec<pdbv.density.Op> = []
+    if v.site is .Some(s) && v.model.cell is .Some(u) {
+        let axes = pdbv.density.Axes.new(u, v.model.frac)
+        let m: view pdbv.chem.Model = if v.whole is .Some(w) { w } else { v.model }
+        let list: Vec<(u64, pdbv.gfx.Mat)> = []
+        for x in axes.copies_near(v.operations(), m, v.at(s.atom), s.reach) {
+            if !ops.contains(x.0) { ops.push(x.0) }
+            list.push((x.1, axes.matrix(x.0)))
+        }
+        let part = m.moved(list)
+        for r in 1..part.residues() + 1 {
+            if part.sort(r) == .Water {
+                waters += 1
+                continue
+            }
+            residues += 1
+            let a: view pdbv.chem.Atom = part.atoms[part.main_atom(r)]
+            v.site_labels.push(Label { at: a.at, text: "${a.resname} ${a.resid.trim()}", color: BESIDE_COLOR })
+        }
+        shape.shown(part, [pdbv.chem.Shown { r, look: .Sticks } for r in 1..part.residues() + 1])
+        // Atoms are picked by their number in the model, which these don't have.
+        shape.picks.clear()
+    }
+    v.put(OBJ_BESIDE, move shape)
+    v.objects[OBJ_BESIDE.to_u64()].visible = residues + waters > 0
+    (residues, waters, ops.len())
+}
+
+/// Looks further around the same atom, or less far.
+fn View.reach_site(mut v: View, reach: f32) { if v.site is .Some(s) { let _ = v.use_site(.Some(Site { atom: s.atom, reach })) } }
+
+/// Goes back to what was shown before the last one. Returns whether that can be seen: where nothing was
+/// found, there is nothing to undo.
+fn View.last_site(mut v: View) -> bool {
+    let had = v.objects[OBJ_BESIDE.to_u64()].visible
+    let n = v.sites.len()
+    if n == 0 { return false }
+    let before = v.sites[n - 1]
+    v.sites.truncate(n - 1)
+    let _ = v.use_site(before)
+    had || v.objects[OBJ_BESIDE.to_u64()].visible
+}
+
+/// What was shown before can't be brought back any more.
+fn View.forget_sites(mut v: View) {
+    v.sites.clear()
+    v.undo.retain { u => u != UNDO_SITE }
+}

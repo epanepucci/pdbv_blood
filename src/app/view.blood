@@ -21,7 +21,9 @@ pub const OBJ_OTHERS: u32 = 12
 /// The unit cell of the crystal, and its symmetry elements.
 pub const OBJ_CELL: u32 = 13
 pub const OBJ_SYMMETRY: u32 = 14
-pub const OBJ_COUNT: u64 = 15
+/// The residues of symmetry copies around an atom.
+pub const OBJ_BESIDE: u32 = 15
+pub const OBJ_COUNT: u64 = 16
 
 /// The colours of the density; the difference map has one for what is missing in the model and one
 /// for what is too much.
@@ -83,6 +85,8 @@ pub const UNDO_MEASURES: u32 = 8
 pub const UNDO_NEIGHBOURS: u32 = 9
 /// A symmetry element made a copy of the molecule.
 pub const UNDO_MATE: u32 = 10
+/// The residues of symmetry copies were shown around an atom.
+pub const UNDO_SITE: u32 = 11
 
 pub struct RamaPlot {
     pub rows: Vec<pdbv.plots.Rama>
@@ -157,6 +161,10 @@ pub struct View {
     pub lattice: Option<Lattice> = .None
     /// The copies of the molecule that symmetry elements made.
     pub mates: Vec<Mate> = []
+    /// Where the residues of symmetry copies are shown, their labels, and the places before, for undo.
+    pub site: Option<Site> = .None
+    site_labels: Vec<Label> = []
+    sites: Vec<Option<Site>> = []
 
     /// The last four picked atoms, newest first.
     pub picks: [u64; 4]
@@ -204,6 +212,8 @@ pub struct View {
     pub editing: bool = false
 
     pub near_radius: f32 = 4.0
+    /// How far the residues of symmetry copies are looked for.
+    pub symmetry_radius: f32 = 5.0
     pub sphere_radius: f32 = 10.0
     /// Whether every second pick measures a distance.
     pub auto_distance: bool = false
@@ -415,10 +425,7 @@ priv fn View.add_neighbours(mut v: View, r: u64) {
     } else if waters + others == 0 {
         "Everything $place is shown already"
     } else {
-        let a = if others == 1 { "1 residue" } else { "$others residues" }
-        let b = if waters == 1 { "1 water" } else { "$waters waters" }
-        let what = if waters == 0 { a } else if others == 0 { b } else { "$a and $b" }
-        "Added $what $place"
+        "Added ${residues_and_waters(others, waters)} $place"
     }
     if added.len() > 0 {
         v.added.push(move added)
@@ -735,6 +742,11 @@ pub fn View.act(mut v: View, action: Action) {
             v.mates.clear()
             v.undo.retain { u => u != UNDO_MATE }
         }
+        .SymmetryNeighbours => if v.first_picks(1) { v.symmetry_neighbours() },
+        .ClearSymmetryNeighbours => {
+            v.use_site(.None)
+            v.forget_sites()
+        }
         .RemoveResidue => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum
             v.residues.retain { x => x.r != r }
@@ -983,6 +995,7 @@ priv fn View.take_back(mut v: View) {
             UNDO_MEASURES => v.unreplace(),
             UNDO_NEIGHBOURS => v.drop_neighbours(),
             UNDO_MATE => drop_last(mut v.mates),
+            UNDO_SITE => v.last_site(),
             _ => false,
         }
         if done { return }
@@ -1094,6 +1107,7 @@ pub fn View.measures(v: View) -> (pdbv.gfx.Mesh, Vec<Label>) {
         mesh.line(v.at(j.a), v.at(j.b), pdbv.chem.rgb(j.color))
     }
     v.cell_labels(mut labels)
+    for x in v.site_labels { labels.push(x.clone()) }
     (mesh, labels)
 }
 
