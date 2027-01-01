@@ -199,8 +199,9 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.act("maybe", "This fragment may be bound", .SayHit(.Maybe))
     g.act("no", "This fragment isn't bound", .SayHit(.No))
     g.add("why", "A remark about this hit, kept with the verdict", "")
-    g.base = hits.child("drop")
+    g.base = hits.child("drop").child("out")
     g.add("export", "Write the hits out as a table, in the folder pdbv was started in", "")
+    g.base = hits.child("drop").child("end")
     g.act("clear", "Take the hits away", .ClearCampaign)
 
     let marks = main.child("body").child("marks")

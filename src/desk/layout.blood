@@ -390,10 +390,13 @@ priv fn hits(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             }
         }
         if c.hits.len() > 0 {
-            v.row("drop", ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
-                tool(mut v, "export", "Write a table", false, true, t, .ExportHits)
-                v.space()
-                tool(mut v, "clear", "Close the campaign", false, true, t, .Do(.ClearCampaign))
+            v.col("drop", ui.Box { gap: 2.0 }) { mut v =>
+                v.row("out", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                    tool(mut v, "export", "Write a table of the hits", false, true, t, .ExportHits)
+                }
+                v.row("end", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                    tool(mut v, "clear", "Close the campaign", false, true, t, .Do(.ClearCampaign))
+                }
             }
         }
     }
