@@ -161,9 +161,18 @@ pub fn Model.only(m: Model, k: u64) -> (Model, Vec<u64>) {
 /// A model of some residues, each moved by its matrix.
 pub fn Model.moved(m: Model, list: [(u64, pdbv.gfx.Mat)]) -> Model {
     let out = Model.new()
-    out.compounds = m.compounds.clone()
-    out.sorts = [.Water]
-    out.owner = [0]
+    out.add_moved(m, list)
+    out
+}
+
+/// Adds some residues of another model, each moved by its matrix. What that file says about their
+/// compounds comes along, so a ligand of another file keeps its name and its bonds.
+pub fn Model.add_moved(mut out: Model, m: Model, list: [(u64, pdbv.gfx.Mat)]) {
+    if out.sorts.len() == 0 {
+        out.sorts = [.Water]
+        out.owner = [0]
+    }
+    out.compounds.absorb(m.compounds)
     for x in list {
         let (from, to) = m.span(x.0)
         if from >= to { continue }
@@ -177,5 +186,4 @@ pub fn Model.moved(m: Model, list: [(u64, pdbv.gfx.Mat)]) -> Model {
             out.atoms.push(a)
         }
     }
-    out
 }

@@ -88,6 +88,7 @@ priv fn toolbar(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         tool(mut v, "chi", "Chi", s.has_plot(.Chi), true, t, .Do(.TogglePlot(.Chi)))
         tool(mut v, "bfact", "B-factors", s.has_plot(.Bfact), true, t, .Do(.TogglePlot(.Bfact)))
         bar(mut v, "b4", t)
+        if s.view.campaign is .Some(_) { tool(mut v, "hits", "Hits", s.hits, true, t, .Hits) }
         tool(mut v, "marks", "Bookmarks", s.marks, true, t, .Marks)
         tool(mut v, "display", "Display", s.settings, true, t, .Settings)
         tool(mut v, "theme", if s.dark { "Light" } else { "Dark" }, false, true, t, .Theme)
@@ -301,11 +302,86 @@ priv fn settings(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         heading(mut v, "light", "  LIGHT", t)
         knobs(v0, mut v, [.Fade, .Shine], t, dim)
         heading(mut v, "distances", "  DISTANCES", t)
-        knobs(v0, mut v, [.Around, .Near, .Crystal], t, dim)
+        knobs(v0, mut v, [.Around, .Near, .Crystal, .Sites], t, dim)
     }
 }
 
 /// The bookmarks of the open structure, right of the molecule.
+/// The hits of the campaign: its sites, and the fragments that bound at each.
+priv fn hits(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
+    let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 14.0 } })
+    let dim = small(mut v, t.muted)
+    let v0: view pdbv.app.View = s.view
+    v.scroll("hits", ui.Box { w: .Fixed(PANEL), h: .Fixed(h), gap: 6.0, style }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+            v.text("title", "Campaign", ink(mut v, t, 13.0, true))
+            v.space()
+            tool(mut v, "open", "Open…", false, true, t, .OpenCampaign)
+            tool(mut v, "close", "×", false, true, t, .Hits)
+        }
+        let .Some(c) = v0.campaign else {
+            v.col("none", ui.Box { pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                paragraph(mut v, "Open a folder of refined structures of one protein to see the fragments they bound, on this one.", dim, 100)
+            }
+            return
+        }
+        v.col("what", ui.Box { pad: ui.Insets { left: 8.0, bottom: 2.0 }, gap: 2.0 }) { mut v =>
+            v.text("folder", pdbv.app.shorten(c.folder, 30, true), dim)
+            v.text("counts", if c.left() > 0 { c.progress() } else { c.summary() }, dim)
+        }
+        if c.hits.len() > 0 {
+            v.row("steps", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+                tool(mut v, "previous", "‹ Previous", false, true, t, .Do(.StepHit(-1)))
+                tool(mut v, "next", "Next ›", false, true, t, .Do(.StepHit(1)))
+                v.space()
+                tool(mut v, "all", "All", v0.hit == 0 && v0.hit_site == 0, true, t, .Do(.ShowHit(0)))
+            }
+            if v0.hit > 0 {
+                v.row("around", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                    tool(mut v, "beside", "Residues around it", false, true, t, .Do(.HitNeighbours))
+                }
+            }
+        }
+        let apart: u64 = 0
+        for d in c.datasets { if d.how == .Apart { apart += 1 } }
+        if apart > 0 || c.unread.len() > 0 {
+            v.col("trouble", ui.Box { pad: ui.Insets.xy(8.0, 2.0), gap: 2.0 }) { mut v =>
+                if apart > 0 { v.text("apart", "${plural(apart, "dataset")} that don't fit this one", dim) }
+                if c.unread.len() > 0 { v.text("unread", "${plural(c.unread.len(), "file")} couldn't be read", dim) }
+            }
+        }
+        for i in 0..c.sites.len() {
+            let p: view pdbv.app.Pocket = c.sites[i]
+            let site = i + 1
+            let chosen = v0.hit_site == site
+            let card = v.style(ui.Style {
+                bg: .Some(t.bg), radius: 8.0, border_w: 1.0, border: .Some(if chosen { t.accent } else { t.border })
+                pad: ui.Insets.xy(8.0, 6.0), hover_bg: .Some(t.surface)
+            })
+            v.col_ix(site, ui.Box { gap: 3.0, style: card }) { mut v =>
+                v.on_click(.Do(.ShowSite(site)))
+                v.text("name", "Site $site · ${plural(p.hits.len(), "fragment")}", ink(mut v, t, 13.0, true))
+                if p.lining != "" { v.text("lining", pdbv.app.shorten(p.lining, 30, false), dim) }
+                for k in p.hits {
+                    let hit: view pdbv.app.Hit = c.hits[k]
+                    let d: view pdbv.app.Dataset = c.datasets[hit.dataset]
+                    let row = v.style(ui.Style {
+                        radius: 6.0, pad: ui.Insets.xy(6.0, 3.0), bg: .Some(if v0.hit == k + 1 { t.accent.with_alpha(0.22) } else { ui.Color.clear() })
+                        hover_bg: .Some(t.text.with_alpha(0.09)), color: .Some(t.text), font: ui.Font { size_pt: 12.0 }
+                    })
+                    v.button_styled("hit${k + 1}", "${pdbv.app.shorten(d.name, 16, false)}  ${hit.code}${if hit.occ > 0.0 && hit.occ < 1.0 { "  ${pdbv.plots.fixed(hit.occ, 0, 2)}" } else { "" }}", row, .Do(.ShowHit(k + 1)))
+                }
+            }
+        }
+        if c.hits.len() > 0 {
+            v.row("drop", ui.Box { h: .Fixed(34.0), align: .Center }) { mut v =>
+                v.space()
+                tool(mut v, "clear", "Close the campaign", false, true, t, .Do(.ClearCampaign))
+            }
+        }
+    }
+}
+
 priv fn marks(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
     let style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { left: 14.0, top: 4.0, right: 14.0, bottom: 14.0 } })
     let dim = small(mut v, t.muted)
@@ -917,7 +993,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let w = std.f32.max(v.width(), 400.0)
     let h = std.f32.max(v.height(), 300.0)
     let docked = if s.docks.len() > 0 { DOCK } else { 0.0 }
-    let side = if s.settings || s.marks { PANEL } else { 0.0 }
+    let side = if s.settings || s.marks || s.hits { PANEL } else { 0.0 }
     let stage_w = std.f32.max(w - PANEL - side - docked, 100.0)
     let stage_h = std.f32.max(h - TOOLBAR - STRIP, 100.0)
     if s.tour is .None { escape(mut v) }
@@ -937,6 +1013,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 stage(s, mut v, t, stage_w, stage_h)
                 if s.settings { settings(s, mut v, t, stage_h) }
                 if s.marks { marks(s, mut v, t, stage_h) }
+                if s.hits { hits(s, mut v, t, stage_h) }
                 if s.docks.len() > 0 { dock(s, mut v, t, PANEL + stage_w + side, stage_h) }
             }
             strip(s, mut v, t)

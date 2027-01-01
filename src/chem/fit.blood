@@ -1,0 +1,131 @@
+/// Putting one model in the frame of another. The two hold the same protein, numbered in the same
+/// way, as the datasets of one crystal form do.
+namespace pdbv.chem
+
+/// What puts the places of one model onto another's, and how far apart they still are.
+pub struct Fit { pub matrix: pdbv.gfx.Mat, pub rms: f32, pub pairs: u64 }
+
+/// The C-alphas that both models have, each as its place in `a` and in `b`. They are matched by
+/// chain and residue, so both files have to number the protein in the same way.
+pub fn matched_calphas(a: Model, b: Model) -> Vec<(V3, V3)> {
+    let places: std.Map<str, u64> = std.Map.new()
+    for i in 0..a.len() {
+        let at: view Atom = a.atoms[i]
+        if at.kind != ATOM_CA || at.resid == "" { continue }
+        places.insert("${at.chain}|${at.resid}", i)
+    }
+    let out: Vec<(V3, V3)> = []
+    for j in 0..b.len() {
+        let at: view Atom = b.atoms[j]
+        if at.kind != ATOM_CA { continue }
+        let i = places.get("${at.chain}|${at.resid}") ?? continue
+        out.push((a.atoms[i].at, at.at))
+    }
+    out
+}
+
+/// How far the matched places are apart, as a root mean square, once a matrix has moved the second
+/// of each pair. Nothing to match is infinitely far.
+pub fn rms_apart(pairs: [(V3, V3)], m: pdbv.gfx.Mat) -> f32 {
+    if pairs.len() == 0 { return std.f32.INFINITY }
+    let sum: f64 = 0.0
+    for p in pairs {
+        let d = p.0.dist(m.apply(p.1)).to_f64()
+        sum += d * d
+    }
+    std.f64.sqrt(sum / pairs.len().to_f64()).to_f32()
+}
+
+/// The turn and shift that put the second place of each pair onto the first, by least squares: the
+/// quaternion of the largest eigenvalue of Horn's key matrix (Horn, 1987). Nothing when there are
+/// too few places, or when they all lie in one point.
+pub fn fit_places(pairs: [(V3, V3)]) -> Option<Fit> {
+    if pairs.len() < 4 { return .None }
+    let n = pairs.len().to_f64()
+    let here = v3(0.0, 0.0, 0.0)
+    let there = v3(0.0, 0.0, 0.0)
+    for p in pairs {
+        here = here.add(p.0)
+        there = there.add(p.1)
+    }
+    here = here.times((1.0 / n).to_f32())
+    there = there.times((1.0 / n).to_f32())
+
+    // s[3 * i + j] is the sum of the moved coordinate i times the reference coordinate j.
+    let s: [f64; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let spread: f64 = 0.0
+    for p in pairs {
+        let a = p.0.sub(here)
+        let b = p.1.sub(there)
+        let to: [f64; 3] = [a.x.to_f64(), a.y.to_f64(), a.z.to_f64()]
+        let from: [f64; 3] = [b.x.to_f64(), b.y.to_f64(), b.z.to_f64()]
+        for i in 0..3 {
+            spread += from[i] * from[i]
+            for j in 0..3 { s[3 * i + j] += from[i] * to[j] }
+        }
+    }
+    if spread < 0.0001 { return .None }
+
+    let key: [f64; 16] = [
+        s[0] + s[4] + s[8], s[5] - s[7], s[6] - s[2], s[1] - s[3],
+        s[5] - s[7], s[0] - s[4] - s[8], s[1] + s[3], s[6] + s[2],
+        s[6] - s[2], s[1] + s[3], -s[0] + s[4] - s[8], s[5] + s[7],
+        s[1] - s[3], s[6] + s[2], s[5] + s[7], -s[0] - s[4] + s[8],
+    ]
+    let q = largest_eigenvector(key)
+    // Horn's quaternion is w, x, y, z; `from_quaternion` takes x, y, z, w.
+    let turn = pdbv.gfx.Mat.from_quaternion([q[1].to_f32(), q[2].to_f32(), q[3].to_f32(), q[0].to_f32()]) ?? return .None
+    let matrix = pdbv.gfx.Mat.translation(here.x, here.y, here.z)
+        .mul(turn)
+        .mul(pdbv.gfx.Mat.translation(-there.x, -there.y, -there.z))
+    .Some(Fit { matrix, rms: rms_apart(pairs, matrix), pairs: pairs.len() })
+}
+
+/// The eigenvector of the largest eigenvalue of a symmetric 4x4 matrix, by Jacobi rotations.
+priv fn largest_eigenvector(a: [f64; 16]) -> [f64; 4] {
+    let m = a
+    let v: [f64; 16] = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+    for _ in 0..60 {
+        let off: f64 = 0.0
+        for p in 0..4 { for q in p + 1..4 { off += m[4 * p + q] * m[4 * p + q] } }
+        if off < 1.0e-24 { break }
+        for p in 0..4 {
+            for q in p + 1..4 {
+                if m[4 * p + q].abs() < 1.0e-30 { continue }
+                let theta = (m[4 * q + q] - m[4 * p + p]) / (2.0 * m[4 * p + q])
+                let t = (if theta >= 0.0 { 1.0 } else { -1.0 }) / (theta.abs() + std.f64.sqrt(theta * theta + 1.0))
+                let c = 1.0 / std.f64.sqrt(t * t + 1.0)
+                let s = t * c
+                for k in 0..4 {
+                    let kp = m[4 * k + p]
+                    let kq = m[4 * k + q]
+                    m[4 * k + p] = c * kp - s * kq
+                    m[4 * k + q] = s * kp + c * kq
+                }
+                for k in 0..4 {
+                    let pk = m[4 * p + k]
+                    let qk = m[4 * q + k]
+                    m[4 * p + k] = c * pk - s * qk
+                    m[4 * q + k] = s * pk + c * qk
+                }
+                for k in 0..4 {
+                    let kp = v[4 * k + p]
+                    let kq = v[4 * k + q]
+                    v[4 * k + p] = c * kp - s * kq
+                    v[4 * k + q] = s * kp + c * kq
+                }
+            }
+        }
+    }
+    let best: u64 = 0
+    for i in 1..4 { if m[4 * i + i] > m[4 * best + best] { best = i } }
+    let out: [f64; 4] = [v[best], v[4 + best], v[8 + best], v[12 + best]]
+    let size = std.f64.sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3])
+    if size > 0.0 { for i in 0..4 { out[i] /= size } }
+    out
+}

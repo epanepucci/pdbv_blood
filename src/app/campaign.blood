@@ -1,0 +1,638 @@
+/// A fragment screening campaign: a folder of refined models of one protein, one for each crystal
+/// that was soaked with a fragment of a library. The ligands that they bound are shown together on
+/// one of them, grouped into the sites where they bind.
+namespace pdbv.app
+
+/// How a dataset was brought into the reference's frame.
+@derive(Copy, Eq)
+pub enum Frame { Same, Symmetry, Fitted, Apart }
+
+/// How far the C-alphas of a dataset may stay from the reference's for it to be the same protein in
+/// the same place, in Å.
+pub const CLOSE: f32 = 2.0
+
+/// The colour that is mixed into the hits, and that of the label of the chosen one.
+pub const HIT_COLOR: u32 = 0xffb040
+
+/// Solvent, salts, buffers and cryoprotectants: what a crystal holds whether or not a fragment
+/// bound. Waters and single atoms are left out anyway.
+const PLAIN: [str; 34] = [
+    "DMS", "GOL", "EDO", "PEG", "PG4", "PGE", "1PE", "2PE", "P6G", "7PE", "MPD", "IPA", "MOH",
+    "ETA", "EOH", "ACT", "ACY", "FMT", "CIT", "FLC", "TLA", "MLI", "MLA", "SCN", "AZI", "NO3",
+    "CO3", "BCT", "SO4", "PO4", "EPE", "MES", "TRS", "IMD",
+]
+
+/// One dataset of the campaign.
+pub struct Dataset {
+    pub file: str
+    /// The name the pipeline gave the crystal, which is the file's or its folder's.
+    pub name: str
+    pub resolution: Option<f32>
+    pub hits: u64
+    /// How it was brought into the reference's frame, and how far its C-alphas stayed from the
+    /// reference's afterwards.
+    pub how: Frame
+    pub rms: f32
+}
+
+/// A ligand that one dataset bound, as a residue of the campaign's `ligands`.
+pub struct Hit {
+    pub dataset: u64
+    /// The residue in `Campaign.ligands`, from 1.
+    pub residue: u64
+    pub code: str
+    /// Its middle, in the reference's frame.
+    pub at: pdbv.chem.V3
+    pub occ: f32
+    pub bfact: f32
+    /// The site it belongs to, from 1.
+    pub site: u64
+}
+
+/// A place on the protein where fragments bind. "Site" on the screen; `Site` is the one atom that
+/// symmetry related neighbours are shown around.
+pub struct Pocket {
+    /// The hits, by their place in `Campaign.hits`.
+    pub hits: Vec<u64>
+    pub at: pdbv.chem.V3
+    /// The residues of the reference that line it, such as `THR 25A, HIS 41A`.
+    pub lining: str
+}
+
+pub struct Campaign {
+    pub folder: str
+    pub datasets: Vec<Dataset>
+    /// The hit ligands of all datasets, in the reference's frame, as one model.
+    pub ligands: pdbv.chem.Model
+    pub hits: Vec<Hit>
+    pub sites: Vec<Pocket>
+    /// The files that couldn't be read, with the reason.
+    pub unread: Vec<(str, str)>
+    /// How far apart the hits of one site may be, as the setting was when they were grouped.
+    pub reach: f32 = 7.0
+
+    /// The files still to read, and how far the reading has come.
+    files: Vec<str>
+    pub read: u64 = 0
+    /// What the reference gives: its cell, the operations of its crystal, and where its C-alphas are.
+    cell: Option<pdbv.chem.UnitCell>
+    axes: Option<pdbv.density.Axes>
+    ops: Vec<pdbv.density.Op>
+    calphas: Vec<pdbv.chem.V3>
+    /// The middle of the reference, where the view goes back to.
+    pub middle: pdbv.chem.V3
+}
+
+pub fn Campaign.new(folder: str, move files: Vec<str>, reference: pdbv.chem.Model) -> Campaign {
+    let calphas: Vec<pdbv.chem.V3> = []
+    for a in reference.atoms { if a.kind == pdbv.chem.ATOM_CA { calphas.push(a.at) } }
+    let axes: Option<pdbv.density.Axes> = .None
+    let ops: Vec<pdbv.density.Op> = []
+    if reference.cell is .Some(u) {
+        axes = .Some(pdbv.density.Axes.new(u, reference.frac))
+        ops = pdbv.density.operations(reference.group, u)
+    }
+    Campaign {
+        folder: folder.clone(), datasets: [], ligands: pdbv.chem.Model.new(), hits: [], sites: []
+        unread: [], files: move files, cell: reference.cell, axes, ops, calphas
+        middle: reference.center()
+    }
+}
+
+/// How many datasets are still to be read.
+pub fn Campaign.left(c: Campaign) -> u64 { c.files.len() - std.num.min(c.read, c.files.len()) }
+
+pub fn Campaign.total(c: Campaign) -> u64 { c.files.len() }
+
+/// The datasets that bound nothing.
+pub fn Campaign.apo(c: Campaign) -> u64 {
+    let n: u64 = 0
+    for d in c.datasets { if d.hits == 0 { n += 1 } }
+    n
+}
+
+/// Whether a file's crystal is the reference's: the same cell, within 2% and 2°.
+priv fn Campaign.same_cell(c: Campaign, other: Option<pdbv.chem.UnitCell>) -> bool {
+    let .Some(a) = c.cell else { return other is .None }
+    let .Some(b) = other else { return false }
+    let edges = std.f32.max(std.f32.max((a.a - b.a).abs() / a.a, (a.b - b.b).abs() / a.b), (a.c - b.c).abs() / a.c)
+    let angles = std.f32.max(std.f32.max((a.alpha - b.alpha).abs(), (a.beta - b.beta).abs()), (a.gamma - b.gamma).abs())
+    edges <= 0.02 && angles <= 2.0
+}
+
+/// How far a place is from the nearest C-alpha of the reference.
+priv fn Campaign.reaches(c: Campaign, at: pdbv.chem.V3) -> f32 {
+    let least = std.f32.INFINITY
+    for p in c.calphas { least = std.f32.min(least, p.dist(at)) }
+    least
+}
+
+/// The matrix of a symmetry operation with the whole cells that bring `at` nearest to `goal`.
+priv fn Campaign.near_cell(c: Campaign, axes: pdbv.density.Axes, o: pdbv.density.Op, at: pdbv.chem.V3, goal: pdbv.chem.V3) -> pdbv.gfx.Mat {
+    let by = axes.matrix(o)
+    let here = axes.to_frac(by.apply(at))
+    let there = axes.to_frac(goal)
+    let cells: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { cells[i] = (there[i] - here[i]).round() }
+    let zero = axes.to_place([0.0, 0.0, 0.0])
+    let shift = axes.to_place(cells).sub(zero)
+    pdbv.gfx.Mat.translation(shift.x, shift.y, shift.z).mul(by)
+}
+
+/// Brings a dataset into the reference's frame: by its cell and C-alphas, then by the operations of
+/// the space group, and last by a least-squares fit of the C-alphas.
+priv fn Campaign.frame_of(c: Campaign, reference: pdbv.chem.Model, m: pdbv.chem.Model) -> (pdbv.gfx.Mat, f32, Frame) {
+    let plain = pdbv.gfx.Mat.identity()
+    let pairs = pdbv.chem.matched_calphas(reference, m)
+    if pairs.len() < 4 { return (plain, std.f32.INFINITY, .Apart) }
+    let close = pdbv.chem.rms_apart(pairs, plain)
+    if close <= CLOSE && c.same_cell(m.cell) { return (plain, close, .Same) }
+
+    // The same molecule somewhere else in the crystal.
+    let best = plain
+    let least = close
+    let how: Frame = .Same
+    if c.axes is .Some(axes) {
+        let middle = m.center()
+        for o in c.ops {
+            let by = c.near_cell(axes, o, middle, c.middle)
+            let rms = pdbv.chem.rms_apart(pairs, by)
+            if rms < least - 0.001 {
+                least = rms
+                best = by
+                how = .Symmetry
+            }
+        }
+    }
+    if least <= CLOSE && (how == .Symmetry || c.same_cell(m.cell)) { return (best, least, how) }
+    if pdbv.chem.fit_places(pairs) is .Some(f) && f.rms < least {
+        return (f.matrix, f.rms, if f.rms <= CLOSE { .Fitted } else { .Apart })
+    }
+    (best, least, if least <= CLOSE && how == .Symmetry { how } else { .Apart })
+}
+
+/// Whether a residue of a dataset counts as a fragment that bound: a ligand or a sugar that isn't
+/// solvent, a salt or a buffer. Waters and single atoms never do.
+pub fn bound_fragment(m: pdbv.chem.Model, r: u64) -> bool {
+    let sort = m.sort(r)
+    if sort != .Ligand && sort != .Sugar { return false }
+    let (from, to) = m.span(r)
+    if to - from < 2 { return false }
+    let name = m.atoms[from].resname.upper()
+    for x in PLAIN { if x == name { return false } }
+    true
+}
+
+/// The name a dataset goes by: the file's, without what it is packed or written as. Files that all
+/// have the same name, as pipelines write them, go by their folder instead.
+pub fn dataset_name(path: str) -> str {
+    let file = stem(path)
+    let cut = path.rfind("/") ?? return file
+    let folder = path[0..cut].clone()
+    let low = file.lower()
+    if low == "refine" || low == "final" || low == "dimple" || low == "model" || low.starts_with("refine_") {
+        return stem(folder)
+    }
+    file
+}
+
+/// Reads up to `most` of the datasets that are left. Returns whether all of them have been read.
+pub fn Campaign.read_more(mut c: Campaign, reference: pdbv.chem.Model, most: u64) -> bool needs { std.sys.Fs } {
+    let done: u64 = 0
+    while c.read < c.files.len() && done < most {
+        let path = c.files[c.read].clone()
+        c.read += 1
+        done += 1
+        match read_model(path) {
+            .Err(why) => c.unread.push((path, why)),
+            .Ok(m) => c.take(reference, m, path),
+        }
+    }
+    c.read >= c.files.len()
+}
+
+/// Takes the fragments that one dataset bound, in the reference's frame.
+fn Campaign.take(mut c: Campaign, reference: pdbv.chem.Model, m: pdbv.chem.Model, path: str) {
+    let (by, rms, how) = c.frame_of(reference, m)
+    let which = c.datasets.len()
+    let list: Vec<(u64, pdbv.gfx.Mat)> = []
+    let found: Vec<(u64, pdbv.chem.V3, f32, f32, str)> = []
+    for r in 1..m.residues() + 1 {
+        if !bound_fragment(m, r) { continue }
+        let (from, to) = m.span(r)
+        let middle = pdbv.chem.v3(0.0, 0.0, 0.0)
+        for i in from..to { middle = middle.add(m.atoms[i].at) }
+        middle = middle.times(1.0 / (to - from).to_f32())
+        // The copy of the crystal that puts it on the reference, which needn't be the file's own.
+        let put = by
+        if c.axes is .Some(axes) {
+            let least = c.reaches(by.apply(middle))
+            for o in c.ops {
+                let cand = c.near_cell(axes, o, by.apply(middle), c.middle).mul(by)
+                let reach = c.reaches(cand.apply(middle))
+                if reach < least - 0.001 {
+                    least = reach
+                    put = cand
+                }
+            }
+        }
+        list.push((r, put))
+        found.push((r, put.apply(middle), m.atoms[from].occ, m.atoms[from].bfact, m.atoms[from].resname.clone()))
+    }
+    let first = c.ligands.residues()
+    c.ligands.add_moved(m, list)
+    for k in 0..found.len() {
+        c.hits.push(Hit {
+            dataset: which, residue: first + k + 1, code: found[k].4.clone()
+            at: found[k].1, occ: found[k].2, bfact: found[k].3, site: 0
+        })
+    }
+    c.datasets.push(Dataset {
+        file: path.clone(), name: dataset_name(path), resolution: m.resolution
+        hits: found.len(), how, rms
+    })
+}
+
+/// Groups the hits into sites: two are in one site when their middles are within `reach`. The sites
+/// are ordered by how many hits they hold, and each is named by the residues that line it.
+pub fn Campaign.group(mut c: Campaign, reference: pdbv.chem.Model, reach: f32, near: f32) {
+    c.reach = reach
+    c.sites = []
+    let owner: Vec<u64> = Vec.filled(c.hits.len(), 0)
+    let count: u64 = 0
+    // Single link: whatever is near one hit of a site belongs to it. Each hit is taken up once, and
+    // only those that have just joined are looked around, so this is over the pairs and no more.
+    let front: Vec<u64> = []
+    for i in 0..c.hits.len() {
+        if owner[i] > 0 { continue }
+        count += 1
+        owner[i] = count
+        front.clear()
+        front.push(i)
+        while front.len() > 0 {
+            let k = front[front.len() - 1]
+            front.truncate(front.len() - 1)
+            for j in 0..c.hits.len() {
+                if owner[j] > 0 || c.hits[j].at.dist(c.hits[k].at) > reach { continue }
+                owner[j] = count
+                front.push(j)
+            }
+        }
+    }
+
+    let groups: Vec<Vec<u64>> = Vec.from_fn(count) { _ => [] }
+    for i in 0..c.hits.len() { groups[owner[i] - 1].push(i) }
+    groups.sort_by { a, b => b.len().cmp(a.len()) }
+    for g in groups {
+        let middle = pdbv.chem.v3(0.0, 0.0, 0.0)
+        for i in g { middle = middle.add(c.hits[i].at) }
+        c.sites.push(Pocket { hits: g.clone(), at: middle.times(1.0 / g.len().to_f32()), lining: "" })
+    }
+    for s in 0..c.sites.len() {
+        for i in c.sites[s].hits { c.hits[i].site = s + 1 }
+        let lining = c.lining_of(reference, s, near)
+        c.sites[s].lining = lining
+    }
+}
+
+/// The residues of the reference that line a site: those within `near` Å of a hit, the ones that the
+/// most hits touch first, and at most five.
+priv fn Campaign.lining_of(c: Campaign, reference: pdbv.chem.Model, s: u64, near: f32) -> str {
+    let touched: Vec<(u64, u64)> = []
+    for i in c.sites[s].hits {
+        for r in c.touching(reference, c.hits[i].residue, near) {
+            let at = touched.len()
+            for k in 0..touched.len() { if touched[k].0 == r { at = k } }
+            if at == touched.len() { touched.push((r, 0)) }
+            touched[at].1 += 1
+        }
+    }
+
+    touched.sort_by { a, b => if a.1 == b.1 { a.0.cmp(b.0) } else { b.1.cmp(a.1) } }
+    named_residues(reference, [t.0 for t in touched], 5)
+}
+
+/// What the campaign has, in one line.
+pub fn Campaign.summary(c: Campaign) -> str {
+    let d = c.datasets.len()
+    let h = c.hits.len()
+    let s = c.sites.len()
+    "$d ${if d == 1 { "dataset" } else { "datasets" }} · $h ${if h == 1 { "hit" } else { "hits" }} · $s ${if s == 1 { "site" } else { "sites" }} · ${c.apo()} without a fragment"
+}
+
+/// How a dataset sits in the reference's frame, for its line in the list.
+pub fn Dataset.frame_text(d: Dataset) -> str {
+    match d.how {
+        .Same => "",
+        .Symmetry => "moved by symmetry, ${pdbv.plots.fixed(d.rms, 0, 2)} Å",
+        .Fitted => "fitted, ${pdbv.plots.fixed(d.rms, 0, 2)} Å",
+        .Apart => if d.rms == std.f32.INFINITY { "no C-alphas in common" } else { "doesn't fit: ${pdbv.plots.fixed(d.rms, 0, 2)} Å" },
+    }
+}
+
+/// How near two atoms have to be to belong to the same molecule, in Å. The reference is usually one
+/// of the datasets, so its own ligand lies on top of that dataset's hit and is not a neighbour.
+const SAME: f32 = 0.6
+
+/// The residues of the reference that a residue of `ligands` touches.
+priv fn Campaign.touching(c: Campaign, reference: pdbv.chem.Model, residue: u64, near: f32) -> Vec<u64> {
+    let (from, to) = c.ligands.span(residue)
+    let out: Vec<u64> = []
+    for r in 1..reference.residues() + 1 {
+        if reference.sort(r) == .Water { continue }
+        let (a, b) = reference.span(r)
+        let close = false
+        let same = false
+        for j in a..b {
+            for k in from..to {
+                let d = reference.atoms[j].at.dist(c.ligands.atoms[k].at)
+                if d <= SAME { same = true }
+                if d <= near { close = true }
+            }
+        }
+        if close && !same { out.push(r) }
+    }
+    out
+}
+
+/// The names of some residues of a model, such as `THR 25A, HIS 41A`, at most `most` of them.
+priv fn named_residues(m: pdbv.chem.Model, list: [u64], most: u64) -> str {
+    let out = ""
+    for k in 0..std.num.min(list.len(), most) {
+        let a: view pdbv.chem.Atom = m.atoms[m.span(list[k]).0]
+        let name = "${a.resname} ${a.resid.trim()}"
+        out = if out == "" { name } else { "$out, $name" }
+    }
+    if list.len() > most { out = "$out …" }
+    out
+}
+
+/// How far the reading has come, for the line under the molecule.
+pub fn Campaign.progress(c: Campaign) -> str {
+    "Reading the campaign: ${c.read} of ${c.total()} ${if c.total() == 1 { "dataset" } else { "datasets" }}"
+}
+
+/// Reads the next datasets of the open campaign and shows what they bound. Returns whether all of
+/// them have been read; the hits are grouped into sites when they have.
+pub fn View.read_campaign(mut v: View, most: u64) -> bool needs { std.sys.Fs } {
+    let done = true
+    match move v.campaign {
+        .Some(c) => {
+            done = c.read_more(v.model, most)
+            if done { c.group(v.model, v.site_reach, v.near_radius) }
+            v.campaign = .Some(move c)
+        }
+        .None => v.campaign = .None,
+    }
+    v.build_hits()
+    if v.campaign is .Some(c) { v.message = if done { c.summary() } else { c.progress() } }
+    done
+}
+
+/// Shows the hits of a campaign, in place of the one shown before.
+fn View.use_campaign(mut v: View, move c: Campaign) {
+    v.campaign = .Some(move c)
+    v.hit = 0
+    v.hit_site = 0
+    v.forget_hits()
+    v.build_hits()
+}
+
+/// Groups the hits again, with another distance between the hits of one site.
+fn View.group_hits(mut v: View, reach: f32) {
+    match move v.campaign {
+        .Some(c) => {
+            c.group(v.model, reach, v.near_radius)
+            v.campaign = .Some(move c)
+        }
+        // Every arm has to put something back.
+        .None => v.campaign = .None,
+    }
+    // The hit that was shown keeps its place in the list, but its site can be another one now.
+    if v.campaign is .Some(c) && v.hit > 0 && v.hit <= c.hits.len() { v.hit_site = c.hits[v.hit - 1].site }
+    else if v.hit_site > 0 { v.hit_site = 0 }
+    v.build_hits()
+}
+
+/// Makes the object of the hits and their labels again.
+fn View.build_hits(mut v: View) {
+    v.hit_labels.clear()
+    let shape = pdbv.chem.Shape.new()
+    let many: u64 = 0
+    if v.campaign is .Some(c) {
+        let list: Vec<pdbv.chem.Shown> = []
+        for k in 0..c.hits.len() {
+            let h: view Hit = c.hits[k]
+            if v.hit > 0 && v.hit != k + 1 { continue }
+            list.push(pdbv.chem.Shown { r: h.residue, look: .Sticks })
+            many += 1
+            // A site holds many fragments in a small space, so only the chosen one is named; the
+            // list beside the molecule has all their names.
+            if v.hit == k + 1 { v.hit_labels.push(Label { at: h.at, text: "${c.datasets[h.dataset].name} ${h.code}", color: HIT_COLOR }) }
+        }
+        shape.shown(c.ligands, list)
+        // Atoms are picked by their number in the model, which these don't have.
+        shape.picks.clear()
+    }
+    v.put(OBJ_HITS, move shape)
+    v.objects[OBJ_HITS.to_u64()].visible = many > 0
+}
+
+/// Whether a campaign is open, with a message when it isn't.
+priv fn View.has_campaign(mut v: View) -> bool {
+    if v.campaign is .Some(_) { return true }
+    v.message = "No campaign is open. \"Open a campaign\" reads a folder of structures."
+    v.bell = true
+    false
+}
+
+/// Shows one hit alone and centres on it, or all of them with 0.
+fn View.show_hit(mut v: View, k: u64) {
+    if !v.has_campaign() { return }
+    let count = if v.campaign is .Some(c) { c.hits.len() } else { 0 }
+    if k > count {
+        v.message = if count == 0 { "The campaign has no hits" } else { "The campaign has hit 1 to $count, not $k" }
+        v.bell = true
+        return
+    }
+    v.keep_shown()
+    v.hit = k
+    if v.campaign is .Some(c) { v.hit_site = if k == 0 { 0 } else { c.hits[k - 1].site } }
+    v.build_hits()
+    if k > 0 && v.campaign is .Some(c) { v.look_at(c.hits[k - 1].at, c.spread_of(k - 1)) }
+    v.message = if k == 0 { v.campaign_summary() } else { v.hit_text(k) }
+}
+
+/// Shows the hits of one site, or of all of them with 0, and centres on it.
+fn View.show_site(mut v: View, s: u64) {
+    if !v.has_campaign() { return }
+    let count = if v.campaign is .Some(c) { c.sites.len() } else { 0 }
+    if s > count {
+        v.message = if count == 0 { "The campaign has no sites" } else { "The campaign has site 1 to $count, not $s" }
+        v.bell = true
+        return
+    }
+    v.keep_shown()
+    v.hit = 0
+    v.hit_site = s
+    v.build_hits()
+    if s == 0 {
+        v.message = v.campaign_summary()
+        return
+    }
+    let .Some(c) = v.campaign else { return }
+    v.look_at(c.sites[s - 1].at, c.site_spread(s - 1))
+    let p: view Pocket = c.sites[s - 1]
+    let n = p.hits.len()
+    v.message = "Site $s: $n ${if n == 1 { "fragment" } else { "fragments" }}${if p.lining == "" { "" } else { " at ${p.lining}" }}"
+}
+
+/// Goes to the next hit, or to the one before. Without one, it starts at the first or the last.
+fn View.step_hit(mut v: View, by: i32) {
+    if !v.has_campaign() { return }
+    let n = if v.campaign is .Some(c) { c.hits.len() } else { 0 }
+    if n == 0 {
+        v.message = "The campaign has no hits"
+        v.bell = true
+        return
+    }
+    let at = v.hit.to_i32() + by
+    let next = if v.hit == 0 { if by > 0 { 1 } else { n } }
+        else if at < 1 { n }
+        else if at.to_u64() > n { 1 }
+        else { at.to_u64() }
+    v.show_hit(next)
+}
+
+/// How much of the protein around a hit, or a site, is brought into view with it, in Å.
+const CONTEXT: f32 = 11.0
+
+/// Centres on a place and zooms in on it, without turning the model: a fragment and the next are
+/// seen from the same side. `reach` is how far the fragments there are from the middle.
+priv fn View.look_at(mut v: View, at: pdbv.chem.V3, reach: f32) {
+    v.center = at
+    v.shift = pdbv.chem.v3(0.0, 0.0, 0.0)
+    v.set_scale(EDGE / (reach + CONTEXT))
+    v.move_sphere()
+}
+
+/// How far the atoms of a hit are from its middle.
+priv fn Campaign.spread_of(c: Campaign, hit: u64) -> f32 {
+    let (from, to) = c.ligands.span(c.hits[hit].residue)
+    let out: f32 = 0.0
+    for i in from..to { out = std.f32.max(out, c.ligands.atoms[i].at.dist(c.hits[hit].at)) }
+    out
+}
+
+/// How far the hits of a site are from its middle.
+priv fn Campaign.site_spread(c: Campaign, s: u64) -> f32 {
+    let out: f32 = 0.0
+    for k in c.sites[s].hits { out = std.f32.max(out, c.hits[k].at.dist(c.sites[s].at) + c.spread_of(k)) }
+    out
+}
+
+pub fn View.campaign_summary(v: View) -> str { if v.campaign is .Some(c) { c.summary() } else { "" } }
+
+/// What a hit is, for the message: its dataset, where it binds and what it touches.
+pub fn View.hit_text(v: View, k: u64) -> str {
+    let .Some(c) = v.campaign else { return "" }
+    if k == 0 || k > c.hits.len() { return "" }
+    let h: view Hit = c.hits[k - 1]
+    let d: view Dataset = c.datasets[h.dataset]
+    let touches = named_residues(v.model, c.touching(v.model, h.residue, v.near_radius), 6)
+    let occupancy = if h.occ > 0.0 && h.occ < 1.0 { ", ${pdbv.plots.fixed(h.occ, 0, 2)} occupied" } else { "" }
+    let site = if h.site > 0 { " at site ${h.site}" } else { "" }
+    // A dataset that was moved into the reference's frame says so, because that can go wrong.
+    let frame = if d.how == .Same { "" } else { " (${d.frame_text()})" }
+    "${d.name}: ${h.code}$site$occupancy${if touches == "" { "" } else { ", touching $touches" }}$frame"
+}
+
+/// Shows the residues of the reference that line the chosen hit, as the neighbours of a residue are
+/// shown. U takes them away again.
+fn View.hit_neighbours(mut v: View) {
+    if !v.has_campaign() { return }
+    if v.hit == 0 {
+        v.message = "Go to a hit first"
+        v.bell = true
+        return
+    }
+    let near = v.near_radius
+    let found: Vec<u64> = if v.campaign is .Some(c) { c.touching(v.model, c.hits[v.hit - 1].residue, near) } else { [] }
+    let added: Vec<u64> = []
+    for r in found { if !v.residues.any({ y => y.r == r }) { added.push(r) } }
+    for r in added { v.residues.push(pdbv.chem.Shown { r }) }
+    let place = "within ${pdbv.plots.fixed(near, 0, 1)} Å of ${v.hit_name()}"
+    v.message = if found.len() == 0 { "Nothing of this structure is $place" }
+        else if added.len() == 0 { "Everything $place is shown already" }
+        else { "Added ${residues_and_waters(added.len(), 0)} $place" }
+    if added.len() > 0 {
+        v.added.push(move added)
+        v.undo.push(UNDO_NEIGHBOURS)
+        v.build_residues()
+    }
+    v.show(OBJ_RESIDUES)
+}
+
+/// The dataset and ligand of the hit that is shown, such as `5RG1 T9J`.
+pub fn View.hit_name(v: View) -> str {
+    let .Some(c) = v.campaign else { return "" }
+    if v.hit == 0 || v.hit > c.hits.len() { return "" }
+    "${c.datasets[c.hits[v.hit - 1].dataset].name} ${c.hits[v.hit - 1].code}"
+}
+
+/// Keeps which hit and site were shown, so that undo can bring them back.
+priv fn View.keep_shown(mut v: View) {
+    if v.campaign is .None { return }
+    v.shown.push((v.hit, v.hit_site))
+    v.undo.push(UNDO_HIT)
+}
+
+/// Goes back to the hit that was shown before. Returns whether that can be seen.
+fn View.last_hit(mut v: View) -> bool {
+    let n = v.shown.len()
+    if n == 0 || v.campaign is .None { return false }
+    let (hit, site) = v.shown[n - 1]
+    v.shown.truncate(n - 1)
+    let same = hit == v.hit && site == v.hit_site
+    v.hit = hit
+    v.hit_site = site
+    v.build_hits()
+    if hit > 0 && v.campaign is .Some(c) { v.look_at(c.hits[hit - 1].at, c.spread_of(hit - 1)) }
+    !same
+}
+
+/// Takes the hits away. The folder has to be read again to bring them back.
+fn View.clear_campaign(mut v: View) {
+    let had = v.campaign is .Some(_)
+    v.campaign = .None
+    v.hit = 0
+    v.hit_site = 0
+    v.hit_labels.clear()
+    v.put(OBJ_HITS, pdbv.chem.Shape.new())
+    v.objects[OBJ_HITS.to_u64()].visible = false
+    v.forget_hits()
+    if had { v.message = "The campaign is closed" } else { let _ = v.has_campaign() }
+}
+
+/// What was shown before can't be brought back any more.
+priv fn View.forget_hits(mut v: View) {
+    v.shown.clear()
+    v.undo.retain { u => u != UNDO_HIT }
+}
+
+/// Shows the hit or the site that a bookmark kept, if the campaign it belongs to is the one that is
+/// open. A bookmark of another campaign, or of none, leaves the hits as they are.
+fn View.use_hit_of(mut v: View, show: Show) {
+    let .Some(c) = v.campaign else { return }
+    if show.campaign != c.folder { return }
+    let found: u64 = 0
+    if show.hit.len() == 2 {
+        for k in 0..c.hits.len() {
+            if c.datasets[c.hits[k].dataset].name == show.hit[0] && c.hits[k].code == show.hit[1] { found = k + 1 }
+        }
+    }
+    v.hit = found
+    v.hit_site = if found > 0 { c.hits[found - 1].site } else { std.num.min(show.hit_site, c.sites.len()) }
+    v.build_hits()
+    v.forget_hits()
+}

@@ -58,6 +58,15 @@ pub enum Action {
     /// Shows the residues of symmetry copies near At.1.
     SymmetryNeighbours
     ClearSymmetryNeighbours
+    /// Shows one hit of a fragment screening campaign alone, or all of them with 0.
+    ShowHit(u64)
+    /// Shows the hits of one site of the campaign, or of all of them with 0.
+    ShowSite(u64)
+    /// Goes to the next hit of the campaign, or to the one before.
+    StepHit(i32)
+    /// Shows the residues of the structure that line the hit that is shown.
+    HitNeighbours
+    ClearCampaign
     PromptResidue
     /// Asks for the code of an entry to fetch.
     Fetch

@@ -147,6 +147,55 @@ Click a symmetry element to copy the molecule with it. The one under the pointer
 
 Bookmarks remember all of this.
 
+## Fragment screening campaigns
+
+In a crystallographic fragment screen, one crystal form of a protein is soaked with a library of
+small fragments, one fragment per crystal, and a dataset is collected from each. What reaches the
+scientist is a folder of refined structures of the same protein, a few percent of which hold a bound
+fragment. The questions that follow are about the whole set: where fragments bound, how many at each
+place, and what the fragments of one site have in common.
+
+"Open a campaign" in Ctrl K reads such a folder, and `pdbv --campaign DIR` opens one at once. The
+ligands that all the datasets bound are then shown together, in blue, on one structure.
+
+- Every `.pdb`, `.ent` and `.cif` file, gzipped or not, in the folder and one level down, is read in
+  the order of its name. A dataset goes by the name of its file, or of its folder when the files are
+  all called `refine.pdb` or the like, as pipelines write them.
+- The first file is the reference: the copy of the protein that everything is shown on. Opening a
+  structure first, or naming it on the command line, makes that one the reference instead.
+- A hit is a ligand or a sugar with two atoms or more. Waters, single atoms such as ions, and the
+  usual solvents, salts, buffers and cryoprotectants (`DMS`, `GOL`, `EDO`, `SO4`, `MPD`, `EPE` and
+  about thirty others) are not hits.
+- The datasets are taken to be in the same frame, which is checked: the unit cell has to be within
+  2% and 2°, and the C-alphas of the same chains and numbers within 2 Å. A dataset that isn't is
+  moved there, first by an operation of the space group with the cells between, and then by a
+  least-squares fit of its C-alphas. The list says how many don't fit even so; their fragments are
+  shown all the same, because a missing hit is worse than a crooked one.
+- Each fragment is then placed on the copy of the protein that it touches, which needn't be the one
+  its own file has.
+- Fragments whose middles are within 7 Å of one another make a site. Sites are numbered by how many
+  fragments they hold, and named by the residues that line them. "Site distance" under "Display"
+  sets another distance, and groups them again at once.
+- "Hits" in the toolbar lists the sites and what bound at each, with the dataset, the ligand and its
+  occupancy. A click goes to one and zooms in on it; "Previous" and "Next" step through them. The
+  view only moves and zooms, never turns, so one fragment can be compared with the next. The message
+  names the residues that the fragment touches, and "Residues around it" adds them to the picture. U
+  goes back a step, and Space shows the whole molecule again.
+- Ctrl K finds a hit by its dataset or its ligand, such as `5RG1` or `T9J`.
+- The fragments are a picture only: their atoms can't be selected or measured, and the structure
+  that is open is the only one whose atoms can.
+- Bookmarks keep the campaign's folder and which hit or site was shown, and find it again when the
+  same campaign is open.
+- The files are read ten at a time, between drawings, so the window stays alive and the count rises
+  while a large campaign comes in. Forty datasets of 2,700 atoms take about 0.3 s. Only the
+  fragments are kept, a few thousand atoms for hundreds of datasets, so the protein of each dataset
+  costs nothing after it has been read.
+
+What this does not do: it reads what a pipeline has already refined, and nothing else. It does not
+read a [PanDDA](https://github.com/ConorFWild/pandda_2_gemmi) folder layout, does not compute event
+maps or any other density, does not score how well a fragment fits its density, does not align
+different proteins or crystal forms, and does not judge a hit.
+
 ## Ribbons
 
 G shows the protein as ribbons: flat bands for helices, arrows for strands and a tube for the rest. They can be coloured by structure, chain, position in the chain (rainbow) or B-factor.

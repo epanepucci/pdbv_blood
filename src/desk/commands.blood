@@ -31,6 +31,7 @@ pub fn commands(s: State) -> Vec<Choice> {
     let v: view pdbv.app.View = s.view
     let out: Vec<Choice> = [
         Choice { label: "Open a file, or fetch from the Protein Data Bank…", keys: "Ctrl O  F", on: false, msg: .Files }
+        Choice { label: "Open a campaign: a folder of datasets of one protein…", keys: "", on: false, msg: .OpenCampaign }
         Choice { label: "Recent files…", keys: "", on: false, msg: .Recent }
         Choice { label: "Take the tour", keys: "", on: false, msg: .Tour }
         command("Bookmark this view…", "Ctrl B", .Bookmark)
@@ -100,6 +101,33 @@ pub fn commands(s: State) -> Vec<Choice> {
     }
     if v.mates.len() > 0 { out.push(command("Crystal: remove the symmetry copies", "", .ClearMates)) }
     if v.site is .Some(_) { out.push(command("Crystal: remove the symmetry related neighbours", "", .ClearSymmetryNeighbours)) }
+    if v.campaign is .Some(c) {
+        out.push(Choice { label: "Campaign: the hits", keys: "", on: s.hits, msg: .Hits })
+        if c.hits.len() > 0 {
+            out.push(command("Campaign: next hit", "", .StepHit(1)))
+            out.push(command("Campaign: previous hit", "", .StepHit(-1)))
+            out.push(switch("Campaign: all hits at once", "", v.hit == 0 && v.hit_site == 0, .ShowHit(0)))
+            if v.hit > 0 { out.push(command("Campaign: add the residues around ${v.hit_name()}", "", .HitNeighbours)) }
+            for i in 0..c.sites.len() {
+                let p: view pdbv.app.Pocket = c.sites[i]
+                out.push(Choice {
+                    label: "Campaign: site ${i + 1}, ${plural(p.hits.len(), "fragment")}", keys: "", on: v.hit_site == i + 1
+                    msg: .Do(.ShowSite(i + 1)), more: pdbv.app.shorten(p.lining, 40, false)
+                })
+            }
+            for k in 0..c.hits.len() {
+                let hit: view pdbv.app.Hit = c.hits[k]
+                // While the campaign is still being read, the hits have no site yet.
+                let lining = if hit.site > 0 { c.sites[hit.site - 1].lining.clone() } else { "" }
+                let where = if hit.site == 0 { "" } else { "site ${hit.site}${if lining == "" { "" } else { ", ${pdbv.app.shorten(lining, 28, false)}" }}" }
+                out.push(Choice {
+                    label: "Hit: ${c.datasets[hit.dataset].name} ${hit.code}", keys: "", on: v.hit == k + 1
+                    msg: .Do(.ShowHit(k + 1)), more: where
+                })
+            }
+        }
+        out.push(command("Campaign: close it", "", .ClearCampaign))
+    }
     if v.shows_map() {
         out.push(command("Electron density: higher 2Fo-Fc level", "Ctrl wheel", .MapLevel(false, 0.1)))
         out.push(command("Electron density: lower 2Fo-Fc level", "Ctrl wheel", .MapLevel(false, -0.1)))
@@ -246,6 +274,24 @@ const SOME: u64 = 4
 
 /// Splits a path that is typed into its folder and the name after that. Nothing if it isn't a path.
 /// `~` is the folder `home`.
+/// The dialog for a folder of datasets: the folder you are in comes first, then the ones in it.
+pub fn search_folders(s: State, typed: str) -> Vec<Choice> {
+    let path = typed_path(typed, s.home)
+    let query = if path is .Some(p) { p.1.lower() } else { typed.trim().lower() }
+    let out: Vec<Choice> = []
+    out.push(Choice {
+        label: "Read ${pdbv.app.shorten(s.folder, 42, true)} as a campaign", keys: "this folder", on: false
+        msg: .ReadCampaign(s.folder.clone()), more: "every structure in it and one level down"
+    })
+    if s.folder != "/" { out.push(Choice { label: "..", keys: "folder", on: false, msg: .Folder(parent(s.folder)), more: "up from ${pdbv.app.shorten(s.folder, 50, true)}" }) }
+    for f in s.files {
+        if out.len() >= MOST { break }
+        if !f.1 || !matches(f.0.lower(), query) { continue }
+        out.push(Choice { label: "${f.0}/", keys: "folder", on: false, msg: .Folder(if s.folder == "/" { "/${f.0}" } else { "${s.folder}/${f.0}" }) })
+    }
+    out
+}
+
 pub fn typed_path(typed: str, home: str) -> Option<(str, str)> {
     let t = typed.trim()
     if t == "~" { return .Some((home.clone(), "")) }
@@ -311,11 +357,7 @@ pub fn parent(path: str) -> str {
 }
 
 /// Whether a file name looks like that of a structure.
-pub fn is_model(name: str) -> bool {
-    let n = name.lower()
-    let plain = if n.ends_with(".gz") { n[0..n.len() - 3].clone() } else { n }
-    plain.ends_with(".pdb") || plain.ends_with(".ent") || plain.ends_with(".cif")
-}
+pub fn is_model(name: str) -> bool { pdbv.app.is_model(name) }
 
 priv fn entry(label: str, action: pdbv.app.Action) -> pdbv.app.Item {
     pdbv.app.Item { label: label.clone(), action: .Some(action) }

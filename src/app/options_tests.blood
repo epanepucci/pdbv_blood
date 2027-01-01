@@ -13,6 +13,10 @@ test "options" {
     assert n.light && n.files == ["b.cif", "c.pdb"]
     assert parse_options([])?.files.len() == 0 && parse_options(["--help"])?.usage
     assert (try parse_options(["-f", "a", "--wat"])) is .Err(_)
+    let c = parse_options(["--campaign", "/data/screen", "ref.pdb"])?
+    assert c.campaign == "/data/screen" && c.files == ["ref.pdb"]
+    assert parse_options(["a.pdb"])?.campaign == ""
+    assert (try parse_options(["--campaign"])) is .Err(_)
 }
 
 test "plots hold what the view shows, and can be picked" {

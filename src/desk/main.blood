@@ -61,6 +61,41 @@ priv fn State.save_recording(mut s: State) needs { std.sys.Fs } {
     if s.cut() is .Some(c) { s.shelf.set_motion(mut s.view, c.0, .Some(c.1)) }
 }
 
+/// How many datasets are read in one go. The window draws in between, so the hits appear while a
+/// large campaign is still being read.
+const BATCH: u64 = 10
+
+/// Reads a folder of structures as a fragment screening campaign. The structure that is open is the
+/// reference that the hits are shown on; without one, the first file of the folder is opened.
+priv fn State.start_campaign(mut s: State, folder: str) needs { std.sys.Fs } {
+    // A folder that is typed needn't be one that can be resolved; then it is taken as it is.
+    let path = std.sys.Fs.resolve(if folder == "" { "." } else { folder }) catch { std.sys.IoError { .. } => folder.clone() }
+    let files = match pdbv.app.campaign_files(path) {
+        .Err(why) => {
+            s.notify(why, true)
+            return
+        }
+        .Ok(list) => list,
+    }
+    if s.view.model.len() == 0 {
+        s.open(files[0].clone())
+        if s.view.model.len() == 0 { return }
+    }
+    s.view.use_campaign(pdbv.app.Campaign.new(path, move files, s.view.model))
+    s.hits = true
+    s.settings = false
+    s.marks = false
+    s.rewind = true
+    s.read_campaign()
+}
+
+/// Reads the next few datasets of the campaign. The rest wait for the next turn of the window.
+priv fn State.read_campaign(mut s: State) needs { std.sys.Fs } {
+    if !s.view.read_campaign(BATCH) { s.todo.push(.MoreCampaign) }
+    s.stale = true
+    s.tell()
+}
+
 priv fn State.open(mut s: State, path: str) needs { std.sys.Fs } {
     match read_view(path) {
         .Err(why) => {
@@ -308,6 +343,8 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
                 s.tell()
             }
             .Web(address) => if browse(address) { s.notify("Opening $address", false) } else { s.notify("No browser found for $address", true) },
+            .Campaign(folder) => s.start_campaign(folder),
+            .MoreCampaign => s.read_campaign(),
             .Tour => s.start_tour(mut net),
             .Shelf => s.shelf.open(s.view),
             .Fetch(code) => {
@@ -501,6 +538,10 @@ priv fn run(asked: pdbv.app.Options, orders: std.sync.Channel<pdbv.surface.Order
         s.refresh()
     }
     for f in asked.files { if pdbv.app.is_book(f) { s.todo.push(.Open(f.clone())) } }
+    if args.campaign != "" {
+        s.modal = .None
+        s.todo.push(.Campaign(args.campaign.clone()))
+    }
     if args.plots && file != "" { for plot in [pdbv.app.Plot.Rama, .Bfact] { s.docks.push(Dock { plot, image: ui.ImageId.none(), w: 0.0, h: 0.0 }) } }
     let plates: Vec<Plate> = [Plate.new(), Plate.new(), Plate.new()]
     let w = ui.Scene.open<Msg>(512, args.w, args.h)

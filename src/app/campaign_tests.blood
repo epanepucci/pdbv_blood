@@ -1,0 +1,260 @@
+namespace pdbv.app
+
+/// A line of a PDB file, in its columns.
+priv fn pdb_line(het: bool, serial: u64, name: str, resname: str, chain: str, resid: u64, at: pdbv.chem.V3, occ: f32) -> str {
+    let place = "${pdbv.plots.fixed(at.x, 8, 3)}${pdbv.plots.fixed(at.y, 8, 3)}${pdbv.plots.fixed(at.z, 8, 3)}"
+    let head = if het { "HETATM" } else { "ATOM  " }
+    "$head${pdbv.plots.right("$serial", 5)}  ${pdbv.plots.left(name, 3)} ${pdbv.plots.right(resname, 3)} $chain${pdbv.plots.right("$resid", 4)}    $place${pdbv.plots.fixed(occ, 6, 2)}${pdbv.plots.fixed(20.0, 6, 2)}\n"
+}
+
+/// A dataset: ten C-alphas in a row, and the small molecules it bound, all moved by `by`. A guest is
+/// its name, where it is and how much of it there is.
+priv fn dataset_text(by: pdbv.gfx.Mat, chain: str, guests: [(str, pdbv.chem.V3, f32)]) -> str {
+    let out = "EXPDTA    X-RAY DIFFRACTION\nCRYST1   40.000   50.000   60.000  90.00  90.00  90.00 P 1 2 1       2\n"
+    let serial: u64 = 0
+    for i in 1..11 {
+        serial += 1
+        out.push(pdb_line(false, serial, "CA", "ALA", chain, i, by.apply(pdbv.chem.v3(3.8 * i.to_f32(), 0.0, 0.0)), 1.0))
+    }
+    let resid: u64 = 200
+    for g in guests {
+        resid += 1
+        let atoms: u64 = if g.0 == "HOH" || g.0 == "ZN" { 1 } else { 2 }
+        for k in 0..atoms {
+            serial += 1
+            let name = if g.0 == "HOH" { "O" } else if g.0 == "ZN" { "ZN" } else { "C${k + 1}" }
+            out.push(pdb_line(true, serial, name, g.0, chain, resid, g.1.add(pdbv.chem.v3(0.0, 0.0, 1.2 * k.to_f32())), g.2))
+        }
+    }
+    out
+}
+
+/// Near the second residue, and near the ninth.
+priv fn site_a() -> pdbv.chem.V3 { pdbv.chem.v3(7.6, 2.5, 0.0) }
+priv fn site_b() -> pdbv.chem.V3 { pdbv.chem.v3(34.2, 2.5, 0.0) }
+
+/// Writes the datasets of a campaign, and returns a view of the first one.
+priv fn campaign_folder(files: [(str, str)]) -> View needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/c")?
+    for f in files { std.sys.Fs.write_atomic("/c/${f.0}", std.bytes.of_str(f.1))? }
+    let m = pdbv.chem.Model.new()
+    m.add_pdb(std.bytes.of_str(files[0].1))
+    let v = View.new(move m, "/c/${files[0].0}")
+    v.start(true, true, true)
+    v
+}
+
+/// Reads a whole campaign, a couple of datasets at a time.
+priv fn read_all(mut v: View, folder: str) needs { std.sys.Fs } {
+    let files = match campaign_files(folder) {
+        .Ok(list) => list,
+        .Err(why) => {
+            v.message = why
+            return
+        }
+    }
+    v.use_campaign(Campaign.new(folder, move files, v.model))
+    let turns: u64 = 0
+    while !v.read_campaign(2) && turns < 100 { turns += 1 }
+}
+
+priv fn hits_shown(v: View) -> bool { v.objects[OBJ_HITS.to_u64()].visible }
+
+test "a folder of datasets becomes the hits on the reference, grouped into sites" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [])),
+            ("b.pdb", dataset_text(plain, "A", [("LIG", site_a(), 0.55)])),
+            ("c.pdb", dataset_text(plain, "A", [("FRG", site_a().add(pdbv.chem.v3(1.0, 0.5, 0.0)), 1.0)])),
+            ("d.pdb", dataset_text(plain, "A", [("XYZ", site_b(), 0.4)])),
+        ])?
+        read_all(mut v, "/c")
+        let .Some(c) = v.campaign else { assert false }
+        assert c.datasets.len() == 4 && c.hits.len() == 3 && c.apo() == 1
+        assert c.summary() == "4 datasets · 3 hits · 2 sites · 1 without a fragment"
+        // The site with the most fragments comes first.
+        assert c.sites.len() == 2 && c.sites[0].hits.len() == 2 && c.sites[1].hits.len() == 1
+        assert c.hits[0].code == "LIG" && c.hits[0].site == 1 && c.hits[2].site == 2
+        assert c.hits[0].at.dist(site_a()) < 1.0 && (c.hits[0].occ - 0.55).abs() < 0.001
+        assert c.sites[0].lining == "ALA 2A" && c.sites[1].lining == "ALA 9A"
+        assert c.datasets[1].name == "b" && c.datasets[1].how == .Same && c.unread.len() == 0
+
+        // They are one object, which can't be picked, and no dataset is named until one is chosen.
+        assert hits_shown(v) && v.hit_labels.len() == 0
+        assert v.objects[OBJ_HITS.to_u64()].shape.picks.len() == 0
+        v.update()
+        assert v.objects[OBJ_HITS.to_u64()].shape.mesh.verts.len() > 0
+    }
+}
+
+test "a dataset of another copy of the crystal is brought back, and one that doesn't fit is kept" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        // -x, y, -z: the operation of P 1 2 1 about the axis b.
+        let turn = pdbv.gfx.Mat.rotation(180.0, .Y)
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [("LIG", site_a(), 1.0)])),
+            ("b.pdb", dataset_text(turn, "A", [("FRG", site_a(), 1.0)])),
+            ("c.pdb", dataset_text(plain, "Z", [("XYZ", site_a(), 1.0)])),
+        ])?
+        read_all(mut v, "/c")
+        let .Some(c) = v.campaign else { assert false }
+        assert c.datasets.len() == 3 && c.hits.len() == 3
+        assert c.datasets[1].how == .Symmetry && c.datasets[1].rms < 0.01
+        // The fragment of the turned dataset lands where the reference's own is.
+        assert c.sites.len() == 1 && c.hits[1].at.dist(c.hits[0].at) < 0.01
+        // A chain of another name has no C-alphas in common: its hit is kept, and said to be apart.
+        assert c.datasets[2].how == .Apart && c.datasets[2].frame_text() == "no C-alphas in common"
+    }
+}
+
+test "solvent, waters and single atoms are not hits" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [("GOL", site_a(), 1.0), ("SO4", site_b(), 1.0), ("HOH", site_a(), 1.0), ("ZN", site_b(), 1.0)])),
+            ("b.pdb", dataset_text(plain, "A", [("DMS", site_a(), 1.0), ("LIG", site_b(), 1.0)])),
+        ])?
+        read_all(mut v, "/c")
+        let .Some(c) = v.campaign else { assert false }
+        assert c.hits.len() == 1 && c.hits[0].code == "LIG" && c.apo() == 1
+    }
+}
+
+test "the distance between the hits of one site is a setting" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [("LIG", site_a(), 1.0)])),
+            ("b.pdb", dataset_text(plain, "A", [("FRG", site_a().add(pdbv.chem.v3(4.0, 0.0, 0.0)), 1.0)])),
+        ])?
+        read_all(mut v, "/c")
+        assert v.campaign is .Some(c) && c.sites.len() == 1
+        v.set_knob(.Sites, 3.0)
+        assert v.campaign is .Some(c) && c.sites.len() == 2 && c.reach == 3.0
+        assert v.settings_text().contains("site-distance 3.000")
+        v.set_knob(.Sites, 7.0)
+        assert v.campaign is .Some(c) && c.sites.len() == 1
+    }
+}
+
+test "the hits are stepped through, named, and undone" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [("LIG", site_a(), 0.6)])),
+            ("b.pdb", dataset_text(plain, "A", [("FRG", site_b(), 1.0)])),
+        ])?
+        read_all(mut v, "/c")
+        let center = v.center
+        v.act(.StepHit(1))
+        assert v.hit == 1 && v.hit_site == 1 && v.hit_labels.len() == 1
+        assert v.message == "a: LIG at site 1, 0.60 occupied, touching ALA 2A"
+        assert v.center.dist(site_a()) < 1.0 && v.center != center
+        // The one before the first is the last.
+        v.act(.StepHit(-1))
+        assert v.hit == 2 && v.message.starts_with("b: FRG at site 2")
+        // Only the hit that was chosen is shown.
+        assert v.objects[OBJ_HITS.to_u64()].shape.picks.len() == 0
+        // A site can hold many fragments, so only a chosen one is named.
+        v.act(.ShowSite(1))
+        assert v.hit == 0 && v.hit_site == 1 && v.hit_labels.len() == 0
+        assert v.message == "Site 1: 1 fragment at ALA 2A"
+        // Undo goes back through what was shown.
+        v.act(.Undo)
+        assert v.hit == 2 && v.hit_site == 2
+        v.act(.Undo)
+        assert v.hit == 1
+        v.act(.ShowHit(0))
+        assert v.hit == 0 && v.hit_labels.len() == 0 && hits_shown(v)
+
+        v.act(.ClearCampaign)
+        assert v.campaign is .None && !hits_shown(v) && v.hit_labels.len() == 0 && v.undo.len() == 0
+        v.act(.StepHit(1))
+        assert v.bell && v.message.starts_with("No campaign is open")
+    }
+}
+
+test "the structures of a campaign are those of the folder and of the folders in it" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let text = dataset_text(plain, "A", [("LIG", site_a(), 1.0)])
+        std.sys.Fs.make_dir_all("/c/x2")?
+        std.sys.Fs.make_dir_all("/c/x1")?
+        std.sys.Fs.write_atomic("/c/x1/refine.pdb", std.bytes.of_str(text))?
+        std.sys.Fs.write_atomic("/c/x2/refine.pdb", std.bytes.of_str(text))?
+        std.sys.Fs.write_atomic("/c/notes.txt", std.bytes.of_str("not a structure"))?
+        std.sys.Fs.write_atomic("/c/broken.pdb", std.bytes.of_str("nothing here"))?
+        let v = campaign_folder([("a.pdb", text)])?
+
+        match campaign_files("/c") {
+            .Err(_) => assert false,
+            .Ok(list) => {
+                assert list.len() == 4
+                assert list[0] == "/c/a.pdb" && list[1] == "/c/broken.pdb"
+                assert list[2] == "/c/x1/refine.pdb" && list[3] == "/c/x2/refine.pdb"
+            }
+        }
+        read_all(mut v, "/c")
+        let .Some(c) = v.campaign else { assert false }
+        // A file without atoms is counted, not an error, and a dataset goes by its folder.
+        assert c.datasets.len() == 3 && c.unread.len() == 1 && c.unread[0].1 == "has no atoms"
+        assert c.datasets[1].name == "x1" && c.datasets[2].name == "x2"
+
+        match campaign_files("/empty") {
+            .Ok(_) => assert false,
+            .Err(why) => assert why == "Can't read the folder /empty",
+        }
+        std.sys.Fs.make_dir_all("/empty")?
+        match campaign_files("/empty") {
+            .Ok(_) => assert false,
+            .Err(why) => assert why == "There are no structures in /empty",
+        }
+    }
+}
+
+test "a bookmark remembers the hit that was shown" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [("LIG", site_a(), 1.0)])),
+            ("b.pdb", dataset_text(plain, "A", [("FRG", site_b(), 1.0)])),
+        ])?
+        read_all(mut v, "/c")
+        v.act(.ShowHit(2))
+        let shelf = Shelf { folder: "/data/pdbv/bookmarks" }
+        shelf.open(v)
+        shelf.add(mut v, "the second hit", "", false)
+        v.act(.ShowHit(1))
+        assert v.hit == 1
+        let _ = v.go_to(shelf.marks[0].clone())
+        assert v.hit == 2 && v.hit_site == 2 && v.undo.len() == 0
+
+        // A bookmark of this structure without a campaign leaves the hits alone.
+        v.campaign = .None
+        let _ = v.go_to(shelf.marks[0].clone())
+        assert v.campaign is .None && v.hit == 2
+    }
+}
+
+test "the residues around a hit can be added" {
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let v = campaign_folder([
+            ("a.pdb", dataset_text(plain, "A", [])),
+            ("b.pdb", dataset_text(plain, "A", [("LIG", site_a(), 1.0)])),
+        ])?
+        read_all(mut v, "/c")
+        v.act(.HitNeighbours)
+        assert v.bell && v.message == "Go to a hit first"
+        v.act(.ShowHit(1))
+        assert v.hit_name() == "b LIG"
+        v.act(.HitNeighbours)
+        assert v.message == "Added 1 residue within 4.0 Å of b LIG" && v.residues.len() == 1
+        v.act(.HitNeighbours)
+        assert v.message == "Everything within 4.0 Å of b LIG is shown already"
+        v.act(.Undo)
+        assert v.residues.len() == 0
+    }
+}

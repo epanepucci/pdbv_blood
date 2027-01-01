@@ -14,6 +14,8 @@ pub struct Options {
     pub center: str = ""
     /// The copy to show, 0 for all.
     pub copy: Option<u64> = .None
+    /// A folder of datasets to read as a fragment screening campaign.
+    pub campaign: str = ""
     pub warnings: Vec<str> = []
     /// Whether only the usage is wanted.
     pub usage: bool = false
@@ -48,6 +50,9 @@ pub const USAGE: str = """
     -zo :  do NOT create ZONE at start-up
     -h  :  start with the help on the screen
     --copy N : show copy N of the molecule if the file has several, or all of them with "all"
+    --campaign DIR : read this folder of structures of one protein as a fragment screening
+                     campaign, and show the ligands they bound on the first of them, or on the
+                     file that is named as well
     -a R : center on residue R, for example 12A
     -r R : R is real and specifies the radius of the DYNAMIC SPHERE
     -n N : N is real and specifies the neighbour radius
@@ -98,7 +103,7 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
                 o.plots = true
                 continue
             }
-            "-f" | "--fetch" | "--copy" | "-r" | "-n" | "-a" | "--width" | "--height" | "--spin" | "--shot" => (),
+            "-f" | "--fetch" | "--copy" | "--campaign" | "-r" | "-n" | "-a" | "--width" | "--height" | "--spin" | "--shot" => (),
             _ => {
                 if name.starts_with("-") { fail BadUsage { reason: "Unknown option: $name" } }
                 o.files.push(name)
@@ -113,6 +118,7 @@ pub fn parse_options(args: [str]) -> Options fails { BadUsage } {
             "--fetch" => o.fetch.push(pdbv.net.entry_code(value) ?? fail BadUsage { reason: "$value is not a PDB code." }),
             "-a" => o.center = value,
             "--copy" => o.copy = .Some(if value.lower() == "all" { 0 } else { positive(name, value)?.to_u64() }),
+            "--campaign" => o.campaign = value,
             "--width" => o.w = positive(name, value)?,
             "--height" => o.h = positive(name, value)?,
             "--spin" => o.spin = positive(name, value)?.to_u64(),

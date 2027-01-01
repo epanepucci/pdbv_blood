@@ -23,7 +23,9 @@ pub const OBJ_CELL: u32 = 13
 pub const OBJ_SYMMETRY: u32 = 14
 /// The residues of symmetry copies around an atom.
 pub const OBJ_BESIDE: u32 = 15
-pub const OBJ_COUNT: u64 = 16
+/// The ligands that the datasets of a fragment screening campaign bound.
+pub const OBJ_HITS: u32 = 16
+pub const OBJ_COUNT: u64 = 17
 
 /// The colours of the density; the difference map has one for what is missing in the model and one
 /// for what is too much.
@@ -87,6 +89,8 @@ pub const UNDO_NEIGHBOURS: u32 = 9
 pub const UNDO_MATE: u32 = 10
 /// The residues of symmetry copies were shown around an atom.
 pub const UNDO_SITE: u32 = 11
+/// Another hit of a campaign was shown.
+pub const UNDO_HIT: u32 = 12
 
 pub struct RamaPlot {
     pub rows: Vec<pdbv.plots.Rama>
@@ -165,6 +169,14 @@ pub struct View {
     pub site: Option<Site> = .None
     site_labels: Vec<Label> = []
     sites: Vec<Option<Site>> = []
+    /// The fragment screening campaign that is open, the labels of the hits that are named, and
+    /// which hit and site were shown before, for undo.
+    pub campaign: Option<Campaign> = .None
+    /// Which hit is shown alone, from 1, or 0 for all of them, and whose site's hits are named.
+    pub hit: u64 = 0
+    pub hit_site: u64 = 0
+    hit_labels: Vec<Label> = []
+    shown: Vec<(u64, u64)> = []
 
     /// The last four picked atoms, newest first.
     pub picks: [u64; 4]
@@ -214,6 +226,8 @@ pub struct View {
     pub near_radius: f32 = 4.0
     /// How far the residues of symmetry copies are looked for.
     pub symmetry_radius: f32 = 5.0
+    /// How far apart the hits of one site of a campaign may be.
+    pub site_reach: f32 = 7.0
     pub sphere_radius: f32 = 10.0
     /// Whether every second pick measures a distance.
     pub auto_distance: bool = false
@@ -747,6 +761,11 @@ pub fn View.act(mut v: View, action: Action) {
             v.use_site(.None)
             v.forget_sites()
         }
+        .ShowHit(k) => v.show_hit(k),
+        .ShowSite(s) => v.show_site(s),
+        .StepHit(by) => v.step_hit(by),
+        .HitNeighbours => v.hit_neighbours(),
+        .ClearCampaign => v.clear_campaign(),
         .RemoveResidue => if v.first_picks(1) {
             let r = v.model.atoms[a1].resnum
             v.residues.retain { x => x.r != r }
@@ -996,6 +1015,7 @@ priv fn View.take_back(mut v: View) {
             UNDO_NEIGHBOURS => v.drop_neighbours(),
             UNDO_MATE => drop_last(mut v.mates),
             UNDO_SITE => v.last_site(),
+            UNDO_HIT => v.last_hit(),
             _ => false,
         }
         if done { return }
@@ -1108,6 +1128,7 @@ pub fn View.measures(v: View) -> (pdbv.gfx.Mesh, Vec<Label>) {
     }
     v.cell_labels(mut labels)
     for x in v.site_labels { labels.push(x.clone()) }
+    for x in v.hit_labels { labels.push(x.clone()) }
     (mesh, labels)
 }
 

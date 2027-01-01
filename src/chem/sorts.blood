@@ -50,6 +50,23 @@ pub fn Compounds.add_cif(mut c: Compounds, t: Cif, data: [u8]) {
     if last != "" { c.bonds.insert(last, list) }
 }
 
+/// Takes in what another file says about its compounds, for a model that holds residues of several
+/// files. What this one knows already stays.
+pub fn Compounds.absorb(mut c: Compounds, other: Compounds) {
+    for id in other.names.keys_view() {
+        if (c.names.get_view(id) ?? "") != "" { continue }
+        c.names.insert(id.clone(), other.names.get(id) ?? "")
+    }
+    for id in other.sugars.keys_view() {
+        if c.sugars.get_view(id) is .Some(_) { continue }
+        c.sugars.insert(id.clone(), other.sugars.get(id) ?? false)
+    }
+    for id in other.bonds.keys_view() {
+        if c.bonds.get_view(id) is .Some(_) { continue }
+        c.bonds.insert(id.clone(), other.bonds.get(id) ?? [])
+    }
+}
+
 /// The one-letter code of an amino acid or a nucleotide, if it has one.
 pub fn one_letter(resname: str) -> Option<str> {
     .Some(match resname {

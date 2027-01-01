@@ -69,6 +69,11 @@ pub enum Msg {
     Folder(str)
     Open(str)
     Fetch(str)
+    /// Opens the dialog for a folder of datasets, reads that folder as a campaign, or opens and
+    /// closes the list of its hits.
+    OpenCampaign
+    ReadCampaign(str)
+    Hits
     /// Opens the dialog that makes bookmarks from articles.
     Papers
     PaperMain
@@ -100,7 +105,7 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Text, Mark, Summary, Papers, PaperFiles, Help }
+pub enum Modal { None, Commands, Files, Campaign, Text, Mark, Summary, Papers, PaperFiles, Help }
 
 @derive(Copy, Eq)
 pub enum NoteKey { Enter, Back, Up, Down }
@@ -183,6 +188,8 @@ pub enum Task {
     Order(u64, u64)
     /// Gets the entry of the tour and starts it, or reads the bookmarks of the structure that stays after it.
     Tour, Shelf
+    /// Reads a folder of structures as a campaign, and then its datasets a few at a time.
+    Campaign(str), MoreCampaign
 }
 
 const GLIDE_NS: u64 = 260_000_000
@@ -195,6 +202,8 @@ pub struct State {
     pub settings: bool = false
     /// Whether the bookmarks are open. They take the place of the display settings.
     pub marks: bool = false
+    /// Whether the hits of the campaign are open, in the same place.
+    pub hits: bool = false
     pub shelf: pdbv.app.Shelf = pdbv.app.Shelf { folder: "" }
     /// The bookmark that was gone to last, whether its note is shown, and whether the list has to scroll there.
     pub mark: Option<u64> = .None
@@ -680,6 +689,7 @@ pub fn State.refresh(mut s: State) {
     s.found = match s.modal {
         .Commands => search(s, s.query),
         .Files | .PaperFiles => search_files(s, s.query),
+        .Campaign => search_folders(s, s.query),
         _ => [],
     }
     s.choice = std.num.min(s.choice, std.num.max(s.found.len(), 1) - 1)
@@ -864,11 +874,13 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Settings => {
             s.settings = !s.settings
             s.marks = false
+            s.hits = false
             s.menu = .None
         }
         .Marks => {
             s.marks = !s.marks
             s.settings = false
+            s.hits = false
             s.menu = .None
         }
         .NewMark => s.act(.Bookmark, mut cmds)
@@ -995,6 +1007,22 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if s.modal != .Help { s.open_modal(.Help, mut cmds) }
         }
         .Files => s.open_files(false, mut cmds)
+        .OpenCampaign => {
+            s.open_modal(.Campaign, mut cmds)
+            s.todo.push(.List(s.folder.clone()))
+        }
+        .ReadCampaign(path) => {
+            s.modal = .None
+            s.todo.push(.Campaign(move path))
+        }
+        .Hits => {
+            s.hits = !s.hits
+            if s.hits {
+                s.settings = false
+                s.marks = false
+            }
+            s.rewind = true
+        }
         .Folder(path) => {
             s.open_modal(if s.modal == .PaperFiles { .PaperFiles } else { .Files }, mut cmds)
             s.todo.push(.List(move path))
@@ -1042,7 +1070,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.query = move text
             s.choice = 0
             // A path leads to its folder.
-            if (s.modal == .Files || s.modal == .PaperFiles) && typed_path(s.query, s.home) is .Some(p) && p.0 != s.folder { s.todo.push(.List(p.0.clone())) }
+            if (s.modal == .Files || s.modal == .PaperFiles || s.modal == .Campaign) && typed_path(s.query, s.home) is .Some(p) && p.0 != s.folder { s.todo.push(.List(p.0.clone())) }
             s.refresh()
         }
         .Step(by) => if s.modal == .Mark {

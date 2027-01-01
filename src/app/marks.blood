@@ -43,6 +43,10 @@ pub struct Show {
     /// The atom that residues of symmetry copies are shown around, or nothing, and how far they may be.
     pub beside: str = ""
     pub beside_radius: f32 = 0.0
+    /// The campaign that was open, and the dataset and ligand of the hit that was shown, or its site.
+    pub campaign: str = ""
+    pub hit: Vec<str> = []
+    pub hit_site: u64 = 0
     /// How the surfaces of the protein and of everything else are coloured.
     pub paints: Vec<str> = []
     pub map_level: f32 = 1.5
@@ -226,6 +230,15 @@ pub fn View.bookmark(v: View, name: str, note: str, keep: bool) -> Bookmark {
         show.beside = n.atom(m, s.atom)
         show.beside_radius = s.reach
     }
+    if v.campaign is .Some(c) {
+        show.campaign = c.folder.clone()
+        show.hit_site = v.hit_site
+        // The hit goes by its dataset and ligand: its number changes when the folder does.
+        if v.hit > 0 && v.hit <= c.hits.len() {
+            let hit: view Hit = c.hits[v.hit - 1]
+            show.hit = [c.datasets[hit.dataset].name.clone(), hit.code.clone()]
+        }
+    }
     if v.objects[OBJ_SPHERE.to_u64()].visible {
         let contents = ""
         for c in CONTENTS_NAMES { if c.0 == v.contents { contents = c.1.clone() } }
@@ -378,6 +391,7 @@ pub fn View.go_to(mut v: View, b: Bookmark) -> Vec<u32> {
     let sound = b.show.beside_radius >= least && b.show.beside_radius <= most
     v.use_site(if sound && n.find_atom(v.model, b.show.beside) is .Some(atom) { .Some(Site { atom, reach: b.show.beside_radius }) } else { .None })
     v.forget_sites()
+    v.use_hit_of(b.show)
     if v.objects[OBJ_RIBBON.to_u64()].visible && (v.ribbon_stale || v.objects[OBJ_RIBBON.to_u64()].shape.mesh.verts.len() == 0) { v.build_ribbons() }
     v.objects[OBJ_SPHERE.to_u64()].visible = false
     if b.show.sphere is .Some(ball) && point(ball.center) is .Some(at) && ball.radius > 0.0 && ball.radius <= 1000.0 {

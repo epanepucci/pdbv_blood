@@ -1,0 +1,70 @@
+namespace pdbv.chem
+
+priv const FIT_CHAIN: str = """
+    ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 10.00           C
+    ATOM      2  CB  ALA A   1       1.000   2.000   4.000  1.00 10.00           C
+    ATOM      3  CA  GLY A   2       5.000   1.000   2.000  1.00 10.00           C
+    ATOM      4  CA  SER A   3       8.000   4.000   1.000  1.00 10.00           C
+    ATOM      5  CA  VAL A   4       2.000   7.000   6.000  1.00 10.00           C
+    ATOM      6  CA  LEU A   5       4.000   4.000   9.000  1.00 10.00           C
+    HETATM    7  O   HOH A 101       0.000   0.000   0.000  1.00 10.00           O
+    """
+
+priv fn fit_chain(text: str) -> Model {
+    let m = Model.new()
+    m.add_pdb(std.bytes.of_str(text))
+    m
+}
+
+priv fn fit_turned(m: Model, by: pdbv.gfx.Mat) -> Model {
+    let out = m.clone()
+    for i in 0..out.atoms.len() { out.atoms[i].at = by.apply(out.atoms[i].at) }
+    out
+}
+
+test "only the C-alphas that both models have are matched" {
+    let a = fit_chain(FIT_CHAIN)
+    // The same chain without residue 3, and with one residue numbered differently.
+    let b = fit_chain(FIT_CHAIN.replace("CA  SER A   3", "CA  SER A  33"))
+    let pairs = matched_calphas(a, b)
+    assert pairs.len() == 4
+    for p in pairs { assert p.0.dist(p.1) < 0.001 }
+    assert rms_apart(pairs, pdbv.gfx.Mat.identity()) < 0.001
+    // Another chain name matches nothing.
+    assert matched_calphas(a, fit_chain(FIT_CHAIN.replace(" A ", " B "))).len() == 0
+    assert rms_apart([], pdbv.gfx.Mat.identity()) == std.f32.INFINITY
+}
+
+test "a known turn and shift is found again" {
+    let by = pdbv.gfx.Mat.translation(12.0, -3.0, 7.0).mul(pdbv.gfx.Mat.rotation(30.0, .Z))
+    let a = fit_chain(FIT_CHAIN)
+    let b = fit_turned(a, by)
+    let pairs = matched_calphas(a, b)
+    assert pairs.len() == 5 && rms_apart(pairs, pdbv.gfx.Mat.identity()) > 5.0
+    let .Some(fit) = fit_places(pairs) else { assert false }
+    assert fit.pairs == 5 && fit.rms < 0.001
+    assert rms_apart(pairs, fit.matrix) < 0.001
+    // It is the way back, so the two together change nothing.
+    let there_and_back = fit.matrix.mul(by)
+    for p in pairs { assert p.0.dist(there_and_back.apply(p.0)) < 0.001 }
+}
+
+test "places that don't fit keep their distance, and too few aren't fitted" {
+    let a = fit_chain(FIT_CHAIN)
+    let pairs = matched_calphas(a, a)
+    let moved: Vec<(V3, V3)> = []
+    for i in 0..pairs.len() {
+        // One place is 3 Å out of line, which no turn can mend.
+        let shift = if i == 0 { v3(3.0, 0.0, 0.0) } else { v3(0.0, 0.0, 0.0) }
+        moved.push((pairs[i].0, pairs[i].1.add(shift)))
+    }
+    let .Some(fit) = fit_places(moved) else { assert false }
+    assert fit.rms > 0.3 && fit.rms < 3.0
+
+    assert fit_places([]) is .None
+    assert fit_places([(v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 1.0))]) is .None
+    // Places that are all in one point have no turn to find.
+    let heap: Vec<(V3, V3)> = []
+    for _ in 0..5 { heap.push((v3(1.0, 1.0, 1.0), v3(2.0, 2.0, 2.0))) }
+    assert fit_places(heap) is .None
+}

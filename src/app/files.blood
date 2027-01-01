@@ -130,6 +130,46 @@ pub fn View.take_map(mut v: View, got: pdbv.net.Got, net: pdbv.net.Net) needs { 
     if !v.load_map(got.data, got.want == .Difference) { v.bell = true }
 }
 
+/// Whether a file name looks like that of a structure.
+pub fn is_model(name: str) -> bool {
+    let n = name.lower()
+    let plain = if n.ends_with(".gz") { n[0..n.len() - 3].clone() } else { n }
+    plain.ends_with(".pdb") || plain.ends_with(".ent") || plain.ends_with(".cif")
+}
+
+/// The atoms in a file, or why they can't be read.
+pub fn read_model(path: str) -> Result<pdbv.chem.Model, str> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("can't be opened") }
+    let m = pdbv.chem.Model.new()
+    m.add(data) catch { pdbv.chem.BadFile { reason } => return .Err(reason.lower()) }
+    if m.len() == 0 { return .Err("has no atoms") }
+    .Ok(move m)
+}
+
+/// The structures of a campaign: those in the folder, and those one level down, in the order of
+/// their names. A folder of datasets holds either the files themselves or a folder for each.
+pub fn campaign_files(folder: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+    let here = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return .Err("Can't read the folder $folder") }
+    let out: Vec<str> = []
+    let folders: Vec<str> = []
+    for e in here {
+        if e.name.starts_with(".") { continue }
+        if e.kind == .Dir { folders.push("$folder/${e.name}") } else if is_model(e.name) { out.push("$folder/${e.name}") }
+    }
+    out.sort()
+    folders.sort()
+    for under in folders {
+        // A folder that can't be read holds no datasets, as far as this goes.
+        let inside = std.sys.Fs.list(under) catch { std.sys.IoError { .. } => continue }
+        let models: Vec<str> = []
+        for e in inside { if e.kind != .Dir && !e.name.starts_with(".") && is_model(e.name) { models.push("$under/${e.name}") } }
+        models.sort()
+        for path in models { out.push(path.clone()) }
+    }
+    if out.len() == 0 { return .Err("There are no structures in $folder") }
+    .Ok(out)
+}
+
 /// Reads a file into a new view, or says why not.
 pub fn read_view(path: str) -> Result<View, str> needs { std.sys.Fs } { read_views(Options { files: [path.clone()] }) }
 

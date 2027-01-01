@@ -81,6 +81,7 @@ priv fn what_knob(k: pdbv.app.Knob) -> Tip {
         .ClearOthers => ("How much of what is behind the surface of everything else shows", ""),
         .Volts => ("The potential that has the full red or blue", ""),
         .Crystal => ("How far symmetry related neighbours are looked for", ""),
+        .Sites => ("How far apart the hits of one site of a campaign may be", ""),
         .Near => ("How far neighbours are looked for", pair(.NeighbourRadius(-0.2), .NeighbourRadius(0.2))),
     }
     Tip { text: text.clone(), keys }
@@ -106,6 +107,7 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
     g.add("rama", what_plot(.Rama), "")
     g.add("chi", what_plot(.Chi), "")
     g.add("bfact", what_plot(.Bfact), "")
+    g.add("hits", "The fragments that the datasets of the campaign bound", "")
     g.add("marks", "Views that were kept, with measurements and notes", "")
     g.add("display", "Settings for spheres, lines, ribbons and light", "")
     g.add("theme", if s.dark { "Switch to light colours" } else { "Switch to dark colours" }, "")
@@ -181,6 +183,19 @@ pub fn tip_of(s: State, id: ui.Id) -> Option<Tip> {
         let tip = what_knob(k)
         g.add("slider", tip.text, tip.keys)
     }
+
+    let hits = main.child("body").child("hits")
+    g.base = hits.child("head")
+    g.add("open", "Read another folder of datasets as a campaign", "")
+    g.add("close", "Close this list", "")
+    g.base = hits.child("steps")
+    g.act("previous", "Go to the hit before this one", .StepHit(-1))
+    g.act("next", "Go to the next hit", .StepHit(1))
+    g.act("all", "Show the fragments of every dataset at once", .ShowHit(0))
+    g.base = hits.child("around")
+    g.act("beside", "Add the residues within ${pdbv.plots.fixed(v.near_radius, 0, 1)} Å of the hit", .HitNeighbours)
+    g.base = hits.child("drop")
+    g.act("clear", "Take the hits away", .ClearCampaign)
 
     let marks = main.child("body").child("marks")
     g.base = marks.child("head")
