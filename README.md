@@ -116,6 +116,21 @@ M shows the 2Fo-Fc map in blue, at 1.5 sigma. Shift M shows the difference map F
 - Only crystal structures have these maps. The map has to fit the open file: it needs the same unit cell, and 2Fo-Fc needs density at the atoms.
 - A map takes about 0.1 s to make. For the largest crystals it can take some seconds, during which the window waits.
 
+### Map files
+
+"Open a map file" in Ctrl K reads a map that is already on a grid, as CCP4 and MRC files hold it:
+the event maps of a fragment screen, or anything a refinement program wrote. It takes the place of
+the 2Fo-Fc map, or of the difference map with the second command, and the panel names it after its
+file. Levels stay in sigma, here the deviation of the file's own values about their mean.
+
+- `.ccp4`, `.mrc` and `.map`, gzipped or not; the values as bytes, as whole numbers of two bytes,
+  or as numbers of four (modes 0, 1, 2 and 6), either way round, with the axes in any order.
+- The map has to belong to the same crystal: its cell is compared with the open structure's.
+- The grid is laid over the whole unit cell. A file that covers only a part of it, as a map around
+  one molecule does, leaves the rest at its mean.
+- A file without the `MAP` mark that every CCP4 and MRC file carries is refused.
+- Nothing is written back: pdbv only reads maps.
+
 ## Unit cell and symmetry
 
 ![The unit cell and symmetry elements of 1HEL, and three copies of the molecule made by clicking a fourfold screw axis](movies/crystal.webp)
@@ -186,6 +201,10 @@ ligands that all the datasets bound are then shown together, in blue, on one str
   that is open is the only one whose atoms can.
 - Bookmarks keep the campaign's folder and which hit or site was shown, and find it again when the
   same campaign is open.
+- Going to a hit shows the map of its dataset, when one lies beside the model: a file of the
+  dataset's own folder, or one in the folder of the campaign whose name begins with the dataset's.
+  A name with `event` in it comes first, since that is the map a fragment was found in, and such a
+  map means nothing away from the fragment it was made for.
 - The files are read ten at a time, between drawings, so the window stays alive and the count rises
   while a large campaign comes in. Forty datasets of 2,700 atoms take about 0.3 s. Only the
   fragments are kept, a few thousand atoms for hundreds of datasets, so the protein of each dataset
@@ -193,8 +212,9 @@ ligands that all the datasets bound are then shown together, in blue, on one str
 
 What this does not do: it reads what a pipeline has already refined, and nothing else. It does not
 read a [PanDDA](https://github.com/ConorFWild/pandda_2_gemmi) folder layout, does not compute event
-maps or any other density, does not score how well a fragment fits its density, does not align
-different proteins or crystal forms, and does not judge a hit.
+maps or any other density (it only shows the map files that are there), does not score how well a
+fragment fits its density, does not align different proteins or crystal forms, and does not judge a
+hit.
 
 ## Ribbons
 

@@ -30,7 +30,7 @@ priv fn State.list(mut s: State, folder: str) needs { std.sys.Fs } {
     for folders in [true, false] {
         for e in found {
             let is_folder = e.kind == .Dir
-            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !(if s.modal == .PaperFiles { pdbv.app.is_paper(e.name) } else { is_model(e.name) || pdbv.app.is_book(e.name) })) { continue }
+            if is_folder != folders || e.name.starts_with(".") || (!is_folder && !(if s.modal == .PaperFiles { pdbv.app.is_paper(e.name) } else if s.modal == .MapFiles { pdbv.app.is_map(e.name) } else { is_model(e.name) || pdbv.app.is_book(e.name) })) { continue }
             s.files.push((e.name.clone(), is_folder))
         }
     }
@@ -81,12 +81,31 @@ priv fn State.start_campaign(mut s: State, folder: str) needs { std.sys.Fs } {
         s.open(files[0].clone())
         if s.view.model.len() == 0 { return }
     }
-    s.view.use_campaign(pdbv.app.Campaign.new(path, move files, s.view.model))
+    s.view.use_campaign(pdbv.app.Campaign.new(path, move files, pdbv.app.campaign_maps(path), s.view.model))
     s.hits = true
     s.settings = false
     s.marks = false
     s.rewind = true
     s.read_campaign()
+}
+
+/// Shows the map of the dataset whose hit is shown, when the folder holds one and it isn't shown
+/// already. The message of the hit stays; only a map that can't be read says so.
+priv fn State.hit_map(mut s: State) needs { std.sys.Fs } {
+    let .Some(c) = s.view.campaign else { return }
+    if s.view.hit == 0 || s.view.hit > c.hits.len() { return }
+    let path = c.datasets[c.hits[s.view.hit - 1].dataset].map.clone()
+    if path == "" || path == s.view.map_file { return }
+    if !s.view.open_map(path, false) {
+        // A map that can't be read says why; the hit has been told about already.
+        s.tell()
+        return
+    }
+    // What an event map is good for is worth saying once, and then the hit's own text stays.
+    let event = pdbv.app.short_name(path).lower().contains("event")
+    if !s.event_said && event { s.tell() } else { s.view.message = "" }
+    s.event_said = s.event_said || event
+    s.stale = true
 }
 
 /// Reads the next few datasets of the campaign. The rest wait for the next turn of the window.
@@ -345,6 +364,12 @@ priv fn State.work(mut s: State, mut stage: Stage, mut net: pdbv.net.Net, paper:
             .Web(address) => if browse(address) { s.notify("Opening $address", false) } else { s.notify("No browser found for $address", true) },
             .Campaign(folder) => s.start_campaign(folder),
             .MoreCampaign => s.read_campaign(),
+            .HitMap => s.hit_map(),
+            .OpenMap(path) => {
+                s.view.open_map(path, s.map_difference)
+                s.tell()
+                s.stale = true
+            }
             .Tour => s.start_tour(mut net),
             .Shelf => s.shelf.open(s.view),
             .Fetch(code) => {

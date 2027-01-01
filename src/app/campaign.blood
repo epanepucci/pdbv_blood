@@ -33,6 +33,8 @@ pub struct Dataset {
     /// reference's afterwards.
     pub how: Frame
     pub rms: f32
+    /// The map file that belongs to this dataset, when the folder has one.
+    pub map: str
 }
 
 /// A ligand that one dataset bound, as a residue of the campaign's `ligands`.
@@ -73,6 +75,8 @@ pub struct Campaign {
 
     /// The files still to read, and how far the reading has come.
     files: Vec<str>
+    /// The map files of the folder, to be given to the datasets they belong to.
+    maps: Vec<str>
     pub read: u64 = 0
     /// What the reference gives: its cell, the operations of its crystal, and where its C-alphas are.
     cell: Option<pdbv.chem.UnitCell>
@@ -83,7 +87,7 @@ pub struct Campaign {
     pub middle: pdbv.chem.V3
 }
 
-pub fn Campaign.new(folder: str, move files: Vec<str>, reference: pdbv.chem.Model) -> Campaign {
+pub fn Campaign.new(folder: str, move files: Vec<str>, move maps: Vec<str>, reference: pdbv.chem.Model) -> Campaign {
     let calphas: Vec<pdbv.chem.V3> = []
     for a in reference.atoms { if a.kind == pdbv.chem.ATOM_CA { calphas.push(a.at) } }
     let axes: Option<pdbv.density.Axes> = .None
@@ -94,7 +98,7 @@ pub fn Campaign.new(folder: str, move files: Vec<str>, reference: pdbv.chem.Mode
     }
     Campaign {
         folder: folder.clone(), datasets: [], ligands: pdbv.chem.Model.new(), hits: [], sites: []
-        unread: [], files: move files, cell: reference.cell, axes, ops, calphas
+        unread: [], files: move files, maps: move maps, cell: reference.cell, axes, ops, calphas
         middle: reference.center()
     }
 }
@@ -196,6 +200,24 @@ pub fn dataset_name(path: str) -> str {
     file
 }
 
+/// The map file that belongs to a dataset: one in the same folder, which either is the dataset's
+/// own folder or holds a map whose name begins with the dataset's. An event map comes first, since
+/// that is the one a fragment was found in.
+pub fn pick_map(path: str, name: str, maps: [str]) -> str {
+    let cut = path.rfind("/") ?? return ""
+    let folder = path[0..cut].clone()
+    let named = stem(folder) == name
+    let best = ""
+    for m in maps {
+        let at = m.rfind("/") ?? continue
+        if m[0..at] != folder { continue }
+        let file = m[at + 1..m.len()].clone()
+        if !named && !file.lower().starts_with(name.lower()) { continue }
+        if best == "" || (file.lower().contains("event") && !short_name(best).lower().contains("event")) { best = m.clone() }
+    }
+    best
+}
+
 /// Reads up to `most` of the datasets that are left. Returns whether all of them have been read.
 pub fn Campaign.read_more(mut c: Campaign, reference: pdbv.chem.Model, most: u64) -> bool needs { std.sys.Fs } {
     let done: u64 = 0
@@ -247,9 +269,11 @@ fn Campaign.take(mut c: Campaign, reference: pdbv.chem.Model, m: pdbv.chem.Model
             at: found[k].1, occ: found[k].2, bfact: found[k].3, site: 0
         })
     }
+    let name = dataset_name(path)
+    let map = pick_map(path, name, c.maps)
     c.datasets.push(Dataset {
-        file: path.clone(), name: dataset_name(path), resolution: m.resolution
-        hits: found.len(), how, rms
+        file: path.clone(), name, resolution: m.resolution
+        hits: found.len(), how, rms, map
     })
 }
 

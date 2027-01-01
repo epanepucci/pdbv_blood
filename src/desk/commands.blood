@@ -32,6 +32,8 @@ pub fn commands(s: State) -> Vec<Choice> {
     let out: Vec<Choice> = [
         Choice { label: "Open a file, or fetch from the Protein Data Bank…", keys: "Ctrl O  F", on: false, msg: .Files }
         Choice { label: "Open a campaign: a folder of datasets of one protein…", keys: "", on: false, msg: .OpenCampaign }
+        Choice { label: "Open a map file: CCP4 or MRC…", keys: "", on: false, msg: .MapFiles(false), more: "a map on a grid, such as an event map" }
+        Choice { label: "Open a map file as the difference map…", keys: "", on: false, msg: .MapFiles(true) }
         Choice { label: "Recent files…", keys: "", on: false, msg: .Recent }
         Choice { label: "Take the tour", keys: "", on: false, msg: .Tour }
         command("Bookmark this view…", "Ctrl B", .Bookmark)
@@ -312,10 +314,11 @@ fn is_entry(path: str, code: str) -> bool {
 /// from the Protein Data Bank, recent files, and the folders and files of `s.folder`.
 pub fn search_files(s: State, typed: str) -> Vec<Choice> {
     let papers = s.modal == .PaperFiles
+    let maps = s.modal == .MapFiles
     let path = typed_path(typed, s.home)
     let query = if path is .Some(p) { p.1.lower() } else { typed.trim().lower() }
     let rest: Vec<Choice> = []
-    if !papers && path is .None {
+    if !papers && !maps && path is .None {
         rest = search_recent(s, typed, if s.all_recent || query != "" { 100 } else { SOME })
         if query == "" && s.all_recent && s.recents.list.len() > 0 { rest.push(Choice { label: "Clear recent files", keys: "", on: false, msg: .Do(.ForgetFiles) }) }
         else if query == "" && s.recents.list.len() > SOME { rest.push(Choice { label: "All recent files…", keys: "", on: false, msg: .Recent }) }
@@ -332,9 +335,9 @@ pub fn search_files(s: State, typed: str) -> Vec<Choice> {
         // A search shows a recent file only once.
         let old = false
         if query != "" { for c in rest { if c.msg is .Open(p) && p == file { old = true } } }
-        if !old { rest.push(Choice { label: f.0.clone(), keys: if path is .None && query != "" { "this folder" } else { "" }, on: false, msg: if papers { .PaperFile(file) } else { .Open(file) } }) }
+        if !old { rest.push(Choice { label: f.0.clone(), keys: if path is .None && query != "" { "this folder" } else { "" }, on: false, msg: if papers { .PaperFile(file) } else if maps { .MapFile(file) } else { .Open(file) } }) }
     }
-    if papers || path is .Some(_) { return rest }
+    if papers || maps || path is .Some(_) { return rest }
     let .Some(code) = pdbv.net.code_in(typed) else { return rest }
 
     // Files that are here already come before the download.

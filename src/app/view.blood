@@ -154,6 +154,9 @@ pub struct View {
 
     pub map: Option<pdbv.density.Map> = .None
     pub difference: Option<pdbv.density.Map> = .None
+    /// The files the maps were read from, when they didn't come from the Protein Data Bank.
+    pub map_file: str = ""
+    pub difference_file: str = ""
     /// The levels of the contours in sigma, and how far they reach in Å.
     pub map_level: f32 = 1.5
     pub difference_level: f32 = 3.0
@@ -559,12 +562,26 @@ pub fn View.update_maps(mut v: View) {
     v.put(OBJ_DIFFERENCE, move d)
 }
 
+/// The file a map was read from, when it came from one.
+pub fn View.map_file_of(v: View, difference: bool) -> str { if difference { v.difference_file.clone() } else { v.map_file.clone() } }
+
+/// What the density is called: the file it came from, or what the Protein Data Bank computed.
+pub fn View.map_name(v: View, difference: bool) -> str {
+    let file = v.map_file_of(difference)
+    if file == "" { if difference { "Fo-Fc" } else { "2Fo-Fc" } } else { short_name(file) }
+}
+
+/// Remembers which file a map came from.
+pub fn View.name_map(mut v: View, difference: bool, path: str) {
+    if difference { v.difference_file = path.clone() } else { v.map_file = path.clone() }
+}
+
 /// Sets a contour level in sigma.
 pub fn View.set_level(mut v: View, difference: bool, level: f32) {
     let l = std.f32.clamp((level * 10.0).round() / 10.0, 0.3, 10.0)
     if difference { v.difference_level = l } else { v.map_level = l }
     v.contoured = .None
-    v.message = "${if difference { "Fo-Fc" } else { "2Fo-Fc" }} at ${pdbv.plots.fixed(l, 0, 1)} sigma"
+    v.message = "${v.map_name(difference)} at ${pdbv.plots.fixed(l, 0, 1)} sigma"
 }
 
 /// One notch of the wheel with Ctrl. The level is that of the map that is shown; with both, of
@@ -585,8 +602,15 @@ pub fn View.set_map_radius(mut v: View, radius: f32) {
 
 /// Uses a map from now on and shows it.
 pub fn View.set_map(mut v: View, difference: bool, move m: pdbv.density.Map) {
-    let name = if difference { "Fo-Fc" } else { "2Fo-Fc" }
-    v.message = "$name map at ${pdbv.plots.fixed(m.resolution, 0, 1)} A resolution"
+    let name = v.map_name(difference)
+    v.message = if m.resolution > 0.0 {
+        "$name map at ${pdbv.plots.fixed(m.resolution, 0, 1)} A resolution"
+    } else if v.map_file_of(difference).lower().contains("event") {
+        // An event map shows one state of the crystal, and only near what it was made for.
+        "$name: an event map means nothing away from its fragment"
+    } else {
+        "$name, on a grid of ${m.nx} by ${m.ny} by ${m.nz}"
+    }
     if difference { v.difference = .Some(move m) } else { v.map = .Some(move m) }
     v.show(if difference { OBJ_DIFFERENCE } else { OBJ_MAP })
     v.contoured = .None

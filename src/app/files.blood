@@ -137,6 +137,36 @@ pub fn is_model(name: str) -> bool {
     plain.ends_with(".pdb") || plain.ends_with(".ent") || plain.ends_with(".cif")
 }
 
+/// Whether a file name looks like that of a map on a grid.
+pub fn is_map(name: str) -> bool {
+    let n = name.lower()
+    let plain = if n.ends_with(".gz") { n[0..n.len() - 3].clone() } else { n }
+    plain.ends_with(".ccp4") || plain.ends_with(".mrc") || plain.ends_with(".map")
+}
+
+/// Shows a CCP4 or MRC file from disk as the density, in place of the one from the Protein Data
+/// Bank. Returns whether that worked; the message says why not.
+pub fn View.open_map(mut v: View, path: str, difference: bool) -> bool needs { std.sys.Fs } {
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => [] }
+    if data.len() == 0 {
+        v.message = "Can't open $path"
+        v.bell = true
+        return false
+    }
+    match (try pdbv.density.read_ccp4(data, v.model.cell, v.model.frac)) {
+        .Ok(m) => {
+            v.name_map(difference, path)
+            v.set_map(difference, move m)
+            true
+        }
+        .Err(pdbv.density.BadMap { reason }) => {
+            v.message = reason
+            v.bell = true
+            false
+        }
+    }
+}
+
 /// The atoms in a file, or why they can't be read.
 pub fn read_model(path: str) -> Result<pdbv.chem.Model, str> needs { std.sys.Fs } {
     let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .Err("can't be opened") }
@@ -144,6 +174,27 @@ pub fn read_model(path: str) -> Result<pdbv.chem.Model, str> needs { std.sys.Fs 
     m.add(data) catch { pdbv.chem.BadFile { reason } => return .Err(reason.lower()) }
     if m.len() == 0 { return .Err("has no atoms") }
     .Ok(move m)
+}
+
+/// The map files of a campaign, in the folder and one level down, for the datasets that have one.
+pub fn campaign_maps(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let here = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return out }
+    let folders: Vec<str> = []
+    for e in here {
+        if e.name.starts_with(".") { continue }
+        if e.kind == .Dir { folders.push("$folder/${e.name}") } else if is_map(e.name) { out.push("$folder/${e.name}") }
+    }
+    folders.sort()
+    for under in folders {
+        let inside = std.sys.Fs.list(under) catch { std.sys.IoError { .. } => continue }
+        let maps: Vec<str> = []
+        for e in inside { if e.kind != .Dir && !e.name.starts_with(".") && is_map(e.name) { maps.push("$under/${e.name}") } }
+        maps.sort()
+        for path in maps { out.push(path.clone()) }
+    }
+    out.sort()
+    out
 }
 
 /// The structures of a campaign: those in the folder, and those one level down, in the order of

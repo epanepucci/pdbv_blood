@@ -203,9 +203,9 @@ priv fn panel(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
         heading(mut v, "density", "  ELECTRON DENSITY", t)
         let map = v0.objects[pdbv.app.OBJ_MAP.to_u64()].visible
         let difference = v0.objects[pdbv.app.OBJ_DIFFERENCE.to_u64()].visible
-        toggle(mut v, "map", "2Fo-Fc", map, t, .Do(.Toggle(pdbv.app.OBJ_MAP)))
+        toggle(mut v, "map", pdbv.app.shorten(v0.map_name(false), 18, false), map, t, .Do(.Toggle(pdbv.app.OBJ_MAP)))
         if map { dial(mut v, "level", "Level", "${pdbv.plots.fixed(v0.map_level, 0, 1)} σ", .Level, v0.map_level / HIGHEST, t, dim) }
-        toggle(mut v, "difference", "Fo-Fc", difference, t, .Do(.Toggle(pdbv.app.OBJ_DIFFERENCE)))
+        toggle(mut v, "difference", pdbv.app.shorten(v0.map_name(true), 18, false), difference, t, .Do(.Toggle(pdbv.app.OBJ_DIFFERENCE)))
         if difference { dial(mut v, "difference-level", "Level", "±${pdbv.plots.fixed(v0.difference_level, 0, 1)} σ", .Difference, v0.difference_level / HIGHEST, t, dim) }
         if map || difference { dial(mut v, "radius", "Radius", "${pdbv.plots.fixed(v0.map_radius, 0, 0)} Å", .Radius, v0.map_radius / WIDEST, t, dim) }
         if v0.has_cell() {
@@ -895,6 +895,7 @@ priv fn modal(s: State, mut v: ui.View<Msg>, t: ui.Theme, h: f32) {
             let hint = match s.modal {
                 .Files => "PDB code to fetch, name of a file, or path",
                 .PaperFiles => "Add an article: PDF, XML or text",
+                .MapFiles => "Open a map on a grid: CCP4 or MRC",
                 .Mark => "Name of the bookmark",
                 .Text => "Text to add",
                 _ => "Type a command or a residue, for example 718A",

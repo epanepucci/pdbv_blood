@@ -53,7 +53,7 @@ priv fn read_all(mut v: View, folder: str) needs { std.sys.Fs } {
             return
         }
     }
-    v.use_campaign(Campaign.new(folder, move files, v.model))
+    v.use_campaign(Campaign.new(folder, move files, campaign_maps(folder), v.model))
     let turns: u64 = 0
     while !v.read_campaign(2) && turns < 100 { turns += 1 }
 }
@@ -256,5 +256,36 @@ test "the residues around a hit can be added" {
         assert v.message == "Everything within 4.0 Å of b LIG is shown already"
         v.act(.Undo)
         assert v.residues.len() == 0
+    }
+}
+
+test "a dataset takes the map file that lies beside it" {
+    assert is_map("x.ccp4") && is_map("X.MRC") && is_map("a_event.map.gz") && !is_map("a.pdb") && !is_map("map")
+    provide { std.sys.MemFs } {
+        let plain = pdbv.gfx.Mat.identity()
+        let text = dataset_text(plain, "A", [("LIG", site_a(), 1.0)])
+        // One dataset in a folder of its own, beside two maps, and one that is a file among files.
+        std.sys.Fs.make_dir_all("/c/x1")?
+        std.sys.Fs.write_atomic("/c/x1/refine.pdb", std.bytes.of_str(text))?
+        std.sys.Fs.write_atomic("/c/x1/refine_2fofc.ccp4", std.bytes.of_str("not really a map"))?
+        std.sys.Fs.write_atomic("/c/x1/refine_event.ccp4", std.bytes.of_str("not really a map"))?
+        std.sys.Fs.write_atomic("/c/b_event.mrc", std.bytes.of_str("not really a map"))?
+        std.sys.Fs.write_atomic("/c/elsewhere.ccp4", std.bytes.of_str("not really a map"))?
+        let v = campaign_folder([("a.pdb", text.clone()), ("b.pdb", text)])?
+        read_all(mut v, "/c")
+        let .Some(c) = v.campaign else { assert false }
+        assert c.datasets.len() == 3
+        // A map of the folder only belongs to a dataset whose name it begins with.
+        assert c.datasets[0].name == "a" && c.datasets[0].map == ""
+        assert c.datasets[1].name == "b" && c.datasets[1].map == "/c/b_event.mrc"
+        // In a folder of its own, the event map comes before the others.
+        assert c.datasets[2].name == "x1" && c.datasets[2].map == "/c/x1/refine_event.ccp4"
+        // A map that can't be read says so, and leaves the density as it was.
+        assert !v.open_map("/c/x1/refine_event.ccp4", false)
+        assert v.message == "The file is too short for a map" && v.map is .None
+        assert !v.open_map("/c/nothing.ccp4", false) && v.message == "Can't open /c/nothing.ccp4"
+        assert v.map_name(false) == "2Fo-Fc" && v.map_name(true) == "Fo-Fc"
+        v.name_map(false, "/c/x1/refine_event.ccp4")
+        assert v.map_name(false) == "refine_event.ccp4"
     }
 }

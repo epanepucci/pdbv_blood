@@ -79,6 +79,9 @@ pub enum Msg {
     PaperMain
     PaperFiles
     PaperFile(str)
+    /// Chooses a map file to show, as the density or as the difference map, and shows it.
+    MapFiles(bool)
+    MapFile(str)
     PaperSites
     /// Ticks a place of an article, or all of them.
     PaperTick(u64, u64)
@@ -105,7 +108,7 @@ pub enum Msg {
 pub enum Dial { Slab, Level, Difference, Radius, Knob(pdbv.app.Knob) }
 
 @derive(Copy, Eq)
-pub enum Modal { None, Commands, Files, Campaign, Text, Mark, Summary, Papers, PaperFiles, Help }
+pub enum Modal { None, Commands, Files, Campaign, MapFiles, Text, Mark, Summary, Papers, PaperFiles, Help }
 
 @derive(Copy, Eq)
 pub enum NoteKey { Enter, Back, Up, Down }
@@ -190,6 +193,10 @@ pub enum Task {
     Tour, Shelf
     /// Reads a folder of structures as a campaign, and then its datasets a few at a time.
     Campaign(str), MoreCampaign
+    /// Reads the map of the dataset whose hit is shown, when it has one.
+    HitMap
+    /// Shows a map file that was chosen.
+    OpenMap(str)
 }
 
 const GLIDE_NS: u64 = 260_000_000
@@ -204,6 +211,10 @@ pub struct State {
     pub marks: bool = false
     /// Whether the hits of the campaign are open, in the same place.
     pub hits: bool = false
+    /// Whether a map that is chosen becomes the difference map, and whether the warning about
+    /// event maps has been given.
+    pub map_difference: bool = false
+    pub event_said: bool = false
     pub shelf: pdbv.app.Shelf = pdbv.app.Shelf { folder: "" }
     /// The bookmark that was gone to last, whether its note is shown, and whether the list has to scroll there.
     pub mark: Option<u64> = .None
@@ -501,7 +512,10 @@ pub fn State.act(mut s: State, action: pdbv.app.Action, mut cmds: ui.Cmds<Msg>) 
             let center = s.view.center
             let shift = s.view.shift
             let scale = s.view.scale()
+            let hit = s.view.hit
             s.view.act(action)
+            // The density of a dataset is read when its hit is gone to, not before.
+            if s.view.hit != hit && s.view.hit > 0 { s.todo.push(.HitMap) }
             s.glide_from(center, shift, scale)
             if action == .EditText && s.view.editing {
                 s.view.message = "The text follows the pointer. Click to leave it there."
@@ -688,7 +702,7 @@ priv fn State.open_modal(mut s: State, modal: Modal, mut cmds: ui.Cmds<Msg>) {
 pub fn State.refresh(mut s: State) {
     s.found = match s.modal {
         .Commands => search(s, s.query),
-        .Files | .PaperFiles => search_files(s, s.query),
+        .Files | .PaperFiles | .MapFiles => search_files(s, s.query),
         .Campaign => search_folders(s, s.query),
         _ => [],
     }
@@ -1048,6 +1062,15 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.open_modal(.PaperFiles, mut cmds)
             s.todo.push(.List(s.folder.clone()))
         }
+        .MapFiles(difference) => {
+            s.map_difference = difference
+            s.open_modal(.MapFiles, mut cmds)
+            s.todo.push(.List(s.folder.clone()))
+        }
+        .MapFile(path) => {
+            s.modal = .None
+            s.todo.push(.OpenMap(move path))
+        }
         .PaperFile(path) => {
             s.toast = ""
             s.papers.trouble = ""
@@ -1070,7 +1093,7 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             s.query = move text
             s.choice = 0
             // A path leads to its folder.
-            if (s.modal == .Files || s.modal == .PaperFiles || s.modal == .Campaign) && typed_path(s.query, s.home) is .Some(p) && p.0 != s.folder { s.todo.push(.List(p.0.clone())) }
+            if (s.modal == .Files || s.modal == .PaperFiles || s.modal == .Campaign || s.modal == .MapFiles) && typed_path(s.query, s.home) is .Some(p) && p.0 != s.folder { s.todo.push(.List(p.0.clone())) }
             s.refresh()
         }
         .Step(by) => if s.modal == .Mark {

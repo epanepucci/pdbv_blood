@@ -1,0 +1,155 @@
+/// Map files as they lie on disk: CCP4 and MRC, which hold the density itself on a grid over the
+/// unit cell. A pipeline writes these, and `read_map` can't be used on them because they have no
+/// structure factors.
+namespace pdbv.density
+
+/// The four bytes at `at`, in the order the file uses.
+priv fn four(b: [u8], at: u64, big: bool) -> u32 {
+    let p = [b[at].to_u32(), b[at + 1].to_u32(), b[at + 2].to_u32(), b[at + 3].to_u32()]
+    if big { (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3] } else { (p[3] << 24) | (p[2] << 16) | (p[1] << 8) | p[0] }
+}
+
+/// The two bytes at `at`, in the order the file uses.
+priv fn pair(b: [u8], at: u64, big: bool) -> u32 {
+    if big { (b[at].to_u32() << 8) | b[at + 1].to_u32() } else { (b[at + 1].to_u32() << 8) | b[at].to_u32() }
+}
+
+/// The same bits as a whole number with a sign.
+priv fn signed(w: u32) -> i32 { if w < 0x8000_0000 { w.to_i32() } else { (w.to_i64() - 4294967296).to_i32() } }
+
+/// Word `i` of the header as a whole number.
+priv fn header(b: [u8], i: u64, big: bool) -> i32 { signed(four(b, 4 * i, big)) }
+
+/// What these bits mean as a number, the way IEEE 754 writes one. Infinities and numbers that are
+/// no number at all don't belong in a map and come out as zero.
+priv fn as_f32(bits: u32) -> f32 {
+    let exponent = (bits >> 23) & 255
+    let rest = (bits & 0x7f_ffff).to_f64()
+    let size = if exponent == 0 {
+        rest * 1.401298464324817e-45
+    } else if exponent == 255 {
+        0.0
+    } else {
+        (1.0 + rest / 8388608.0) * std.f64.exp2(exponent.to_f64() - 127.0)
+    }
+    let out = std.f64.min(size, 3.0e38).to_f32()
+    if bits >> 31 == 1 { -out } else { out }
+}
+
+/// The value at `at`, which is one number of `mode`: 0 is a byte, 1 and 6 are two, 2 is four.
+priv fn value_at(b: [u8], at: u64, mode: i32, big: bool) -> f32 {
+    if mode == 0 {
+        let v = b[at].to_i32()
+        return (if v > 127 { v - 256 } else { v }).to_f32()
+    }
+    if mode == 2 { return as_f32(four(b, at, big)) }
+    let v = pair(b, at, big).to_i32()
+    (if mode == 1 && v > 32767 { v - 65536 } else { v }).to_f32()
+}
+
+/// Where `i` lands in a grid of `n` points that repeats without end.
+priv fn fold(i: i32, n: u64) -> u64 {
+    let m = n.to_i32()
+    ((i % m + m) % m).to_u64()
+}
+
+/// Makes a map from a CCP4 or MRC file, gzipped or not. The map belongs to the crystal of the
+/// model, whose cell and axes these are. The grid is laid over the whole cell, so a file that
+/// covers only a part of it leaves the rest at the mean, and the levels are the map's own sigma.
+pub fn read_ccp4(data: [u8], cell: Option<pdbv.chem.UnitCell>, given: Option<[f32; 12]>) -> Map fails { BadMap } {
+    let plain = pdbv.chem.unpacked(data) catch { pdbv.chem.BadFile { reason } => fail BadMap { reason } }
+    if plain.len() < 1024 { fail BadMap { reason: "The file is too short for a map" } }
+    // Every CCP4 and MRC file says "MAP " here, and the stamp after it which way round its numbers
+    // are: 0x11 for the larger byte first.
+    if !(plain[208] == 77 && plain[209] == 65 && plain[210] == 80 && plain[211] == 32) {
+        fail BadMap { reason: "This isn't a CCP4 or MRC map file" }
+    }
+    let big = plain[212] == 0x11
+
+    let counts = [header(plain, i, big) for i in 0..3u64]
+    let mode = header(plain, 3, big)
+    let starts = [header(plain, 4 + i, big) for i in 0..3u64]
+    let sampling = [header(plain, 7 + i, big) for i in 0..3u64]
+    let sides = [as_f32(four(plain, 4 * (10 + i), big)) for i in 0..6u64]
+    let order = [header(plain, 16 + i, big) for i in 0..3u64]
+    let symbytes = header(plain, 23, big)
+    let origin = [as_f32(four(plain, 4 * (49 + i), big)) for i in 0..3u64]
+
+    if mode != 0 && mode != 1 && mode != 2 && mode != 6 { fail BadMap { reason: "A map written as mode $mode isn't read" } }
+    for i in 0..3u64 {
+        if counts[i] < 1 || counts[i] > 10000 { fail BadMap { reason: "The map's grid makes no sense" } }
+        // A file that doesn't say how the cell is divided is taken to hold all of it.
+        if sampling[i] < 1 { sampling[i] = counts[i] }
+    }
+    // Which axis of the cell the columns, rows and sections follow. A file that says something
+    // else than a 1, a 2 and a 3 is taken to be in the usual order.
+    if order[0] + order[1] + order[2] != 6 || order[0] * order[1] * order[2] != 6
+        || order[0] < 1 || order[1] < 1 || order[2] < 1 { order = [1, 2, 3] }
+
+    let u = pdbv.chem.UnitCell { a: sides[0], b: sides[1], c: sides[2], alpha: sides[3], beta: sides[4], gamma: sides[5] }
+    if !u.real() { fail BadMap { reason: "The map has no unit cell" } }
+    if cell is .Some(m) {
+        let edges = std.f32.max(std.f32.max((m.a - u.a).abs() / u.a, (m.b - u.b).abs() / u.b), (m.c - u.c).abs() / u.c)
+        let angles = std.f32.max(std.f32.max((m.alpha - u.alpha).abs(), (m.beta - u.beta).abs()), (m.gamma - u.gamma).abs())
+        if edges > 0.01 || angles > 1.0 { fail BadMap { reason: "The map belongs to a crystal with another unit cell" } }
+    }
+
+    let n = [sampling[i].to_u64() for i in 0..3u64]
+    if n[0] > 4000 || n[1] > 4000 || n[2] > 4000 || n[0] * n[1] * n[2] > LARGEST {
+        fail BadMap { reason: "The map is too large" }
+    }
+    let width: u64 = if mode == 0 { 1 } else if mode == 2 { 4 } else { 2 }
+    let first = 1024 + std.num.max(symbytes, 0).to_u64()
+    let values = counts[0].to_u64() * counts[1].to_u64() * counts[2].to_u64()
+    if plain.len() < first + values * width { fail BadMap { reason: "The map stops before its grid is full" } }
+
+    // Where the file's grid begins, along each axis of the cell.
+    let axes = Axes.new(u, given)
+    let base: [i32; 3] = [0, 0, 0]
+    for i in 0..3u64 { base[(order[i] - 1).to_u64()] = starts[i] }
+    // Some programs give that in Å instead, and then leave the starts at zero.
+    if origin[0] != 0.0 || origin[1] != 0.0 || origin[2] != 0.0 {
+        let f = axes.to_frac(pdbv.chem.v3(origin[0], origin[1], origin[2]))
+        for i in 0..3u64 { base[i] = (f[i] * n[i].to_f64()).round().to_i32() }
+    }
+
+    // Where a column, a row and a section land in the grid, worked out once for each of them.
+    let mult = [n[1] * n[2], n[2], 1]
+    let terms: Vec<Vec<u64>> = []
+    for i in 0..3u64 {
+        let axis = (order[i] - 1).to_u64()
+        let along: Vec<u64> = []
+        for j in 0..counts[i].to_u64() { along.push(mult[axis] * fold(base[axis] + j.to_i32(), n[axis])) }
+        terms.push(move along)
+    }
+
+    // What the file doesn't cover is left as no number at all, and ends up at the mean.
+    let out: Vec<f32> = Vec.filled(n[0] * n[1] * n[2], std.f32.NAN)
+    let sum: f64 = 0.0
+    let squares: f64 = 0.0
+    let at = first
+    for s in 0..counts[2].to_u64() {
+        for r in 0..counts[1].to_u64() {
+            let part = terms[2][s] + terms[1][r]
+            for c in 0..counts[0].to_u64() {
+                let v = value_at(plain, at, mode, big)
+                at += width
+                sum += v.to_f64()
+                squares += v.to_f64() * v.to_f64()
+                out[part + terms[0][c]] = v
+            }
+        }
+    }
+
+    // The levels everywhere else are in sigma about the mean, so this map is put in those terms
+    // too, and the mean becomes the zero of them.
+    let count = values.to_f64()
+    let mean = sum / count
+    let sigma = std.f64.sqrt(std.f64.max(squares / count - mean * mean, 0.0))
+    if !(sigma > 0.0) { fail BadMap { reason: "The map is flat" } }
+    let scale = (1.0 / sigma).to_f32()
+    let middle = mean.to_f32()
+    for i in 0..out.len() { out[i] = if out[i].is_nan() { 0.0 } else { (out[i] - middle) * scale } }
+
+    Map { nx: n[0], ny: n[1], nz: n[2], row: n[2], data: move out, axes, resolution: 0.0, reflections: 0 }
+}

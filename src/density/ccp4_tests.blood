@@ -1,0 +1,124 @@
+namespace pdbv.density
+
+/// The bits of 20, 30, 40 Å and 90°, for the cell of the maps these tests write.
+priv const TEST_CELL: [u32; 6] = [0x41a0_0000, 0x41f0_0000, 0x4220_0000, 0x42b4_0000, 0x42b4_0000, 0x42b4_0000]
+
+priv fn put_word(mut b: Vec<u8>, i: u64, v: u32, big: bool) {
+    for j in 0..4u64 {
+        let byte = ((v >> (8 * (if big { 3 - j } else { j }).to_u32())) & 255).to_u8()
+        b[4 * i + j] = byte
+    }
+}
+
+/// A map file: the 1024-byte header and then the values, in the file's own order. For mode 1 the
+/// lower two bytes of each value are written, for mode 2 all four, as the bits of a number.
+priv fn ccp4_bytes(mode: i32, counts: [i32; 3], sampling: [i32; 3], starts: [i32; 3], order: [i32; 3],
+                   big: bool, values: [u32]) -> Vec<u8> {
+    let b: Vec<u8> = Vec.filled(1024, 0)
+    for i in 0..3u64 {
+        put_word(mut b, i, counts[i].to_u32(), big)
+        put_word(mut b, 4 + i, starts[i].to_u32(), big)
+        put_word(mut b, 7 + i, sampling[i].to_u32(), big)
+        put_word(mut b, 10 + i, TEST_CELL[i], big)
+        put_word(mut b, 13 + i, TEST_CELL[3 + i], big)
+        put_word(mut b, 16 + i, order[i].to_u32(), big)
+    }
+    put_word(mut b, 3, mode.to_u32(), big)
+    // "MAP " and the stamp that says which way round the numbers are.
+    b[208] = 77
+    b[209] = 65
+    b[210] = 80
+    b[211] = 32
+    b[212] = if big { 0x11 } else { 0x44 }
+    b[213] = if big { 0x11 } else { 0x44 }
+    let width: u64 = if mode == 0 { 1 } else if mode == 2 { 4 } else { 2 }
+    for v in values {
+        for j in 0..width {
+            let k = if big { width - 1 - j } else { j }
+            b.push(((v >> (8 * k.to_u32())) & 255).to_u8())
+        }
+    }
+    b
+}
+
+/// A grid of 2 by 3 by 4 with one value that stands out, in the file's own order.
+priv fn spike_values() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for s in 0..4u64 { for r in 0..3u64 { for c in 0..2u64 { out.push(if s == 2 && r == 1 && c == 0 { 100 } else { 0 }) } } }
+    out
+}
+
+test "a map file is read onto the grid of its cell" {
+    let data = ccp4_bytes(1, [2, 3, 4], [2, 3, 4], [0, 0, 0], [1, 2, 3], false, spike_values())
+    let m = read_ccp4(data, .None, .None)?
+    assert m.nx == 2 && m.ny == 3 && m.nz == 4
+    // The spike is at column 0, row 1, section 2, which are x, y and z in this order.
+    assert m.point(0, 1, 2) > 4.0
+    assert m.point(1, 1, 2) < 0.0 && m.point(0, 0, 2) < 0.0 && m.point(0, 1, 3) < 0.0
+    // The cell repeats, and the mean is the zero of the levels.
+    assert (m.point(2, 4, 6) - m.point(0, 1, 2)).abs() < 0.001
+    let sum: f32 = 0.0
+    for x in 0..2i32 { for y in 0..3i32 { for z in 0..4i32 { sum += m.point(x, y, z) } } }
+    assert sum.abs() < 0.001
+    assert m.resolution == 0.0
+}
+
+test "a map file says which axis its columns, rows and sections follow" {
+    let plain = read_ccp4(ccp4_bytes(1, [2, 3, 4], [2, 3, 4], [0, 0, 0], [1, 2, 3], false, spike_values()), .None, .None)?
+    // The same grid with the sections along x, the columns along y and the rows along z.
+    let turned: Vec<u32> = []
+    for s in 0..4u64 { for r in 0..3u64 { for c in 0..2u64 { turned.push(if s == 2 && r == 1 && c == 0 { 100 } else { 0 }) } } }
+    let m = read_ccp4(ccp4_bytes(1, [2, 3, 4], [4, 2, 3], [0, 0, 0], [2, 3, 1], false, turned), .None, .None)?
+    assert m.nx == 4 && m.ny == 2 && m.nz == 3
+    // Column 0 is y, row 1 is z, section 2 is x.
+    assert m.point(2, 0, 1) > 4.0
+    assert m.point(0, 0, 1) < 0.0
+    assert (m.point(2, 0, 1) - plain.point(0, 1, 2)).abs() < 0.001
+}
+
+test "a map file can begin away from the corner of the cell, and have the larger byte first" {
+    let values: Vec<u32> = []
+    for s in 0..2u64 { for r in 0..2u64 { for c in 0..2u64 { values.push(if s == 0 && r == 0 && c == 0 { 80 } else { 0 }) } } }
+    // A grid of 2 by 2 by 2 that begins at 3, 4, 5 in a cell divided into 6 by 6 by 6.
+    let little = read_ccp4(ccp4_bytes(1, [2, 2, 2], [6, 6, 6], [3, 4, 5], [1, 2, 3], false, values.clone()), .None, .None)?
+    assert little.nx == 6 && little.ny == 6 && little.nz == 6
+    // Of eight values one stands out, which puts it 2.6 sigma above the mean.
+    assert little.point(3, 4, 5) > 2.5
+    // What the file doesn't cover stays at the mean, which is the zero of the levels.
+    assert little.point(0, 0, 0) == 0.0
+    let big = read_ccp4(ccp4_bytes(1, [2, 2, 2], [6, 6, 6], [3, 4, 5], [1, 2, 3], true, values), .None, .None)?
+    for x in 0..6i32 { for y in 0..6i32 { for z in 0..6i32 { assert (big.point(x, y, z) - little.point(x, y, z)).abs() < 0.001 } } }
+}
+
+test "a map file can hold numbers, and has to fit the crystal" {
+    // 1.0, 2.0, 0.0 and -1.0 as IEEE 754 writes them.
+    let values: [u32; 8] = [0x3f80_0000, 0x4000_0000, 0, 0xbf80_0000, 0, 0, 0, 0]
+    let m = read_ccp4(ccp4_bytes(2, [2, 2, 2], [2, 2, 2], [0, 0, 0], [1, 2, 3], false, values), .None, .None)?
+    // The columns run along x: 1.0 and 2.0 lie beside each other there, and -1.0 is the lowest.
+    assert m.point(0, 0, 0) > 0.0 && m.point(1, 0, 0) > m.point(0, 0, 0)
+    assert m.point(1, 1, 0) < m.point(0, 1, 0) && m.point(0, 1, 0) < 0.0
+    let same = pdbv.chem.UnitCell { a: 20.0, b: 30.0, c: 40.0, alpha: 90.0, beta: 90.0, gamma: 90.0 }
+    assert (try read_ccp4(ccp4_bytes(2, [2, 2, 2], [2, 2, 2], [0, 0, 0], [1, 2, 3], false, values), .Some(same), .None)) is .Ok(_)
+    let other = pdbv.chem.UnitCell { a: 25.0, b: 30.0, c: 40.0, alpha: 90.0, beta: 90.0, gamma: 90.0 }
+    let .Err(pdbv.density.BadMap { reason }) = (try read_ccp4(ccp4_bytes(2, [2, 2, 2], [2, 2, 2], [0, 0, 0], [1, 2, 3], false, values), .Some(other), .None)) else {
+        assert false
+        return
+    }
+    assert reason == "The map belongs to a crystal with another unit cell"
+}
+
+test "a file that is no map says so" {
+    let values: Vec<u32> = Vec.filled(8, 0)
+    let short: Vec<u8> = Vec.filled(100, 0)
+    assert (try read_ccp4(short, .None, .None)) is .Err(pdbv.density.BadMap { reason: "The file is too short for a map" })
+    let plain = ccp4_bytes(1, [2, 2, 2], [2, 2, 2], [0, 0, 0], [1, 2, 3], false, values.clone())
+    let no_stamp = plain.clone()
+    no_stamp[208] = 80
+    assert (try read_ccp4(no_stamp, .None, .None)) is .Err(pdbv.density.BadMap { reason: "This isn't a CCP4 or MRC map file" })
+    // Every value the same: nothing to contour.
+    assert (try read_ccp4(plain, .None, .None)) is .Err(pdbv.density.BadMap { reason: "The map is flat" })
+    let odd = ccp4_bytes(3, [2, 2, 2], [2, 2, 2], [0, 0, 0], [1, 2, 3], false, values.clone())
+    assert (try read_ccp4(odd, .None, .None)) is .Err(pdbv.density.BadMap { reason: "A map written as mode 3 isn't read" })
+    let cut = ccp4_bytes(1, [4, 4, 4], [4, 4, 4], [0, 0, 0], [1, 2, 3], false, values)
+    assert (try read_ccp4(cut, .None, .None)) is .Err(pdbv.density.BadMap { reason: "The map stops before its grid is full" })
+}
